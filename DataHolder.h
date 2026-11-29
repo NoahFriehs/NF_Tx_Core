@@ -102,6 +102,12 @@ public:
     //! values of its own).
     std::vector<std::string> sheetSnapshot();
 
+    //! Replace the sheet's current EUR stock prices from "SYMBOL;price"
+    //! lines (a malformed line or a non-positive price is skipped and
+    //! logged). Runtime state, not saved. Returns the number of prices
+    //! taken. Needs no live core: the sheet outlives every import.
+    size_t sheetSetStockPrices(const std::vector<std::string> &lines);
+
     //! The full CSV export file of the core state as ONE string (see
     //! ExportCsv.h for the byte contract): the transaction table of
     //! every wallet + the balance-sheet section at one instant. EMPTY

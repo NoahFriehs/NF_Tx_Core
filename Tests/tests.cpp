@@ -15,6 +15,7 @@
 #include <functional>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <atomic>
 #include <set>
 #include <string>
@@ -1534,7 +1535,7 @@ static void testBalanceSheet() {
 
         // The snapshot on that cold core: empty sheet, no priced wallets
         // - exactly the zero line (the UI hides it; never an error).
-        CHECK(sheetSnapshot().front() == "NW;0;0;0;0");
+        CHECK(sheetSnapshot().front() == "NW;0;0;0;0;0;0");
     }
 
     SECTION("snapshot: the net-worth contract (the NW line)");
@@ -1549,7 +1550,7 @@ static void testBalanceSheet() {
         BalanceSheet empty;
         const std::vector<std::string> zero = empty.snapshot(0.0, asof);
         CHECK(zero.size() == 1);
-        CHECK(zero[0] == "NW;0;0;0;0");
+        CHECK(zero[0] == "NW;0;0;0;0;0;0");
 
         // 2. Hand-computable: one annuity at n=12 (P=100000, 4.8% p.a.
         // -> i=0.004, M=800: 100000*1.004^12 - 800*(1.004^12-1)/0.004
@@ -1562,7 +1563,7 @@ static void testBalanceSheet() {
         CHECK(sheet.setLine("A;n-4;Bike;VEHICLE;5000;2020-01-01T12:00:00;-"));
         const std::vector<std::string> snap = sheet.snapshot(1234.56, asof);
         CHECK(snap.size() == 1);
-        CHECK(snap[0] == "NW;1234.56;355000;104092.9792;252141.5808");
+        CHECK(snap[0] == "NW;1234.56;355000;104092.9792;252141.5808;0;0");
 
         // 3. Net worth SIGNED: debts above assets stay negative (never
         // clamped like the non-negative line fields). A future start
@@ -1573,7 +1574,7 @@ static void testBalanceSheet() {
         CHECK(underwater.setLine("A;z-2;Books;ART;500;2020-01-01T12:00:00;-"));
         const std::vector<std::string> neg = underwater.snapshot(0.0, asof);
         CHECK(neg.size() == 1);
-        CHECK(neg[0] == "NW;0;500;2500;-2000");
+        CHECK(neg[0] == "NW;0;500;2500;-2000;0;0");
 
         // 4. A NEGATIVE tracked value (the internal EUR buffer can run
         // below zero - fiat spent above the tracked deposits - and so
@@ -1583,7 +1584,7 @@ static void testBalanceSheet() {
         CHECK(negTracked.setLine("L;t-1;Future;2500;0;2035-01-01;-;-"));
         const std::vector<std::string> negT = negTracked.snapshot(-44.05, asof);
         CHECK(negT.size() == 1);
-        CHECK(negT[0] == "NW;-44.05;0;2500;-2544.05");
+        CHECK(negT[0] == "NW;-44.05;0;2500;-2544.05;0;0");
     }
 
     SECTION("goals: serde (the G line) + metric vocabulary");
@@ -1665,7 +1666,7 @@ static void testBalanceSheet() {
 
         const std::vector<std::string> snap = sheet.snapshot(1234.56, asof);
         CHECK(snap.size() == 5);   // the NW line + one GP line per goal
-        CHECK(snap[0] == "NW;1234.56;0;95092.97925;-93858.41925");
+        CHECK(snap[0] == "NW;1234.56;0;95092.97925;-93858.41925;0;0");
         // 1. REACHED: 1234.56 / 1000 = 1.23456 >= 1.
         CHECK(snap[1] == "GP;p1;1234.56;1000;1.23456;reached");
         // 2. UNREACHED: 1234.56 / 2500 = 0.493824 (0 <= p < 1).
@@ -1690,6 +1691,141 @@ static void testBalanceSheet() {
 // semantic (the internal EUR cash buffer counts toward the tracked
 // value, unlike every card/donut aggregate) is asserted BY CONSTRUCTION
 // - the same priced state the card totals show, plus the buffer.
+static void testStockHoldings() {
+    std::tm asof{};
+    asof.tm_year = 2026 - 1900;
+    asof.tm_mon = 0;
+    asof.tm_mday = 15;
+
+    SECTION("stocks: serde (the S line) + validation");
+    {
+        BalanceSheet sheet;
+        // Full shape, the optional fields absent, an escaped label, a
+        // list line (with the core-computed trailer) set back as-is.
+        CHECK(sheet.setLine("S;s1;AAPL;Apple;1.5;250;2024-03-01"));
+        CHECK(sheet.setLine("S;s2;VWCE.DE;-;10;-;-"));
+        CHECK(sheet.setLine("S;s3;BRK-B;Berk;;shire;0.25;-;-;val;123"));
+        CHECK(sheet.getStockHoldings().size() == 3);
+        CHECK(sheet.getStockHoldings()[0].hasCost);
+        CHECK(sheet.getStockHoldings()[0].since == "2024-03-01");
+        CHECK(!sheet.getStockHoldings()[1].hasSince);
+        CHECK(sheet.getStockHoldings()[1].label.empty());
+        CHECK(sheet.getStockHoldings()[2].label == "Berk;shire");
+
+        // Rejected: lowercase / illegal ticker, zero or negative quantity,
+        // negative cost, a non-date, a wrong field count, a foreign
+        // trailer - the sheet stays untouched each time.
+        CHECK(!sheet.setLine("S;b1;aapl;-;1;-;-"));
+        CHECK(!sheet.setLine("S;b2;AA PL;-;1;-;-"));
+        CHECK(!sheet.setLine("S;b3;ABCDEFGHIJKLMNOPQ;-;1;-;-"));
+        CHECK(!sheet.setLine("S;b4;AAPL;-;0;-;-"));
+        CHECK(!sheet.setLine("S;b5;AAPL;-;-2;-;-"));
+        CHECK(!sheet.setLine("S;b6;AAPL;-;1;-5;-"));
+        CHECK(!sheet.setLine("S;b7;AAPL;-;1;-;2024-02-30"));
+        CHECK(!sheet.setLine("S;b8;AAPL;-;1;-"));
+        CHECK(!sheet.setLine("S;b9;AAPL;-;1;-;-;bal;5"));
+        CHECK(sheet.getStockHoldings().size() == 3);
+
+        // Upsert keeps the position; delete by "S"+id.
+        CHECK(sheet.setLine("S;s2;VWCE.DE;World;12;-;-"));
+        CHECK(sheet.getStockHoldings()[1].quantity == 12.0);
+        CHECK(sheet.deleteEntry("Ss3"));
+        CHECK(!sheet.deleteEntry("Ss3"));
+        CHECK(sheet.getStockHoldings().size() == 2);
+        CHECK(BalanceSheet::lineOf(sheet.getStockHoldings()[0]) ==
+              "S;s1;AAPL;Apple;1.5;250;2024-03-01");
+    }
+
+    SECTION("stocks: prices, the value trailer and the snapshot");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("S;s1;AAPL;Apple;1.5;250;2024-03-01"));
+        CHECK(sheet.setLine("S;s2;VWCE.DE;-;10;-;-"));
+
+        // No prices yet: both unpriced, the trailer says so.
+        std::vector<std::string> list = sheet.listLines("S", asof);
+        CHECK(list.size() == 2);
+        CHECK(list[0] == "S;s1;AAPL;Apple;1.5;250;2024-03-01;val;-");
+        CHECK(sheet.snapshot(100.0, asof)[0] == "NW;100;0;0;100;0;2");
+
+        // A non-positive / non-finite price is ignored (still unpriced);
+        // an unknown symbol in the map is harmless.
+        sheet.setStockPrices({{"AAPL", 200.0}, {"VWCE.DE", 0.0},
+                              {"MSFT", 400.0},
+                              {"X", std::numeric_limits<double>::quiet_NaN()}});
+        list = sheet.listLines("S", asof);
+        CHECK(list[0] == "S;s1;AAPL;Apple;1.5;250;2024-03-01;val;300");
+        CHECK(list[1] == "S;s2;VWCE.DE;-;10;-;-;val;-");
+        size_t unpriced = 9;
+        CHECK(sheet.stocksTotal(unpriced) == 300.0);
+        CHECK(unpriced == 1);
+
+        // net = tracked + nonFinancial + stocks - liabilities (a future
+        // liability start keeps the full principal: determinate).
+        CHECK(sheet.setLine("A;a1;Car;VEHICLE;5000;2025-01-01T12:00:00;-"));
+        CHECK(sheet.setLine("L;l1;Loan;2500;0;2035-01-01;-;-"));
+        CHECK(sheet.snapshot(100.0, asof)[0] == "NW;100;5000;2500;2900;300;1");
+
+        // The replace semantic: a new push drops the old map.
+        sheet.setStockPrices({{"VWCE.DE", 120.5}});
+        CHECK(sheet.snapshot(0.0, asof)[0] == "NW;0;5000;2500;3705;1205;1");
+    }
+
+    SECTION("stocks: goals and the goal alert read the net incl. stocks");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("S;s1;AAPL;-;2;-;-"));
+        CHECK(sheet.setLine("G;g1;Net;500;-;NET_WORTH"));
+        CHECK(sheet.setLine("G;g2;Tracked;500;-;ASSETS"));
+        // Unpriced: net = tracked only, below target.
+        std::vector<std::string> snap = sheet.snapshot(100.0, asof);
+        CHECK(snap.size() == 3);
+        CHECK(snap[1] == "GP;g1;100;500;0.2;-");
+        bool changed = false;
+        auto noPrice = [](const std::string &, double &) { return false; };
+        CHECK(sheet.alertCheck(100.0, noPrice, asof, changed).empty());
+        CHECK(!changed);
+
+        // Priced: 100 + 2 x 250 = 600 -> NET_WORTH reached, ASSETS
+        // (the tracked value only) not.
+        sheet.setStockPrices({{"AAPL", 250.0}});
+        snap = sheet.snapshot(100.0, asof);
+        CHECK(snap[0] == "NW;100;0;0;600;500;0");
+        CHECK(snap[1] == "GP;g1;600;500;1.2;reached");
+        CHECK(snap[2] == "GP;g2;100;500;0.2;-");
+        const std::vector<std::string> fired = sheet.alertCheck(100.0, noPrice, asof, changed);
+        CHECK(fired.size() == 1);
+        CHECK(fired[0] == "FIRED;GOAL;g1;Net;NET_WORTH;600;500");
+        CHECK(changed);
+    }
+
+    SECTION("stocks: the save section round trip (prices are not saved)");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("S;s1;AAPL;Apple;1.5;250;2024-03-01"));
+        CHECK(sheet.setLine("S;s2;VWCE.DE;-;10;-;-"));
+        sheet.setStockPrices({{"AAPL", 200.0}});
+        const std::string text = sheet.serialize(asof);
+        CHECK(text == "S;s1;AAPL;Apple;1.5;250;2024-03-01;val;300\n"
+                      "S;s2;VWCE.DE;-;10;-;-;val;-");
+        BalanceSheet loaded;
+        CHECK(loaded.parse(text + "\nS;bad;lower;-;1;-;-") == 1);
+        CHECK(loaded.getStockHoldings().size() == 2);
+        CHECK(loaded.getStockHoldings()[0].quantity == 1.5);
+        size_t unpriced = 0;
+        CHECK(loaded.stocksTotal(unpriced) == 0.0);
+        CHECK(unpriced == 2);
+    }
+
+    SECTION("stocks: the C surface price push");
+    {
+        // Malformed lines and non-positive prices are skipped; the count
+        // is the number of prices taken. Needs no live core.
+        CHECK(sheetSetStockPrices({"AAPL;200", "garbage", "X;-1", "Y;abc", "VWCE.DE;120.5"}) == 2);
+        CHECK(sheetSetStockPrices({}) == 0);
+    }
+}
+
 static void testNetWorthSnapshot() {
     SECTION("snapshot on the priced core state: buffer included (by construction)");
     {
@@ -1736,13 +1872,13 @@ static void testNetWorthSnapshot() {
         const std::vector<std::string> snap = sheet.snapshot(
                 tm->getTotalValueOfAssetsIncludingBuffer(), SheetSerde::todayWallClock());
         CHECK(snap.size() == 1);
-        CHECK(snap[0] == "NW;430;200000;0;200430");
+        CHECK(snap[0] == "NW;430;200000;0;200430;0;0");
 
         // The same state WITHOUT the buffer in the injection: the old
         // card-scope figure (what a D4-scoped display would show).
         const std::vector<std::string> cardScope = sheet.snapshot(
                 tm->getTotalValueOfAssets(), SheetSerde::todayWallClock());
-        CHECK(cardScope[0] == "NW;30;200000;0;200030");
+        CHECK(cardScope[0] == "NW;30;200000;0;200030;0;0");
     }
 }
 
@@ -3828,7 +3964,7 @@ static void testImportStateSemantics() {
         CHECK(sheetSet("A;cs-2;Car;VEHICLE;7000;2026-01-01T12:00:00;-"));
         const std::vector<std::string> snap = sheetSnapshot();
         CHECK(snap.size() == 1);
-        CHECK(snap[0] == "NW;40;7000;2500;4540");
+        CHECK(snap[0] == "NW;40;7000;2500;4540;0;0");
         CHECK(sheetDelete("Lcs-1"));
         CHECK(sheetDelete("Acs-2"));   // leave the holder state clean
     }
@@ -4383,6 +4519,7 @@ int main() {
     testSaveFormatV3LegacyRead();
     testBalanceSheet();
     testNetWorthSnapshot();
+    testStockHoldings();
     testPriceCache();
     testPriceHierarchyReorder();
     testXmlSerialization();

@@ -197,6 +197,12 @@ std::vector<std::string> sheetList(const std::string &kind);
 //! shows the lines only. Empty when no live core.
 std::vector<std::string> sheetSnapshot();
 
+//! \brief Replaces the balance sheet's current EUR stock prices from
+//! "SYMBOL;price" lines (malformed / non-positive lines are skipped).
+//! Runtime state, not saved - the app pushes its cached prices at core
+//! start and after each price pass. Returns the number of prices taken.
+int sheetSetStockPrices(const std::vector<std::string> &lines);
+
 //! \brief The full CSV export of the core state as ONE file string (see
 //! ExportCsv.h for the byte contract): the exact 9-column header, one
 //! row per transaction of every wallet (crypto inner, outside and card

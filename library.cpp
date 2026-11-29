@@ -388,6 +388,10 @@ std::vector<std::string> sheetSnapshot() {
     return DataHolder::GetInstance().sheetSnapshot();
 }
 
+int sheetSetStockPrices(const std::vector<std::string> &lines) {
+    return static_cast<int>(DataHolder::GetInstance().sheetSetStockPrices(lines));
+}
+
 std::string exportCsv() {
     return DataHolder::GetInstance().exportCsv();
 }
@@ -1008,6 +1012,20 @@ Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_sheetSnaps
     } catch (const std::exception &e) {
         FileLog::e("library", "JNI sheetSnapshot failed: " + std::string(e.what()));
         return nullptr;
+    }
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_sheetSetStockPrices(
+        JNIEnv *env, jclass, jobjectArray lines) {
+    try {
+        std::vector<std::string> in;
+        if (!jArrayToStrings(env, lines, in)) return 0;
+        return sheetSetStockPrices(in);
+    } catch (const std::exception &e) {
+        FileLog::e("library", "JNI sheetSetStockPrices failed: " + std::string(e.what()));
+        return 0;
     }
 }
 

@@ -93,6 +93,23 @@ std::vector<std::string> DataHolder::sheetSnapshot() {
             SheetSerde::todayWallClock());
 }
 
+size_t DataHolder::sheetSetStockPrices(const std::vector<std::string> &lines) {
+    std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
+    std::map<std::string, double> prices;
+    for (const auto &line: lines) {
+        const std::vector<std::string> f = SheetSerde::splitLine(line);
+        double price = 0.0;
+        if (f.size() != 2 || f[0].empty() ||
+            !SheetSerde::parseDecimal(f[1], price) || price <= 0.0) {
+            FileLog::w("DataHolder", "sheetSetStockPrices skipped a malformed line: " + line);
+            continue;
+        }
+        prices[f[0]] = price;
+    }
+    sheet_.setStockPrices(prices);
+    return prices.size();
+}
+
 std::string DataHolder::exportCsv() {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     if (!transactionManager) return {};
