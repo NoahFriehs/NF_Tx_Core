@@ -129,6 +129,23 @@ public:
     //! fired.
     std::vector<std::string> alertCheck();
 
+    //! Mirrors the sheet's manual transactions into the live ledger:
+    //! every row tagged "manual:" is removed (its wallet deltas undone),
+    //! the current manual entries are appended as ordinary rows (crypto
+    //! through the CDC wallet path, SPEND through the card path) and the
+    //! balances are recomputed. Idempotent - called after every entry that
+    //! replaces or extends the ledger (import, append, load, restore) and
+    //! after a manual entry changes. A manager with no data yet is built
+    //! from the manual rows alone (a manual-only user).
+    void syncManual();
+
+    //! The ledger rows of one manual entry (crypto bucket or card
+    //! bucket, see syncManual); public for the tests.
+    static BaseTransaction manualRow(const ManualTx &t);
+
+    //! The transaction-hash prefix that tags a manual row.
+    static constexpr const char *kManualHashPrefix = "manual:";
+
     //! The sheet state (read path of the save plumbing + the tests).
     const BalanceSheet &getSheet() {
         std::lock_guard<std::mutex> lock(mutexData);
@@ -138,6 +155,9 @@ public:
 private:
     // The auto-save of a sheet mutation (the caller holds mutexData).
     void sheetAutoSave() const;
+
+    // syncManual with mutexData already held.
+    void syncManualLocked();
 
     bool initialized_ = false;
     mutable std::mutex mutexData; // mutable allows locking in const functions

@@ -57,7 +57,17 @@ public:
     //! Only the NEW rows are assigned to their wallets (re-running the
     //! full processTransactions() would add the existing rows' ledger
     //! deltas a second time). Returns the number of rows actually added.
-    size_t appendTransactions(std::vector<BaseTransaction> &txs, Mode mode);
+    //! [dedup] = false skips the exact-tuple filter (rows the caller owns
+    //! by id, which may legitimately repeat a tuple - the manual rows).
+    size_t appendTransactions(std::vector<BaseTransaction> &txs, Mode mode, bool dedup = true);
+
+    //! Removes every row whose transaction hash starts with [prefix] from
+    //! both buckets and from every wallet, undoing each wallet's recorded
+    //! ledger delta; empty wallets and currencies no row uses any more go
+    //! too. The wallet balances are NOT recomputed (the caller does,
+    //! after it is done mutating). Returns the number of bucket rows
+    //! removed.
+    size_t removeTransactionsByHashPrefix(const std::string &prefix);
 
     //! Exact-tuple bookkeeping of one row (internal: the mutating paths
     //! call it while holding the mutex; read-only access is safe)

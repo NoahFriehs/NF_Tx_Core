@@ -332,6 +332,94 @@ bool BalanceSheet::parseStockLine(const std::string &line, std::string &outId,
     return true;
 }
 
+const char *manualTypeToken(ManualType t) {
+    switch (t) {
+        case ManualType::Buy: return "BUY";
+        case ManualType::Sell: return "SELL";
+        case ManualType::Reward: return "REWARD";
+        case ManualType::TransferIn: return "TRANSFER_IN";
+        case ManualType::TransferOut: return "TRANSFER_OUT";
+        case ManualType::Spend: return "SPEND";
+    }
+    return "BUY";
+}
+
+bool manualTypeFromToken(const std::string &token, ManualType &out) {
+    static const ManualType all[] = {ManualType::Buy, ManualType::Sell, ManualType::Reward,
+                                     ManualType::TransferIn, ManualType::TransferOut,
+                                     ManualType::Spend};
+    for (ManualType t: all) {
+        if (token == manualTypeToken(t)) {
+            out = t;
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
+//! A crypto currency symbol of a manual row: 1..16 ASCII letters/digits.
+bool validCurrencySymbol(const std::string &symbol) {
+    if (symbol.empty() || symbol.size() > kMaxSymbolLength) return false;
+    for (char c: symbol) {
+        if (!std::isalnum(static_cast<unsigned char>(c))) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool BalanceSheet::parseManualLine(const std::string &line, std::string &outId,
+                                   ManualTx &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 8) return false;
+    if (f[0] != "T") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    int y, m, d, h, mi, sec;
+    if (!SheetSerde::parseTimestamp(f[2], y, m, d, h, mi, sec)) return false;
+    ManualType type;
+    if (!manualTypeFromToken(f[3], type)) return false;
+    const bool spend = type == ManualType::Spend;
+    if (spend ? !validLabel(f[4]) : !validCurrencySymbol(f[4])) return false;
+    double amount = 0.0;
+    double eur = 0.0;
+    if (!SheetSerde::parseDecimal(f[5], amount) || amount < 0.0) return false;
+    if (!SheetSerde::parseDecimal(f[6], eur) || eur < 0.0) return false;
+    if (spend ? eur <= 0.0 : amount <= 0.0) return false;
+    const std::string note = f[7] == "-" ? std::string() : f[7];
+    if (note.size() > kMaxLabelLength) return false;
+
+    out = ManualTx();
+    out.id = outId;
+    out.time = f[2];
+    out.type = type;
+    out.symbol = f[4];
+    out.amount = spend ? eur : amount;
+    out.eur = eur;
+    out.note = note;
+    return true;
+}
+
+std::string BalanceSheet::lineOf(const ManualTx &t) {
+    std::string line = "T;";
+    line += t.id;
+    line += ';';
+    line += t.time;
+    line += ';';
+    line += manualTypeToken(t.type);
+    line += ';';
+    line += SheetSerde::escapeField(t.symbol);
+    line += ';';
+    line += SheetSerde::formatDecimal(t.amount);
+    line += ';';
+    line += SheetSerde::formatDecimal(t.eur);
+    line += ';';
+    line += t.note.empty() ? std::string("-") : SheetSerde::escapeField(t.note);
+    return line;
+}
+
 bool BalanceSheet::parseGoalLine(const std::string &line, std::string &outId,
                                  Goal &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
@@ -548,6 +636,22 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
+    if (kind == "T") {
+        std::string id;
+        ManualTx tx;
+        if (!parseManualLine(line, id, tx)) {
+            FileLog::w("BalanceSheet", "setLine rejected a manual line (shape/fields failed validation)");
+            return false;
+        }
+        auto it = std::find_if(manualTxs_.begin(), manualTxs_.end(),
+                               [&](const ManualTx &t) { return t.id == id; });
+        if (it != manualTxs_.end()) {
+            *it = std::move(tx);
+        } else {
+            manualTxs_.push_back(std::move(tx));
+        }
+        return true;
+    }
     // The "GA" kind is core-owned alert state: never user-editable (the
     // automaton is the single writer of a goal latch). Any other kind:
     // inactive.
@@ -596,6 +700,13 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const StockHolding &h) { return h.id == id; });
         if (it == stockHoldings_.end()) return false;
         stockHoldings_.erase(it);
+        return true;
+    }
+    if (kindId[0] == 'T') {
+        auto it = std::find_if(manualTxs_.begin(), manualTxs_.end(),
+                               [&](const ManualTx &t) { return t.id == id; });
+        if (it == manualTxs_.end()) return false;
+        manualTxs_.erase(it);
         return true;
     }
     return false;
@@ -776,6 +887,9 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
     } else if (kind == "S") {
         lines.reserve(stockHoldings_.size());
         for (const auto &h: stockHoldings_) lines.push_back(stockLine(h, true));
+    } else if (kind == "T") {
+        lines.reserve(manualTxs_.size());
+        for (const auto &t: manualTxs_) lines.push_back(lineOf(t));
     }
     // other collections resolve empty until active
     return lines;
@@ -804,6 +918,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
     for (const auto &h: stockHoldings_) {
         if (!text.empty()) text += '\n';
         text += stockLine(h, true);
+    }
+    for (const auto &t: manualTxs_) {
+        if (!text.empty()) text += '\n';
+        text += lineOf(t);
     }
     // The goal latches: emitted ONLY while latched (the fired state is
     // the only non-default state; absence = disarmed).
@@ -839,6 +957,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::vector<PriceAlert> nextAlerts;
     std::map<std::string, GoalLatch> nextLatches;
     std::vector<StockHolding> nextStocks;
+    std::vector<ManualTx> nextManual;
     if (!text.empty()) {
         std::size_t start = 0;
         while (start <= text.size()) {
@@ -898,6 +1017,16 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "T") {
+                std::string id;
+                ManualTx tx;
+                if (parseManualLine(line, id, tx)) {
+                    nextManual.push_back(std::move(tx));
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "GA") {
                 std::string goalId;
                 std::string firedIso;
@@ -924,6 +1053,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     priceAlerts_ = std::move(nextAlerts);
     goalLatches_ = std::move(nextLatches);
     stockHoldings_ = std::move(nextStocks);
+    manualTxs_ = std::move(nextManual);
     return rejected;
 }
 

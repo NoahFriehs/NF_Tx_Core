@@ -171,12 +171,25 @@ void Wallet::removeTransaction(BaseTransaction &transaction) {
     // element is invalid, and erasing invalidates iterators and references.
     for (size_t i = 0; i < transactions.size(); i++) {
         if (transactions[i].getTransactionId() == id) {
+            // Undo what the apply path actually booked (a withdraw booked
+            // the negation, an excluded row nothing). A wallet restored
+            // from a save has no ledger: there the side decides - an
+            // outside wallet only ever withdraws, an inner one adds.
+            const bool parallel = ledger.size() == transactions.size();
             const auto &tx = transactions[i];
-            balance -= tx.getAmount();
-            moneySpent -= tx.getNativeAmount();
-            bonusBalance -= tx.getAmountBonus();
+            LedgerDelta delta;
+            if (parallel) {
+                delta = ledger[i];
+            } else if (isOutsideWallet) {
+                delta = {-tx.getAmount(), -tx.getNativeAmount(), 0.0L};
+            } else if (!tx.isExcludedFromTotals()) {
+                delta = {tx.getAmount(), tx.getNativeAmount(), tx.getAmountBonus()};
+            }
+            balance -= delta.balance;
+            moneySpent -= delta.spent;
+            bonusBalance -= delta.bonus;
             transactions.erase(transactions.begin() + static_cast<long>(i));
-            ledger.erase(ledger.begin() + static_cast<long>(i));
+            if (parallel) ledger.erase(ledger.begin() + static_cast<long>(i));
             return;
         }
     }

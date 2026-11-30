@@ -7,6 +7,7 @@
 // Build with -fsanitize=address,undefined to also catch memory errors
 // (the ASan CI job does this).
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -365,6 +366,15 @@ static void testWalletSemantics() {
     wallet.removeTransaction(t1);
     CHECK(wallet.getTransactions().size() == 1);
     CHECK_NEAR(wallet.getBalance(), 3.0, 1e-9);
+
+    // A withdraw booked the negation: removing it undoes exactly that.
+    Wallet out("BTC");
+    out.setIsOutWallet(true);
+    out.withdraw(t3);
+    CHECK_NEAR(out.getBalance(), -3.0, 1e-9);
+    out.removeTransaction(t3);
+    CHECK_NEAR(out.getBalance(), 0.0, 1e-9);
+    CHECK_NEAR(out.getMoneySpent(), 0.0, 1e-9);
 }
 
 static void testIdCounters() {
@@ -4594,6 +4604,136 @@ static void testDetectMode() {
     CHECK(detectMode({"a,b,c", "1,2,3"}) == -1);
 }
 
+static const Wallet &liveWallet(const std::string &currency) {
+    return DataHolder::GetInstance().GetTransactionManager()->getWallets().at(currency);
+}
+
+static void testManualEntry() {
+    SECTION("manual: serde (the T line) + validation");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("T;m1;2024-03-01T10:30:00;BUY;BTC;0.5;40000;dca"));
+        CHECK(sheet.setLine("T;m2;2024-03-02T08:00:00;SPEND;Cafe;;Bar;0;4.5;-"));
+        CHECK(sheet.getManualTxs().size() == 2);
+        CHECK(sheet.getManualTxs()[1].symbol == "Cafe;Bar");
+        CHECK(sheet.getManualTxs()[1].amount == 4.5);   // SPEND: the EUR amount is the row
+        CHECK(sheet.getManualTxs()[1].note.empty());
+        CHECK(BalanceSheet::lineOf(sheet.getManualTxs()[0]) ==
+              "T;m1;2024-03-01T10:30:00;BUY;BTC;0.5;40000;dca");
+        CHECK(BalanceSheet::lineOf(sheet.getManualTxs()[1]) ==
+              "T;m2;2024-03-02T08:00:00;SPEND;Cafe;;Bar;4.5;4.5;-");
+
+        // Rejected: unknown type, zero crypto amount, zero SPEND EUR, a
+        // non-alphanumeric symbol, a bad time, a wrong field count.
+        CHECK(!sheet.setLine("T;b1;2024-03-01T10:30:00;SWAP;BTC;1;1;-"));
+        CHECK(!sheet.setLine("T;b2;2024-03-01T10:30:00;BUY;BTC;0;1;-"));
+        CHECK(!sheet.setLine("T;b3;2024-03-01T10:30:00;SPEND;Cafe;0;0;-"));
+        CHECK(!sheet.setLine("T;b4;2024-03-01T10:30:00;BUY;BT-C;1;1;-"));
+        CHECK(!sheet.setLine("T;b5;2024-02-30T10:30:00;BUY;BTC;1;1;-"));
+        CHECK(!sheet.setLine("T;b6;2024-03-01T10:30:00;BUY;BTC;1;1"));
+        CHECK(!sheet.setLine("T;b7;2024-03-01T10:30:00;BUY;BTC;1;-1;-"));
+        CHECK(sheet.getManualTxs().size() == 2);
+
+        // Upsert in place, delete by "T"+id, the save text round-trips.
+        CHECK(sheet.setLine("T;m1;2024-03-01T10:30:00;SELL;BTC;0.25;20000;-"));
+        CHECK(sheet.getManualTxs()[0].type == ManualType::Sell);
+        BalanceSheet copy;
+        CHECK(copy.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0);
+        CHECK(copy.getManualTxs().size() == 2);
+        CHECK(sheet.deleteEntry("Tm2"));
+        CHECK(!sheet.deleteEntry("Tm2"));
+        CHECK(sheet.listLines("T", SheetSerde::todayWallClock()).size() == 1);
+    }
+
+    SECTION("manual: rows mirror into the ledger; edit and delete restore the pre-state");
+    {
+        const int cdc = static_cast<int>(Mode::CDC);
+        CHECK(initWithData(APPEND_FILE_A, cdc, "tests.log", 0));
+        calculateBalances();
+        auto *tm = DataHolder::GetInstance().GetTransactionManager();
+        const auto preWallets = getWalletsAsStrings();
+        const size_t preTx = getTransactionsAsStrings().size();
+        const size_t preOut = tm->getOutWallets().size();
+
+        CHECK(sheetSet("T;m1;2023-06-01T12:00:00;BUY;BTC;0.5;40;dca"));
+        CHECK(getTransactionsAsStrings().size() == preTx + 1);
+        CHECK_NEAR(liveWallet("BTC").getBalance(), 1.5, 1e-12);
+        CHECK_NEAR(liveWallet("BTC").getMoneySpent(), 140.0, 1e-12);
+
+        // An edit replaces the row (never a second one).
+        CHECK(sheetSet("T;m1;2023-06-01T12:00:00;BUY;BTC;1;90;dca"));
+        CHECK(getTransactionsAsStrings().size() == preTx + 1);
+        CHECK_NEAR(liveWallet("BTC").getBalance(), 2.0, 1e-12);
+        CHECK_NEAR(liveWallet("BTC").getMoneySpent(), 190.0, 1e-12);
+
+        // Every crypto kind on ETH (pre: 2 ETH, 200 EUR).
+        CHECK(sheetSet("T;m2;2023-06-02T12:00:00;TRANSFER_OUT;ETH;0.5;100;-"));
+        CHECK(sheetSet("T;m3;2023-06-03T12:00:00;REWARD;ETH;0.1;20;-"));
+        CHECK(sheetSet("T;m4;2023-06-04T12:00:00;SELL;ETH;0.2;50;-"));
+        CHECK(sheetSet("T;m5;2023-06-05T12:00:00;TRANSFER_IN;SOL;3;0;-"));
+        CHECK_NEAR(liveWallet("ETH").getBalance(), 1.4, 1e-12);
+        // The reward's EUR value books like a CDC reward row (into spent).
+        CHECK_NEAR(liveWallet("ETH").getMoneySpent(), 170.0, 1e-12);
+        CHECK_NEAR(liveWallet("ETH").getBonusBalance(), 0.1, 1e-12);
+        CHECK_NEAR(liveWallet("SOL").getBalance(), 3.0, 1e-12);
+        CHECK(tm->getOutWallets().size() == preOut + 2);   // ETH + SOL outside sides
+        CHECK(getTransactionsAsStrings().size() == preTx + 5);
+        bool tagged = false;
+        for (const auto &tx: tm->getTransactions()) {
+            if (tx.getTransactionHash() == "manual:m4") tagged = true;
+        }
+        CHECK(tagged);
+
+        // SPEND goes to the card bucket.
+        CHECK(sheetSet("T;m6;2023-06-06T09:00:00;SPEND;Supermarket;0;12.5;-"));
+        CHECK(getCardTransactionsAsStrings().size() == 1);
+        CHECK_NEAR(std::fabs(getTotalMoneySpentCard()), 12.5, 1e-9);
+
+        // Deleting every manual entry restores the wallets byte for byte.
+        for (const char *id: {"Tm1", "Tm2", "Tm3", "Tm4", "Tm5", "Tm6"}) CHECK(sheetDelete(id));
+        CHECK(getTransactionsAsStrings().size() == preTx);
+        CHECK(getCardTransactionsAsStrings().empty());
+        CHECK(tm->getOutWallets().size() == preOut);
+        CHECK(getWalletsAsStrings() == preWallets);
+    }
+
+    SECTION("manual: rows survive a re-import and a save/load (never doubled)");
+    {
+        const int cdc = static_cast<int>(Mode::CDC);
+        CHECK(sheetSet("T;r1;2023-06-01T12:00:00;BUY;BTC;1;90;-"));
+        CHECK(initWithData(APPEND_FILE_A, cdc, "tests.log", 0));
+        const size_t withManual = getTransactionsAsStrings().size();
+        CHECK(withManual == APPEND_FILE_A.size());   // 2 file rows + 1 manual
+        CHECK_NEAR(liveWallet("BTC").getBalance(), 2.0, 1e-12);
+        CHECK(appendWithData(APPEND_FILE_B, cdc, "tests.log", 0));
+        CHECK(sheetList("T").size() == 1);
+
+        const std::string dir =
+                (std::filesystem::temp_directory_path() / "nf_tx_core_tests_manual").string() + "/";
+        std::filesystem::remove_all(dir);
+        const size_t beforeSave = getTransactionsAsStrings().size();
+        CHECK(save(dir));
+        loadData(dir);
+        CHECK(getTransactionsAsStrings().size() == beforeSave);
+        CHECK(sheetList("T").size() == 1);
+        CHECK(sheetDelete("Tr1"));
+        CHECK(getTransactionsAsStrings().size() == beforeSave - 1);
+        std::filesystem::remove_all(dir);
+    }
+
+    SECTION("manual: a manual-only user gets a live ledger");
+    {
+        DataHolder::GetInstance().SetTransactionManager(std::make_unique<TransactionManager>());
+        CHECK(!DataHolder::GetInstance().isInitialized());
+        CHECK(sheetSet("T;o1;2024-01-01T00:00:00;BUY;ADA;100;30;-"));
+        CHECK(DataHolder::GetInstance().isInitialized());
+        CHECK(getTransactionsAsStrings().size() == 1);
+        CHECK_NEAR(liveWallet("ADA").getBalance(), 100.0, 1e-12);
+        CHECK(sheetDelete("To1"));
+        CHECK(getTransactionsAsStrings().empty());
+    }
+}
+
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
 
@@ -4652,6 +4792,7 @@ int main() {
     testReturnMetrics();
     testUtf16Boundary();
     testDetectMode();
+    testManualEntry();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

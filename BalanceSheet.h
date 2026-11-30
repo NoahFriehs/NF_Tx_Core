@@ -69,6 +69,47 @@ const char *directionToken(AlertDirection d);
 //! Parse a serde direction token (case-sensitive). false = unknown token.
 bool directionFromToken(const std::string &token, AlertDirection &out);
 
+//! The kind of a manually entered transaction (the core owns the
+//! vocabulary; the serde carries the token, the parser rejects anything
+//! else). Each maps onto an existing ledger semantic - see
+//! DataHolder::syncManual.
+enum class ManualType {
+    Buy,          //!< "BUY" - crypto bought for EUR
+    Sell,         //!< "SELL" - crypto sold for EUR
+    Reward,       //!< "REWARD" - crypto received as a reward (bonus)
+    TransferIn,   //!< "TRANSFER_IN" - crypto moved in from outside
+    TransferOut,  //!< "TRANSFER_OUT" - crypto moved out
+    Spend,        //!< "SPEND" - a card-style EUR payment to a merchant
+};
+
+//! The serde token of [t] ("BUY", ...).
+const char *manualTypeToken(ManualType t);
+
+//! Parse a serde manual type token (case-sensitive). false = unknown.
+bool manualTypeFromToken(const std::string &token, ManualType &out);
+
+//! One manually entered transaction (the manual collection). The sheet
+//! is its durable home (it survives every import and restore); the core
+//! mirrors it into the live ledger as ordinary rows.
+struct ManualTx {
+    //! App-generated id (a UUID), the upsert/delete key. Same rules as
+    //! Liability::id.
+    std::string id;
+    //! Wall-clock "YYYY-MM-DDTHH:MM:SS" (validated, stored verbatim).
+    std::string time;
+    ManualType type = ManualType::Buy;
+    //! Crypto types: the currency symbol (1..16 ASCII letters/digits).
+    //! SPEND: the merchant (free text, escaped, max 512).
+    std::string symbol;
+    //! Units of [symbol] (> 0, finite); SPEND ignores it (the EUR amount is
+    //! the row).
+    double amount = 0.0;
+    //! The EUR value of the row (>= 0, finite); SPEND: the paid amount (> 0).
+    double eur = 0.0;
+    //! Optional note (escaped; empty = none, "-" in the line).
+    std::string note;
+};
+
 //! One user-maintained debt line (the liability collection). The current
 //! balance is core-computed (closed-form amortization) and never
 //! user-declared - the user enters four numbers, the core owns the math.
@@ -243,6 +284,9 @@ public:
     //! The stock holding collection (active; input order).
     const std::vector<StockHolding> &getStockHoldings() const { return stockHoldings_; }
 
+    //! The manual transaction collection (active; input order).
+    const std::vector<ManualTx> &getManualTxs() const { return manualTxs_; }
+
     //! Replace the current EUR stock prices (symbol -> price, finite and
     //! > 0; anything else is ignored). Runtime state, NOT persisted: the
     //! app pushes its cached prices at core start and after each pass.
@@ -364,8 +408,17 @@ public:
     //!     quantity - decimal > 0 (finite)
     //!     costEur  - decimal >= 0 or "-"
     //!     since    - YYYY-MM-DD (validated) or "-"
+    //! The manual transaction line (kind "T", no trailer):
+    //!   T;<id>;<timeISO>;<type>;<symbol>;<amount>;<eur>;<note|->
+    //!     timeISO - YYYY-MM-DDTHH:MM:SS (validated)
+    //!     type    - BUY SELL REWARD TRANSFER_IN TRANSFER_OUT SPEND
+    //!     symbol  - crypto: 1..16 ASCII letters/digits; SPEND: the
+    //!               merchant, escaped text, max 512
+    //!     amount  - decimal > 0 (SPEND: >= 0, ignored)
+    //!     eur     - decimal >= 0 (SPEND: > 0)
+    //!     note    - escaped text, max 512, "-" for none
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL" and "S". setLine is a validator-fronted UPSERT BY id: a
+    //! "L", "A", "G", "AL", "S" and "T". setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
     //! returns false.
@@ -410,6 +463,9 @@ public:
     //! The line of one stock holding (the set form, no value trailer).
     static std::string lineOf(const StockHolding &h);
 
+    //! The line of one manual transaction.
+    static std::string lineOf(const ManualTx &t);
+
 private:
     //! net = tracked + nonFinancial + stocks - liabilities at [asOf]: the
     //! ONE net-worth formula the snapshot and the goal pass share.
@@ -444,6 +500,9 @@ private:
     //! setLine and parse). false on a bad line.
     static bool parseAlertLine(const std::string &line, std::string &outId,
                                PriceAlert &out);
+    //! Parse + validate one manual transaction (the "T" kind).
+    static bool parseManualLine(const std::string &line, std::string &outId,
+                                ManualTx &out);
     //! The goal latch as a line (emitted ONLY while latched):
     //! "GA;<goalId>;1;<firedISO>".
     static std::string goalLatchLine(const std::string &goalId,
@@ -459,6 +518,7 @@ private:
     std::vector<PriceAlert> priceAlerts_;
     std::map<std::string, GoalLatch> goalLatches_;
     std::vector<StockHolding> stockHoldings_;
+    std::vector<ManualTx> manualTxs_;
     std::map<std::string, double> stockPrices_;
 };
 

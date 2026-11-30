@@ -2,7 +2,10 @@
 
 #include <string>
 
+#include <algorithm>
+
 #include "ExportCsv.h"
+#include "Util/Util.h"
 #include "FileLog.h"
 
 // The save/load funnels carry the sheet section with the store: the sheet
@@ -29,6 +32,113 @@ void DataHolder::loadData(const std::string &dirPath) {
         FileLog::e("DataHolder",
                    "Balance-sheet section load: " + std::to_string(rejected) +
                            " line(s) rejected (skipped)");
+    }
+    syncManualLocked();
+}
+
+BaseTransaction DataHolder::manualRow(const ManualTx &t) {
+    TransactionStruct s;
+    s.transactionId = BaseTransaction::getTxIdCounter();
+    BaseTransaction::setTxIdCounter(s.transactionId + 1);
+    std::string stamp = t.time;
+    std::replace(stamp.begin(), stamp.end(), 'T', ' ');
+    s.transactionDate = TimestampConverter::stringToTm(stamp);
+    s.transactionHash = std::string(kManualHashPrefix) + t.id;
+    s.notes = t.note;
+    const auto amount = static_cast<long double>(t.amount);
+    const auto eur = static_cast<long double>(t.eur);
+    if (t.type == ManualType::Spend) {
+        // The card-row shape: EUR out, the merchant routes the wallet.
+        s.description = t.symbol;
+        s.transactionTypeString = t.symbol;
+        s.transactionType = STRING;
+        s.currencyType = "EUR";
+        s.amount = -eur;
+        s.nativeAmount = -eur;
+    } else {
+        s.currencyType = t.symbol;
+        s.description = "Manual: " + (t.note.empty() ? std::string(manualTypeToken(t.type)) : t.note);
+        switch (t.type) {
+            case ManualType::Buy:
+                s.transactionType = crypto_purchase;
+                s.amount = amount;
+                s.nativeAmount = eur;
+                break;
+            case ManualType::Sell:
+                // A negative purchase: the holding shrinks and the net EUR
+                // invested falls by the proceeds; the proceeds leave the
+                // tracked wallets (no EUR buffer booking).
+                s.transactionType = crypto_purchase;
+                s.amount = -amount;
+                s.nativeAmount = -eur;
+                break;
+            case ManualType::Reward:
+                s.transactionType = crypto_earn_interest_paid;
+                s.amount = amount;
+                s.nativeAmount = eur;
+                break;
+            case ManualType::TransferIn:
+                s.transactionType = crypto_deposit;
+                s.amount = amount;
+                s.nativeAmount = eur;
+                break;
+            case ManualType::TransferOut:
+                s.transactionType = crypto_withdrawal;
+                s.amount = -amount;
+                s.nativeAmount = eur;
+                break;
+            case ManualType::Spend:
+                break;
+        }
+        // The export's kind column, as the CDC parser would have read it.
+        switch (s.transactionType) {
+            case crypto_earn_interest_paid: s.transactionTypeString = "crypto_earn_interest_paid"; break;
+            case crypto_deposit: s.transactionTypeString = "crypto_deposit"; break;
+            case crypto_withdrawal: s.transactionTypeString = "crypto_withdrawal"; break;
+            default: s.transactionTypeString = "crypto_purchase"; break;
+        }
+    }
+    BaseTransaction tx;
+    tx.setTransactionData(s);
+    return tx;
+}
+
+void DataHolder::syncManual() {
+    std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
+    syncManualLocked();
+}
+
+void DataHolder::syncManualLocked() {
+    if (!transactionManager) return;
+    TransactionManager &tm = *transactionManager;
+    const bool wasReady = tm.isReady();
+    const size_t removed = tm.removeTransactionsByHashPrefix(kManualHashPrefix);
+
+    std::vector<BaseTransaction> crypto;
+    std::vector<BaseTransaction> card;
+    for (const auto &t: sheet_.getManualTxs()) {
+        (t.type == ManualType::Spend ? card : crypto).push_back(manualRow(t));
+    }
+    // No dedup: two identical manual entries are two entries.
+    auto add = [&](std::vector<BaseTransaction> &rows, Mode mode) {
+        if (rows.empty()) return;
+        if (tm.isReady()) {
+            tm.appendTransactions(rows, mode, false);
+        } else {
+            tm.setTransactions(rows, mode);
+            tm.processTransactions();
+        }
+    };
+    add(crypto, Mode::CDC);
+    add(card, Mode::Card);
+    // Nothing manual before or after: the ledger is untouched (no
+    // recompute either - the import paths leave that to the price push).
+    if (removed == 0 && crypto.empty() && card.empty()) return;
+    if (tm.isReady()) tm.calculateWalletBalances();
+    if (!wasReady && tm.isReady()) initialized_ = true;
+    if (!crypto.empty() || !card.empty()) {
+        FileLog::i("DataHolder", "Manual rows synced: " + std::to_string(crypto.size()) +
+                                 " crypto, " + std::to_string(card.size()) + " card");
     }
 }
 
@@ -61,6 +171,7 @@ bool DataHolder::sheetSet(const std::string &line) {
         FileLog::e("DataHolder", "sheetSet: the core validator rejected the line");
         return false;
     }
+    if (line.rfind("T;", 0) == 0) syncManualLocked();
     sheetAutoSave();
     return true;
 }
@@ -75,6 +186,7 @@ bool DataHolder::sheetDelete(const std::string &kindId) {
         FileLog::e("DataHolder", "sheetDelete: unknown sheet entry " + kindId);
         return false;
     }
+    if (kindId[0] == 'T') syncManualLocked();
     sheetAutoSave();
     return true;
 }

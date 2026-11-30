@@ -997,7 +997,7 @@ void TransactionManager::registerAppendKeys(bool isCard, const std::vector<BaseT
     for (const auto &tx: txs) keys.insert(appendKeyOf(tx));
 }
 
-size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs, Mode mode) {
+size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs, Mode mode, bool dedup) {
     std::lock_guard<std::mutex> lock(mutex);
     if (txs.empty()) return 0;
     if (mode == Mode::Custom) throw std::invalid_argument("Custom mode not implemented");
@@ -1010,7 +1010,7 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
     std::vector<BaseTransaction> fresh;
     size_t duplicates = 0;
     for (auto &tx: txs) {
-        if (hasAppendKey(card, tx)) {
+        if (dedup && hasAppendKey(card, tx)) {
             ++duplicates;
             continue;
         }
@@ -1050,6 +1050,58 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
     FileLog::i("TransactionManager", "Append: added " + std::to_string(fresh.size()) +
              " row(s), skipped " + std::to_string(duplicates) + " duplicate(s)");
     return fresh.size();
+}
+
+size_t TransactionManager::removeTransactionsByHashPrefix(const std::string &prefix) {
+    std::lock_guard<std::mutex> lock(mutex);
+    auto matches = [&](const BaseTransaction &tx) {
+        return tx.getTransactionHash().compare(0, prefix.size(), prefix) == 0;
+    };
+    std::vector<int> ids;
+    size_t removed = 0;
+    for (auto *bucket: {&transactions, &cardTransactions}) {
+        for (const auto &tx: *bucket) {
+            if (matches(tx)) ids.push_back(tx.getTransactionId());
+        }
+        const auto before = bucket->size();
+        bucket->erase(std::remove_if(bucket->begin(), bucket->end(), matches), bucket->end());
+        removed += before - bucket->size();
+    }
+    if (removed == 0) return 0;
+
+    // A row can sit in more than one wallet (the outside wallet of a
+    // transfer, the EUR side of an exchange): undo it in every map.
+    for (auto *map: {&wallets, &outWallets, &cardWallets}) {
+        for (auto &[name, wallet]: *map) {
+            for (int id: ids) {
+                BaseTransaction probe;
+                TransactionStruct s;
+                s.transactionId = id;
+                probe.setTransactionData(s);
+                wallet.removeTransaction(probe);
+            }
+        }
+    }
+
+    // The append bookkeeping mirrors the buckets again.
+    appendCryptoKeys_.clear();
+    appendCardKeys_.clear();
+    registerAppendKeys(false, transactions);
+    registerAppendKeys(true, cardTransactions);
+
+    std::set<std::string> used;
+    for (const auto &tx: transactions) used.insert(tx.getCurrencyType());
+    for (const auto &[name, wallet]: wallets) {
+        if (!wallet.getTransactions().empty()) used.insert(name);
+    }
+    currencies.erase(std::remove_if(currencies.begin(), currencies.end(),
+                                    [&](const std::string &c) { return !used.count(c); }),
+                     currencies.end());
+    removeEmptyWallets();
+    if (transactions.empty()) hasTxData = false;
+    if (cardTransactions.empty()) hasCardTxData = false;
+    FileLog::i("TransactionManager", "Removed " + std::to_string(removed) + " row(s) with hash prefix " + prefix);
+    return removed;
 }
 
 std::string TransactionManager::checkCardTxTypes(const std::string &tt, const std::string &txType) {

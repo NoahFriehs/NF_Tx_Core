@@ -85,6 +85,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
     FileLog::i("library", "Processing took " + std::to_string(end) + " milliseconds");
 
     dataHolder.SetTransactionManager(std::move(transactionManager));
+    dataHolder.syncManual();
 
     // Release the budget for the next call on this thread.
     TransactionManager::setParseBudgetMs(0);
@@ -147,6 +148,7 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
     timeSpan.start();
 
     transactionManager->appendTransactions(parser.getTransactions(), static_cast<Mode>(mode));
+    dataHolder.syncManual();
 
     end = timeSpan.end();
     FileLog::i("library", "Appending took " + std::to_string(end) + " milliseconds");
@@ -316,6 +318,8 @@ void loadData(const std::string &dirPath) {
 
 void calculateBalances() {
     DataHolder::GetInstance().GetTransactionManager()->calculateWalletBalances();
+    // The restore sequence (set*Data) ends here: re-mirror the manual rows.
+    DataHolder::GetInstance().syncManual();
 }
 
 void setWalletData(const std::vector<std::string> &data) {

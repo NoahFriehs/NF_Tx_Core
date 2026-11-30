@@ -81,6 +81,9 @@ public:
     //! Return the transaction data
     TransactionData getTransactionData() const;
 
+    //! Return the transaction hash (manual rows: "manual:<id>")
+    const std::string &getTransactionHash() const { return transactionHash; }
+
     //! Return the transaction struct
     TransactionStruct getTransactionStruct();
 
