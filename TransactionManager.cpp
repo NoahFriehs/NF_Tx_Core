@@ -9,6 +9,7 @@
 #include <sstream>
 #include <system_error>
 #include <ctime>
+#include <unordered_map>
 #include <unordered_set>
 #include "TransactionManager.h"
 #include "FileLog.h"
@@ -1282,7 +1283,13 @@ void TransactionManager::loadData(const std::string &dirPath) {
 
     setTransactionManagerState(state);
 
-    if (hasTxData)
+    if (hasTxData) {
+        // One row can sit in two wallets (a transfer in the inner and the
+        // outside wallet, an exchange in both currencies): the bucket keeps
+        // it once. The later copy wins - the outside wallets are stored
+        // after the inner ones, and their copy is the row as parsed (the
+        // inner copy of a transfer has its EUR value zeroed).
+        std::unordered_map<int, size_t> indexById;
         for (auto &walletStruct: walletStructVector) {
             Wallet wallet;
             wallet.setWalletData(walletStruct);
@@ -1292,9 +1299,16 @@ void TransactionManager::loadData(const std::string &dirPath) {
                 outWallets.insert(
                         std::pair<std::string, Wallet>(walletStruct.currencyType, wallet));
 
-            auto txs = wallet.getTransactions();
-            transactions.insert(transactions.end(), txs.begin(), txs.end());
+            for (auto &tx: wallet.getTransactions()) {
+                auto [it, fresh] = indexById.emplace(tx.getTransactionId(), transactions.size());
+                if (fresh) {
+                    transactions.push_back(tx);
+                } else {
+                    transactions[it->second] = tx;
+                }
+            }
         }
+    }
 
     if (hasCardTxData)
         for (auto &walletStruct: cardWalletStructVector) {

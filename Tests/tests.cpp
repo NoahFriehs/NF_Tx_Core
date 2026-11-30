@@ -4604,6 +4604,31 @@ static void testDetectMode() {
     CHECK(detectMode({"a,b,c", "1,2,3"}) == -1);
 }
 
+static void testLoadKeepsEachRowOnce() {
+    SECTION("load: a row stored in two wallets is listed once, as parsed");
+    const std::string dir =
+            (std::filesystem::temp_directory_path() / "nf_tx_core_tests_once").string() + "/";
+    std::filesystem::remove_all(dir);
+    CHECK(initWithData(loadFixture("cdc_crypto.csv"), static_cast<int>(Mode::CDC), "tests.log", 0));
+    const size_t parsed = getTransactionsAsStrings().size();
+    CHECK(save(dir));
+    loadData(dir);
+    // The fixture parses 16 rows; 5 are kinds no wallet books (lockup,
+    // supercharger, earn program, platform deposit) and only wallets are
+    // stored, so 11 come back - each ONCE (the withdrawal and the
+    // exchange sit in two wallets and used to come back twice: 13).
+    CHECK(parsed == 16);
+    CHECK(getTransactionsAsStrings().size() == 11);
+    bool withdrawalNative = false;
+    for (const auto &tx: DataHolder::GetInstance().GetTransactionManager()->getTransactions()) {
+        if (tx.getTransactionType() == crypto_withdrawal) {
+            withdrawalNative = std::fabs(static_cast<double>(tx.getNativeAmount()) - 14.19) < 1e-9;
+        }
+    }
+    CHECK(withdrawalNative);
+    std::filesystem::remove_all(dir);
+}
+
 static const Wallet &liveWallet(const std::string &currency) {
     return DataHolder::GetInstance().GetTransactionManager()->getWallets().at(currency);
 }
@@ -4793,6 +4818,7 @@ int main() {
     testUtf16Boundary();
     testDetectMode();
     testManualEntry();
+    testLoadKeepsEachRowOnce();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");
