@@ -1,0 +1,458 @@
+// See Spending.h for the contract.
+
+#include "Spending.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+
+#include "BalanceSheet.h"
+
+namespace {
+
+struct CategoryToken {
+    SpendCategory category;
+    const char *token;
+};
+
+const CategoryToken kTokens[] = {
+        {SpendCategory::Groceries, "GROCERIES"},
+        {SpendCategory::Dining, "DINING"},
+        {SpendCategory::Transport, "TRANSPORT"},
+        {SpendCategory::Shopping, "SHOPPING"},
+        {SpendCategory::Subscriptions, "SUBSCRIPTIONS"},
+        {SpendCategory::Utilities, "UTILITIES"},
+        {SpendCategory::Entertainment, "ENTERTAINMENT"},
+        {SpendCategory::Travel, "TRAVEL"},
+        {SpendCategory::Health, "HEALTH"},
+        {SpendCategory::Cash, "CASH"},
+        {SpendCategory::Other, "OTHER"},
+};
+
+//! Merchant keywords, matched against the merchant key. A keyword of up to
+//! three characters must be a whole word ("bp" must not hit "bpost
+//! shop"); longer ones match anywhere. First hit wins, so the specific
+//! entries ("amazon prime") come before the general ones ("amazon").
+struct Keyword {
+    const char *word;
+    SpendCategory category;
+};
+
+const Keyword kKeywords[] = {
+        // subscriptions before shopping / entertainment
+        {"amazon prime", SpendCategory::Subscriptions}, {"prime video", SpendCategory::Subscriptions},
+        {"netflix", SpendCategory::Subscriptions}, {"spotify", SpendCategory::Subscriptions},
+        {"disney", SpendCategory::Subscriptions}, {"apple.com", SpendCategory::Subscriptions},
+        {"itunes", SpendCategory::Subscriptions}, {"youtube", SpendCategory::Subscriptions},
+        {"google storage", SpendCategory::Subscriptions}, {"google one", SpendCategory::Subscriptions},
+        {"dazn", SpendCategory::Subscriptions}, {"sky", SpendCategory::Subscriptions},
+        {"hbo", SpendCategory::Subscriptions}, {"adobe", SpendCategory::Subscriptions},
+        {"microsoft", SpendCategory::Subscriptions}, {"openai", SpendCategory::Subscriptions},
+        {"chatgpt", SpendCategory::Subscriptions}, {"anthropic", SpendCategory::Subscriptions},
+        {"claude.ai", SpendCategory::Subscriptions}, {"patreon", SpendCategory::Subscriptions},
+        {"github", SpendCategory::Subscriptions}, {"streaming", SpendCategory::Subscriptions},
+        // groceries
+        {"supermarket", SpendCategory::Groceries}, {"grocer", SpendCategory::Groceries},
+        {"billa", SpendCategory::Groceries}, {"spar", SpendCategory::Groceries},
+        {"hofer", SpendCategory::Groceries}, {"lidl", SpendCategory::Groceries},
+        {"aldi", SpendCategory::Groceries}, {"rewe", SpendCategory::Groceries},
+        {"penny", SpendCategory::Groceries}, {"merkur", SpendCategory::Groceries},
+        {"mpreis", SpendCategory::Groceries}, {"edeka", SpendCategory::Groceries},
+        {"netto", SpendCategory::Groceries}, {"kaufland", SpendCategory::Groceries},
+        {"unimarkt", SpendCategory::Groceries}, {"carrefour", SpendCategory::Groceries},
+        {"tesco", SpendCategory::Groceries},
+        // dining
+        {"restaurant", SpendCategory::Dining}, {"ristorante", SpendCategory::Dining},
+        {"cafe", SpendCategory::Dining}, {"café", SpendCategory::Dining},
+        {"coffee", SpendCategory::Dining}, {"mcdonald", SpendCategory::Dining},
+        {"burger", SpendCategory::Dining}, {"kfc", SpendCategory::Dining},
+        {"subway", SpendCategory::Dining}, {"starbucks", SpendCategory::Dining},
+        {"pizza", SpendCategory::Dining}, {"lieferando", SpendCategory::Dining},
+        {"mjam", SpendCategory::Dining}, {"foodora", SpendCategory::Dining},
+        {"wolt", SpendCategory::Dining}, {"uber eats", SpendCategory::Dining},
+        {"bar", SpendCategory::Dining}, {"bistro", SpendCategory::Dining},
+        {"kebab", SpendCategory::Dining}, {"cafeteria", SpendCategory::Dining},
+        {"bakery", SpendCategory::Dining}, {"bäckerei", SpendCategory::Dining},
+        // transport
+        {"uber", SpendCategory::Transport}, {"bolt", SpendCategory::Transport},
+        {"taxi", SpendCategory::Transport}, {"öbb", SpendCategory::Transport},
+        {"oebb", SpendCategory::Transport}, {"wiener linien", SpendCategory::Transport},
+        {"bahn", SpendCategory::Transport}, {"flixbus", SpendCategory::Transport},
+        {"shell", SpendCategory::Transport}, {"omv", SpendCategory::Transport},
+        {"bp", SpendCategory::Transport}, {"eni", SpendCategory::Transport},
+        {"jet", SpendCategory::Transport}, {"avia", SpendCategory::Transport},
+        {"tankstelle", SpendCategory::Transport}, {"parking", SpendCategory::Transport},
+        {"parken", SpendCategory::Transport}, {"lime", SpendCategory::Transport},
+        {"tier", SpendCategory::Transport},
+        // utilities
+        {"a1", SpendCategory::Utilities}, {"magenta", SpendCategory::Utilities},
+        {"drei", SpendCategory::Utilities}, {"spusu", SpendCategory::Utilities},
+        {"wien energie", SpendCategory::Utilities}, {"verbund", SpendCategory::Utilities},
+        {"evn", SpendCategory::Utilities}, {"strom", SpendCategory::Utilities},
+        {"vodafone", SpendCategory::Utilities}, {"telekom", SpendCategory::Utilities},
+        // entertainment
+        {"cinema", SpendCategory::Entertainment}, {"kino", SpendCategory::Entertainment},
+        {"cineplexx", SpendCategory::Entertainment}, {"steam", SpendCategory::Entertainment},
+        {"playstation", SpendCategory::Entertainment}, {"nintendo", SpendCategory::Entertainment},
+        {"xbox", SpendCategory::Entertainment}, {"oeticket", SpendCategory::Entertainment},
+        {"eventim", SpendCategory::Entertainment}, {"club", SpendCategory::Entertainment},
+        // travel
+        {"airbnb", SpendCategory::Travel}, {"booking.com", SpendCategory::Travel},
+        {"hotel", SpendCategory::Travel}, {"ryanair", SpendCategory::Travel},
+        {"austrian airlines", SpendCategory::Travel}, {"lufthansa", SpendCategory::Travel},
+        {"wizz", SpendCategory::Travel}, {"easyjet", SpendCategory::Travel},
+        {"expedia", SpendCategory::Travel},
+        // health
+        {"apotheke", SpendCategory::Health}, {"pharmacy", SpendCategory::Health},
+        {"arzt", SpendCategory::Health}, {"doctor", SpendCategory::Health},
+        {"fitness", SpendCategory::Health}, {"gym", SpendCategory::Health},
+        {"mcfit", SpendCategory::Health},
+        // cash
+        {"atm", SpendCategory::Cash}, {"bankomat", SpendCategory::Cash},
+        {"cash withdrawal", SpendCategory::Cash},
+        // shopping last: the broad names
+        {"amazon", SpendCategory::Shopping}, {"zalando", SpendCategory::Shopping},
+        {"ikea", SpendCategory::Shopping}, {"mediamarkt", SpendCategory::Shopping},
+        {"saturn", SpendCategory::Shopping}, {"h&m", SpendCategory::Shopping},
+        {"zara", SpendCategory::Shopping}, {"primark", SpendCategory::Shopping},
+        {"dm", SpendCategory::Shopping}, {"müller", SpendCategory::Shopping},
+        {"bipa", SpendCategory::Shopping}, {"ebay", SpendCategory::Shopping},
+        {"aliexpress", SpendCategory::Shopping}, {"temu", SpendCategory::Shopping},
+        {"shein", SpendCategory::Shopping}, {"store", SpendCategory::Shopping},
+        {"shop", SpendCategory::Shopping},
+};
+
+//! Export (Curve) categories that map onto the vocabulary.
+struct ExportCategory {
+    const char *name;   // lower-case
+    SpendCategory category;
+};
+
+const ExportCategory kExportCategories[] = {
+        {"groceries", SpendCategory::Groceries}, {"food", SpendCategory::Dining},
+        {"eating out", SpendCategory::Dining}, {"cafe", SpendCategory::Dining},
+        {"transport", SpendCategory::Transport}, {"shopping", SpendCategory::Shopping},
+        {"bills", SpendCategory::Utilities}, {"entertainment", SpendCategory::Entertainment},
+        {"leisure", SpendCategory::Entertainment}, {"travel", SpendCategory::Travel},
+        {"health", SpendCategory::Health}, {"cash", SpendCategory::Cash},
+};
+
+bool isWordChar(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80;
+}
+
+bool containsKeyword(const std::string &key, const std::string &word) {
+    if (word.size() > 3) return key.find(word) != std::string::npos;
+    for (size_t pos = key.find(word); pos != std::string::npos; pos = key.find(word, pos + 1)) {
+        const bool startOk = pos == 0 || !isWordChar(key[pos - 1]);
+        const size_t end = pos + word.size();
+        const bool endOk = end == key.size() || !isWordChar(key[end]);
+        if (startOk && endOk) return true;
+    }
+    return false;
+}
+
+std::string lower(const std::string &s) {
+    std::string out = s;
+    for (auto &c: out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+std::string money(double v) {
+    return SheetSerde::formatDecimalSigned(std::round(v * 100.0) / 100.0);
+}
+
+std::string isoDate(long long day) {
+    int y, m, d;
+    Spending::civilFromEpochDay(day, y, m, d);
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", y, m, d);
+    return buf;
+}
+
+double median(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    const size_t n = v.size();
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0;
+}
+
+} // namespace
+
+const char *spendCategoryToken(SpendCategory c) {
+    for (const auto &t: kTokens) {
+        if (t.category == c) return t.token;
+    }
+    return "OTHER";
+}
+
+bool spendCategoryFromToken(const std::string &token, SpendCategory &out) {
+    for (const auto &t: kTokens) {
+        if (token == t.token) {
+            out = t.category;
+            return true;
+        }
+    }
+    return false;
+}
+
+const std::vector<SpendCategory> &allSpendCategories() {
+    static const std::vector<SpendCategory> all = [] {
+        std::vector<SpendCategory> v;
+        for (const auto &t: kTokens) v.push_back(t.category);
+        return v;
+    }();
+    return all;
+}
+
+namespace Spending {
+
+std::string merchantKey(const std::string &merchant) {
+    std::string out;
+    bool space = false;
+    for (char c: lower(merchant)) {
+        if (std::isspace(static_cast<unsigned char>(c))) {
+            space = !out.empty();
+            continue;
+        }
+        if (space) out += ' ';
+        space = false;
+        out += c;
+    }
+    for (const char *prefix: {"refund reversal: ", "refund: ", "crv*"}) {
+        const std::string p(prefix);
+        if (out.compare(0, p.size(), p) == 0) out = out.substr(p.size());
+    }
+    return out;
+}
+
+SpendCategory categorize(const std::string &merchant, const std::string &exportCategory) {
+    const std::string exported = lower(exportCategory);
+    for (const auto &e: kExportCategories) {
+        if (exported == e.name) return e.category;
+    }
+    const std::string key = merchantKey(merchant);
+    for (const auto &k: kKeywords) {
+        if (containsKeyword(key, k.word)) return k.category;
+    }
+    return SpendCategory::Other;
+}
+
+std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions) {
+    std::vector<SpendRow> rows;
+    for (const auto &tx: cardTransactions) {
+        if (tx.isExcludedFromTotals()) continue;
+        const TransactionData d = tx.getTransactionData();
+        if (d.transactionTypeString == "EUR -> EUR") continue;   // a card top-up
+        const std::string &hash = d.transactionHash;
+        const bool curve = !hash.empty() && hash.rfind("manual:", 0) != 0;
+        // A Curve row's EUR is the funding amount (its "native" is the
+        // foreign-spend amount, in the foreign currency).
+        const auto value = static_cast<double>(curve ? d.amount : d.nativeAmount);
+        if (!std::isfinite(value) || value == 0.0) continue;
+        const double eur = curve ? value : -value;
+        // A credit is a refund only when it says so; other credits (top-ups,
+        // transfers, cashback) are not spending.
+        if (eur < 0.0 && lower(d.description).rfind("refund", 0) != 0) continue;
+        SpendRow row;
+        row.merchant = d.description;
+        row.key = merchantKey(d.description);
+        row.year = d.transactionDate.tm_year + 1900;
+        row.month = d.transactionDate.tm_mon + 1;
+        row.epochDay = epochDay(row.year, row.month, d.transactionDate.tm_mday);
+        row.eur = eur;
+        if (curve) {
+            const size_t sep = d.notes.find(": ");
+            row.exportCategory = sep == std::string::npos ? d.notes : d.notes.substr(0, sep);
+        }
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+SpendCategory categoryOf(const SpendRow &row,
+                         const std::map<std::string, SpendCategory> &overrides) {
+    const auto it = overrides.find(row.key);
+    if (it != overrides.end()) return it->second;
+    return categorize(row.merchant, row.exportCategory);
+}
+
+bool parseMonth(const std::string &ym, int &year, int &month) {
+    if (ym.size() != 7 || ym[4] != '-') return false;
+    for (size_t i: {0, 1, 2, 3, 5, 6}) {
+        if (!std::isdigit(static_cast<unsigned char>(ym[i]))) return false;
+    }
+    year = std::stoi(ym.substr(0, 4));
+    month = std::stoi(ym.substr(5, 2));
+    return month >= 1 && month <= 12;
+}
+
+std::vector<std::string> byCategory(const std::vector<SpendRow> &rows,
+                                    const std::map<std::string, SpendCategory> &overrides,
+                                    int year, int month) {
+    std::map<SpendCategory, std::pair<double, int>> sums;
+    for (const auto &r: rows) {
+        if (r.year != year || r.month != month) continue;
+        auto &s = sums[categoryOf(r, overrides)];
+        s.first += r.eur;
+        if (r.eur > 0.0) ++s.second;
+    }
+    std::vector<std::string> lines;
+    for (SpendCategory c: allSpendCategories()) {
+        const auto it = sums.find(c);
+        if (it == sums.end()) continue;
+        lines.push_back(std::string("CAT;") + spendCategoryToken(c) + ";" + money(it->second.first) +
+                        ";" + std::to_string(it->second.second));
+    }
+    return lines;
+}
+
+double spentIn(const std::vector<SpendRow> &rows,
+               const std::map<std::string, SpendCategory> &overrides,
+               SpendCategory category, int year, int month) {
+    double sum = 0.0;
+    for (const auto &r: rows) {
+        if (r.year == year && r.month == month && categoryOf(r, overrides) == category) sum += r.eur;
+    }
+    return sum;
+}
+
+std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
+                                   const std::map<std::string, SpendCategory> &overrides,
+                                   int year, int month) {
+    struct Agg {
+        std::string merchant;
+        SpendCategory category = SpendCategory::Other;
+        double eur = 0.0;
+        int payments = 0;
+    };
+    std::map<std::string, Agg> byKey;
+    for (const auto &r: rows) {
+        if (year != 0 && (r.year != year || r.month != month)) continue;
+        auto [it, fresh] = byKey.emplace(r.key, Agg());
+        if (fresh) {
+            it->second.merchant = r.merchant;
+            it->second.category = categoryOf(r, overrides);
+        }
+        it->second.eur += r.eur;
+        if (r.eur > 0.0) ++it->second.payments;
+    }
+    std::vector<std::pair<std::string, Agg>> sorted(byKey.begin(), byKey.end());
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const auto &a, const auto &b) { return a.second.eur > b.second.eur; });
+    std::vector<std::string> lines;
+    for (const auto &[key, a]: sorted) {
+        lines.push_back("MER;" + SheetSerde::escapeField(a.merchant) + ";" +
+                        spendCategoryToken(a.category) + ";" + money(a.eur) + ";" +
+                        std::to_string(a.payments) + ";" + (overrides.count(key) ? "1" : "0"));
+    }
+    return lines;
+}
+
+std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
+                                   const std::map<std::string, SpendCategory> &overrides,
+                                   long long todayEpochDay) {
+    std::map<std::string, std::vector<const SpendRow *>> byKey;
+    for (const auto &r: rows) {
+        if (r.eur > 0.0) byKey[r.key].push_back(&r);
+    }
+    struct Hit {
+        double monthly;
+        std::string line;
+    };
+    std::vector<Hit> hits;
+    for (auto &[key, list]: byKey) {
+        if (list.size() < 2) continue;
+        std::stable_sort(list.begin(), list.end(),
+                         [](const SpendRow *a, const SpendRow *b) { return a->epochDay < b->epochDay; });
+        std::vector<double> gaps;
+        for (size_t i = 1; i < list.size(); ++i) {
+            gaps.push_back(static_cast<double>(list[i]->epochDay - list[i - 1]->epochDay));
+        }
+        const double gap = median(gaps);
+        struct Cadence {
+            const char *name;
+            double lo, hi, nominal, perMonth;
+        };
+        static const Cadence cadences[] = {
+                {"WEEKLY", 5, 9, 7, 52.0 / 12.0},
+                {"MONTHLY", 25, 35, 30.4375, 1.0},
+                {"YEARLY", 350, 380, 365.25, 1.0 / 12.0},
+        };
+        const Cadence *cadence = nullptr;
+        for (const auto &c: cadences) {
+            if (gap >= c.lo && gap <= c.hi) cadence = &c;
+        }
+        if (cadence == nullptr) continue;
+        const bool yearly = cadence->nominal > 300;
+        if (list.size() < (yearly ? 2u : 3u)) continue;
+        const size_t allowed = list.size() >= 4 ? 1 : 0;
+        size_t offGaps = 0;
+        for (double g: gaps) {
+            if (g < cadence->lo || g > cadence->hi) ++offGaps;
+        }
+        if (offGaps > allowed) continue;
+        std::vector<double> amounts;
+        for (const auto *r: list) amounts.push_back(r->eur);
+        const double typical = median(amounts);
+        size_t offAmounts = 0;
+        for (double a: amounts) {
+            if (std::fabs(a - typical) > 0.25 * typical) ++offAmounts;
+        }
+        if (offAmounts > allowed) continue;
+        const long long last = list.back()->epochDay;
+        long long next = last + 7;
+        if (cadence->nominal > 8) {
+            // Calendar steps: the same day next month / next year (clamped
+            // to the month's length).
+            int y, m, d;
+            civilFromEpochDay(last, y, m, d);
+            if (yearly) {
+                ++y;
+            } else if (++m > 12) {
+                m = 1;
+                ++y;
+            }
+            static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+            const bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+            d = std::min(d, kDays[m - 1] + (m == 2 && leap ? 1 : 0));
+            next = epochDay(y, m, d);
+        }
+        if (todayEpochDay > next + static_cast<long long>(std::llround(cadence->nominal))) continue;
+        const SpendRow &first = *list.front();
+        hits.push_back({typical * cadence->perMonth,
+                        "REC;" + SheetSerde::escapeField(first.merchant) + ";" +
+                                spendCategoryToken(categoryOf(first, overrides)) + ";" + money(typical) +
+                                ";" + cadence->name + ";" + isoDate(last) + ";" + isoDate(next) + ";" +
+                                std::to_string(list.size())});
+    }
+    std::stable_sort(hits.begin(), hits.end(),
+                     [](const Hit &a, const Hit &b) { return a.monthly > b.monthly; });
+    std::vector<std::string> lines;
+    for (auto &h: hits) lines.push_back(std::move(h.line));
+    return lines;
+}
+
+// Howard Hinnant's days_from_civil / civil_from_days.
+long long epochDay(int year, int month, int day) {
+    year -= month <= 2;
+    const long long era = (year >= 0 ? year : year - 399) / 400;
+    const auto yoe = static_cast<unsigned>(year - era * 400);
+    const unsigned doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<long long>(doe) - 719468;
+}
+
+void civilFromEpochDay(long long z, int &year, int &month, int &dayOfMonth) {
+    z += 719468;
+    const long long era = (z >= 0 ? z : z - 146096) / 146097;
+    const auto doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    dayOfMonth = static_cast<int>(doy - (153 * mp + 2) / 5 + 1);
+    month = static_cast<int>(mp < 10 ? mp + 3 : mp - 9);
+    year = static_cast<int>(yoe) + static_cast<int>(era * 400) + (month <= 2);
+}
+
+} // namespace Spending

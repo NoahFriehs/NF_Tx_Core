@@ -241,6 +241,11 @@ std::string computeReturns(const std::string &series);
 //! Stateless - no DataHolder access, callable from any thread.
 int detectMode(const std::vector<std::string> &lines);
 
+//! The computed read views of the live core (DataHolder::query): one
+//! query string in ("SPEND;2026-11", "RECURRING", ...), lines out. Empty
+//! for an unknown query or no live core.
+std::vector<std::string> coreQuery(const std::string &query);
+
 }
 
 #endif //NF_TX_CORE_LIBRARY_H

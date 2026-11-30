@@ -3,6 +3,9 @@
 #include <string>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <set>
 
 #include "ExportCsv.h"
 #include "Util/Util.h"
@@ -232,11 +235,91 @@ std::string DataHolder::exportCsv() {
                                    SheetSerde::todayWallClock());
 }
 
+namespace {
+
+std::string monthOf(const std::tm &t) {
+    char buf[8];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d", t.tm_year + 1900, t.tm_mon + 1);
+    return buf;
+}
+
+std::string money2(double v) {
+    return SheetSerde::formatDecimalSigned(std::round(v * 100.0) / 100.0);
+}
+
+} // namespace
+
+std::vector<std::string> DataHolder::query(const std::string &q) {
+    std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
+    if (!transactionManager) return {};
+    const std::string head = q.substr(0, q.find(';'));
+    const std::string arg = q.find(';') == std::string::npos ? "" : q.substr(q.find(';') + 1);
+    if (head == "CATEGORIES") {
+        std::vector<std::string> out;
+        for (SpendCategory c: allSpendCategories()) out.emplace_back(spendCategoryToken(c));
+        return out;
+    }
+    const auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
+    const auto overrides = sheet_.overrideMap();
+    if (head == "MONTHS") {
+        std::set<std::string> months;
+        for (const auto &r: rows) {
+            char buf[8];
+            std::snprintf(buf, sizeof(buf), "%04d-%02d", r.year, r.month);
+            months.insert(buf);
+        }
+        return {months.rbegin(), months.rend()};
+    }
+    if (head == "RECURRING") {
+        const std::tm today = SheetSerde::todayWallClock();
+        return Spending::recurring(rows, overrides,
+                                   Spending::epochDay(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday));
+    }
+    int y = 0, m = 0;
+    if (head == "MERCHANTS" && arg == "ALL") return Spending::merchants(rows, overrides, 0, 0);
+    if (!Spending::parseMonth(arg, y, m)) return {};
+    if (head == "SPEND") return Spending::byCategory(rows, overrides, y, m);
+    if (head == "MERCHANTS") return Spending::merchants(rows, overrides, y, m);
+    if (head == "BUDGETS") {
+        std::vector<std::string> out;
+        for (const auto &b: sheet_.getBudgets()) {
+            const double spent = Spending::spentIn(rows, overrides, b.category, y, m);
+            out.push_back("BUD;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
+                          SheetSerde::formatDecimal(b.limitEur) + ";" + money2(spent) + ";" +
+                          money2(spent / b.limitEur * 100.0));
+        }
+        return out;
+    }
+    return {};
+}
+
+std::vector<std::string> DataHolder::budgetCheckLocked(const std::tm &today, bool &changed) {
+    const std::string month = monthOf(today);
+    if (sheet_.pruneBudgetLatches(month)) changed = true;
+    if (sheet_.getBudgets().empty()) return {};
+    const auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
+    const auto overrides = sheet_.overrideMap();
+    std::vector<std::string> fired;
+    for (const auto &b: sheet_.getBudgets()) {
+        const double spent = Spending::spentIn(rows, overrides, b.category,
+                                               today.tm_year + 1900, today.tm_mon + 1);
+        const double percent = spent / b.limitEur * 100.0;
+        const int level = percent >= 100.0 ? 100 : percent >= 80.0 ? 80 : 0;
+        if (level == 0 || level <= sheet_.budgetLatch(b.id, month)) continue;
+        sheet_.setBudgetLatch(b.id, month, level);
+        changed = true;
+        fired.push_back("FIRED;BUDGET;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
+                        std::to_string(level) + ";" + money2(spent) + ";" +
+                        SheetSerde::formatDecimal(b.limitEur));
+    }
+    return fired;
+}
+
 std::vector<std::string> DataHolder::alertCheck() {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     if (!transactionManager) return {};
     bool stateChanged = false;
-    const std::vector<std::string> firedLines = sheet_.alertCheck(
+    std::vector<std::string> firedLines = sheet_.alertCheck(
             transactionManager->getTotalValueOfAssetsIncludingBuffer(),
             // The current-price lookup the automaton consumes: same
             // hierarchy as the valuation, held-scope only (a symbol the
@@ -246,6 +329,9 @@ std::vector<std::string> DataHolder::alertCheck() {
                 return transactionManager->currentPrice(symbol, price);
             },
             SheetSerde::todayWallClock(), stateChanged);
+    for (auto &line: budgetCheckLocked(SheetSerde::todayWallClock(), stateChanged)) {
+        firedLines.push_back(std::move(line));
+    }
     if (stateChanged) {
         // A crossing (fire or disarm) is sheet state: persist it at
         // the worker cadence (the atomic write already exists).

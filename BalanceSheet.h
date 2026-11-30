@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "Spending.h"
+
 //! The user-declared category of a non-financial asset. The core is the
 //! vocabulary owner: the serde line carries one of the six tokens, the
 //! parser rejects anything else (the serde IS the validator), and the app
@@ -108,6 +110,26 @@ struct ManualTx {
     double eur = 0.0;
     //! Optional note (escaped; empty = none, "-" in the line).
     std::string note;
+};
+
+//! A user re-assignment of a merchant to a category (the category
+//! override collection); keyed by the merchant's normalized key.
+struct CategoryOverride {
+    //! App-generated id (a UUID), the upsert/delete key.
+    std::string id;
+    //! The merchant as shown (escaped text, max 512); its key is
+    //! Spending::merchantKey of it.
+    std::string merchant;
+    SpendCategory category = SpendCategory::Other;
+};
+
+//! A monthly spending limit for one category (the budget collection).
+struct Budget {
+    //! App-generated id (a UUID), the upsert/delete key.
+    std::string id;
+    SpendCategory category = SpendCategory::Other;
+    //! The monthly limit, EUR (> 0, finite).
+    double limitEur = 0.0;
 };
 
 //! One user-maintained debt line (the liability collection). The current
@@ -287,6 +309,23 @@ public:
     //! The manual transaction collection (active; input order).
     const std::vector<ManualTx> &getManualTxs() const { return manualTxs_; }
 
+    //! The category overrides (active; input order) and as the
+    //! merchant key -> category map the spending views take (a later
+    //! entry for the same key wins).
+    const std::vector<CategoryOverride> &getCategoryOverrides() const { return overrides_; }
+    std::map<std::string, SpendCategory> overrideMap() const;
+
+    //! The budget collection (active; input order).
+    const std::vector<Budget> &getBudgets() const { return budgets_; }
+
+    //! The core-owned budget latches: "<budgetId>;<YYYY-MM>" -> the highest
+    //! level (80 or 100) already notified that month. Never user-editable
+    //! (setLine rejects "BX"); persisted as "BX;<budgetId>;<YYYY-MM>;<level>".
+    int budgetLatch(const std::string &budgetId, const std::string &month) const;
+    void setBudgetLatch(const std::string &budgetId, const std::string &month, int level);
+    //! Drops latches of other months and of deleted budgets; true = any dropped.
+    bool pruneBudgetLatches(const std::string &month);
+
     //! Replace the current EUR stock prices (symbol -> price, finite and
     //! > 0; anything else is ignored). Runtime state, NOT persisted: the
     //! app pushes its cached prices at core start and after each pass.
@@ -417,8 +456,13 @@ public:
     //!     amount  - decimal > 0 (SPEND: >= 0, ignored)
     //!     eur     - decimal >= 0 (SPEND: > 0)
     //!     note    - escaped text, max 512, "-" for none
+    //! The category override line (kind "CM"):
+    //!   CM;<id>;<merchant>;<category>   (merchant escaped, max 512;
+    //!   category one of the Spending tokens)
+    //! The budget line (kind "BG"):
+    //!   BG;<id>;<category>;<limitEur>   (limit decimal > 0)
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S" and "T". setLine is a validator-fronted UPSERT BY id: a
+    //! "L", "A", "G", "AL", "S", "T", "CM" and "BG" ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
     //! returns false.
@@ -500,6 +544,13 @@ private:
     //! setLine and parse). false on a bad line.
     static bool parseAlertLine(const std::string &line, std::string &outId,
                                PriceAlert &out);
+    //! Parse + validate one category override / budget / budget latch.
+    static bool parseOverrideLine(const std::string &line, std::string &outId,
+                                  CategoryOverride &out);
+    static bool parseBudgetLine(const std::string &line, std::string &outId, Budget &out);
+    static bool parseBudgetLatchLine(const std::string &line, std::string &outKey, int &outLevel);
+    static std::string overrideLine(const CategoryOverride &o);
+    static std::string budgetLine(const Budget &b);
     //! Parse + validate one manual transaction (the "T" kind).
     static bool parseManualLine(const std::string &line, std::string &outId,
                                 ManualTx &out);
@@ -519,6 +570,9 @@ private:
     std::map<std::string, GoalLatch> goalLatches_;
     std::vector<StockHolding> stockHoldings_;
     std::vector<ManualTx> manualTxs_;
+    std::vector<CategoryOverride> overrides_;
+    std::vector<Budget> budgets_;
+    std::map<std::string, int> budgetLatches_;
     std::map<std::string, double> stockPrices_;
 };
 

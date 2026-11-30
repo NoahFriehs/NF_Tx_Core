@@ -38,6 +38,7 @@
 #include "../Util/Util.h"
 #include "../Util/Utf16.h"
 #include "../DataHolder.h"
+#include "../Spending.h"
 #include "../ExportCsv.h"
 #include "../Wallet/Wallet.h"
 
@@ -4020,6 +4021,9 @@ static void testDlsymSurfaceLinkage() {
     const SubDailyFn spent = getSubDailySpentSeries;
     const SubDailyFn wallet = getSubDailyWalletSeries;
     const ReturnsFn returns = computeReturns;
+    using QueryFn = std::vector<std::string> (*)(const std::string &);
+    const QueryFn query = coreQuery;
+    CHECK(query != nullptr);
     CHECK(daily != nullptr);
     CHECK(spent != nullptr);
     CHECK(wallet != nullptr);
@@ -4604,6 +4608,122 @@ static void testDetectMode() {
     CHECK(detectMode({"a,b,c", "1,2,3"}) == -1);
 }
 
+static SpendRow spendRow(const std::string &merchant, int y, int m, int d, double eur) {
+    SpendRow r;
+    r.merchant = merchant;
+    r.key = Spending::merchantKey(merchant);
+    r.year = y;
+    r.month = m;
+    r.epochDay = Spending::epochDay(y, m, d);
+    r.eur = eur;
+    return r;
+}
+
+static void testSpending() {
+    SECTION("spending: merchant keys and the category table");
+    CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify ab");
+    CHECK(Spending::merchantKey("Refund: Billa 12") == "billa 12");
+    CHECK(Spending::categorize("Crv*SPOTIFY AB", "") == SpendCategory::Subscriptions);
+    CHECK(Spending::categorize("BP Tankstelle Wien", "") == SpendCategory::Transport);
+    CHECK(Spending::categorize("BPOST shop", "") == SpendCategory::Shopping);   // "bp" is a whole word only
+    CHECK(Spending::categorize("Amazon Prime*AB12", "") == SpendCategory::Subscriptions);
+    CHECK(Spending::categorize("AMAZON MKTP DE", "") == SpendCategory::Shopping);
+    CHECK(Spending::categorize("BILLA DANKT 1234", "") == SpendCategory::Groceries);
+    CHECK(Spending::categorize("Random Holding LLC", "") == SpendCategory::Other);
+    CHECK(Spending::categorize("Ristorante Milano", "Travel") == SpendCategory::Travel);   // the export wins
+    SpendCategory parsed;
+    CHECK(spendCategoryFromToken("DINING", parsed) && parsed == SpendCategory::Dining);
+    CHECK(!spendCategoryFromToken("dining", parsed));
+    int y, m, d;
+    Spending::civilFromEpochDay(Spending::epochDay(2024, 2, 29), y, m, d);
+    CHECK(y == 2024 && m == 2 && d == 29);
+    CHECK(Spending::epochDay(1970, 1, 1) == 0);
+
+    SECTION("spending: per category from the card fixtures (both sign conventions)");
+    CHECK(initWithData(loadFixture("curve_card.csv"), static_cast<int>(Mode::CurveCard), "tests.log", 0));
+    // REFUNDED / Declined rows are excluded; Curve books payments positive,
+    // in the funding EUR (the 118 USD lunch cost 125 EUR).
+    CHECK((coreQuery("SPEND;2026-03") == std::vector<std::string>{
+            "CAT;GROCERIES;57.75;2", "CAT;DINING;25;1", "CAT;SHOPPING;1234.56;1", "CAT;TRAVEL;125;1"}));
+    CHECK((coreQuery("MONTHS") == std::vector<std::string>{"2026-03"}));
+    CHECK(coreQuery("SPEND;2026-13").empty());
+    CHECK(coreQuery("NOPE").empty());
+    CHECK(coreQuery("CATEGORIES").size() == 11);
+
+    CHECK(initWithData(loadFixture("cdc_card.csv"), static_cast<int>(Mode::Card), "tests.log", 0));
+    CHECK((coreQuery("SPEND;2024-04") == std::vector<std::string>{
+            "CAT;GROCERIES;52;2", "CAT;DINING;15;1", "CAT;SUBSCRIPTIONS;5;1"}));
+
+    SECTION("spending: a merchant override re-files every view");
+    CHECK(sheetSet("CM;o1;Cafeteria;GROCERIES"));
+    CHECK((coreQuery("SPEND;2024-04") == std::vector<std::string>{
+            "CAT;GROCERIES;67;3", "CAT;SUBSCRIPTIONS;5;1"}));
+    const auto merchantsApril = coreQuery("MERCHANTS;2024-04");
+    CHECK(merchantsApril.size() == 4);
+    CHECK(merchantsApril[0] == "MER;Groceries;GROCERIES;42;1;0");
+    CHECK(std::find(merchantsApril.begin(), merchantsApril.end(),
+                    "MER;Cafeteria;GROCERIES;15;1;1") != merchantsApril.end());
+    // A second override for the same merchant replaces the first.
+    CHECK(sheetSet("CM;o2;CAFETERIA;HEALTH"));
+    CHECK(sheetList("CM").size() == 1);
+    CHECK(!sheetSet("CM;o3;Cafeteria;FOOD"));
+    CHECK(sheetDelete("CMo2"));
+    CHECK(coreQuery("SPEND;2024-04")[1] == "CAT;DINING;15;1");
+
+    SECTION("spending: recurring payments");
+    {
+        std::vector<SpendRow> rows;
+        for (int month = 1; month <= 5; ++month) rows.push_back(spendRow("NETFLIX.COM", 2026, month, 3, 12.99));
+        for (int week = 0; week < 4; ++week) rows.push_back(spendRow("Gym Club", 2026, 5, 1 + 7 * week, 9.90));
+        rows.push_back(spendRow("Random Shop", 2026, 1, 5, 20.0));
+        rows.push_back(spendRow("Random Shop", 2026, 3, 20, 80.0));
+        rows.push_back(spendRow("Random Shop", 2026, 4, 2, 15.0));
+        // Monthly with one odd amount among 4 (allowed), and a stale one.
+        for (int month = 1; month <= 4; ++month) {
+            rows.push_back(spendRow("Strom AG", 2026, month, 10, month == 2 ? 140.0 : 60.0));
+        }
+        for (int month = 1; month <= 3; ++month) rows.push_back(spendRow("Old Mag", 2025, month, 1, 5.0));
+        const long long today = Spending::epochDay(2026, 5, 25);
+        const auto rec = Spending::recurring(rows, {}, today);
+        CHECK(rec.size() == 3);
+        CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4");
+        CHECK(rec[1] == "REC;Gym Club;ENTERTAINMENT;9.9;WEEKLY;2026-05-22;2026-05-29;4");
+        CHECK(rec[2] == "REC;NETFLIX.COM;SUBSCRIPTIONS;12.99;MONTHLY;2026-05-03;2026-06-03;5");
+    }
+
+    SECTION("spending: budgets and their 80/100 % alerts (once per month and level)");
+    {
+        const std::tm today = SheetSerde::todayWallClock();
+        char stamp[24];
+        std::snprintf(stamp, sizeof(stamp), "%04d-%02d-01T09:00:00", today.tm_year + 1900, today.tm_mon + 1);
+        char month[8];
+        std::snprintf(month, sizeof(month), "%04d-%02d", today.tm_year + 1900, today.tm_mon + 1);
+        CHECK(sheetSet("BG;b1;GROCERIES;100"));
+        CHECK(!sheetSet("BG;b2;GROCERIES;0"));
+        CHECK(sheetSet(std::string("T;s1;") + stamp + ";SPEND;Billa;0;85;-"));
+        CHECK((coreQuery(std::string("BUDGETS;") + month) ==
+               std::vector<std::string>{"BUD;b1;GROCERIES;100;85;85"}));
+        CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;GROCERIES;80;85;100"}));
+        CHECK(alertCheck().empty());
+        CHECK(sheetSet(std::string("T;s2;") + stamp + ";SPEND;Spar;0;20;-"));
+        CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;GROCERIES;100;105;100"}));
+        CHECK(alertCheck().empty());
+        // The latch is saved with the sheet and survives a parse round trip.
+        const std::string text = DataHolder::GetInstance().getSheet().serialize(today);
+        CHECK(text.find(std::string("BX;b1;") + month + ";100") != std::string::npos);
+        BalanceSheet copy;
+        CHECK(copy.parse(text) == 0);
+        CHECK(copy.budgetLatch("b1", month) == 100);
+        CHECK(!sheetSet(std::string("BX;b1;") + month + ";80"));   // core-owned
+        // Deleting the budget drops its latch on the next pass.
+        CHECK(sheetDelete("Ts1"));
+        CHECK(sheetDelete("Ts2"));
+        CHECK(sheetDelete("BGb1"));
+        CHECK(alertCheck().empty());
+        CHECK(DataHolder::GetInstance().getSheet().serialize(today).find("BX;") == std::string::npos);
+    }
+}
+
 static void testLoadKeepsEachRowOnce() {
     SECTION("load: a row stored in two wallets is listed once, as parsed");
     const std::string dir =
@@ -4819,6 +4939,7 @@ int main() {
     testDetectMode();
     testManualEntry();
     testLoadKeepsEachRowOnce();
+    testSpending();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

@@ -139,6 +139,17 @@ public:
     //! from the manual rows alone (a manual-only user).
     void syncManual();
 
+    //! The computed read views over the live core, one query string in,
+    //! lines out (empty for an unknown query or no live core):
+    //!   "CATEGORIES"           -> the category tokens, display order
+    //!   "MONTHS"               -> "YYYY-MM" with card spending, newest first
+    //!   "SPEND;YYYY-MM"        -> Spending::byCategory lines
+    //!   "MERCHANTS;YYYY-MM|ALL"-> Spending::merchants lines
+    //!   "RECURRING"            -> Spending::recurring lines (as of today)
+    //!   "BUDGETS;YYYY-MM"      -> "BUD;<id>;<category>;<limit>;<spent>;<percent>"
+    //! The overrides of the sheet apply to every view.
+    std::vector<std::string> query(const std::string &q);
+
     //! The ledger rows of one manual entry (crypto bucket or card
     //! bucket, see syncManual); public for the tests.
     static BaseTransaction manualRow(const ManualTx &t);
@@ -158,6 +169,12 @@ private:
 
     // syncManual with mutexData already held.
     void syncManualLocked();
+
+    // The budget part of the alert pass (mutexData held): fires
+    // "FIRED;BUDGET;<id>;<category>;<80|100>;<spent>;<limit>" once per
+    // budget, month and level (only the highest new level of a pass);
+    // [changed] = a latch was set or pruned.
+    std::vector<std::string> budgetCheckLocked(const std::tm &today, bool &changed);
 
     bool initialized_ = false;
     mutable std::mutex mutexData; // mutable allows locking in const functions

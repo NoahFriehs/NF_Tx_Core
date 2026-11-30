@@ -15,6 +15,7 @@ set(NF_TX_CORE_SOURCES
         Price/Cache.cpp
         Price/PriceCache.cpp
         ReturnMetrics.cpp
+        Spending.cpp
         Transaction/BaseTransaction.cpp
         TransactionManager.cpp
         TransactionParser.cpp

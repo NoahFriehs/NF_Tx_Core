@@ -420,6 +420,92 @@ std::string BalanceSheet::lineOf(const ManualTx &t) {
     return line;
 }
 
+bool BalanceSheet::parseOverrideLine(const std::string &line, std::string &outId,
+                                     CategoryOverride &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "CM") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    if (!validLabel(f[2]) || Spending::merchantKey(f[2]).empty()) return false;
+    SpendCategory category;
+    if (!spendCategoryFromToken(f[3], category)) return false;
+    out = CategoryOverride();
+    out.id = outId;
+    out.merchant = f[2];
+    out.category = category;
+    return true;
+}
+
+bool BalanceSheet::parseBudgetLine(const std::string &line, std::string &outId, Budget &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "BG") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    SpendCategory category;
+    if (!spendCategoryFromToken(f[2], category)) return false;
+    double limit = 0.0;
+    if (!SheetSerde::parseDecimal(f[3], limit) || limit <= 0.0) return false;
+    out = Budget();
+    out.id = outId;
+    out.category = category;
+    out.limitEur = limit;
+    return true;
+}
+
+bool BalanceSheet::parseBudgetLatchLine(const std::string &line, std::string &outKey, int &outLevel) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "BX") return false;
+    if (!validId(f[1])) return false;
+    int y, m;
+    if (!Spending::parseMonth(f[2], y, m)) return false;
+    if (f[3] != "80" && f[3] != "100") return false;
+    outKey = f[1] + ";" + f[2];
+    outLevel = std::stoi(f[3]);
+    return true;
+}
+
+std::string BalanceSheet::overrideLine(const CategoryOverride &o) {
+    return "CM;" + o.id + ";" + SheetSerde::escapeField(o.merchant) + ";" +
+           spendCategoryToken(o.category);
+}
+
+std::string BalanceSheet::budgetLine(const Budget &b) {
+    return "BG;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
+           SheetSerde::formatDecimal(b.limitEur);
+}
+
+std::map<std::string, SpendCategory> BalanceSheet::overrideMap() const {
+    std::map<std::string, SpendCategory> map;
+    for (const auto &o: overrides_) map[Spending::merchantKey(o.merchant)] = o.category;
+    return map;
+}
+
+int BalanceSheet::budgetLatch(const std::string &budgetId, const std::string &month) const {
+    const auto it = budgetLatches_.find(budgetId + ";" + month);
+    return it == budgetLatches_.end() ? 0 : it->second;
+}
+
+void BalanceSheet::setBudgetLatch(const std::string &budgetId, const std::string &month, int level) {
+    budgetLatches_[budgetId + ";" + month] = level;
+}
+
+bool BalanceSheet::pruneBudgetLatches(const std::string &month) {
+    bool dropped = false;
+    for (auto it = budgetLatches_.begin(); it != budgetLatches_.end();) {
+        const std::string id = it->first.substr(0, it->first.find(';'));
+        const std::string latchMonth = it->first.substr(it->first.find(';') + 1);
+        const bool budgetExists = std::any_of(budgets_.begin(), budgets_.end(),
+                                              [&](const Budget &b) { return b.id == id; });
+        if (latchMonth != month || !budgetExists) {
+            it = budgetLatches_.erase(it);
+            dropped = true;
+        } else {
+            ++it;
+        }
+    }
+    return dropped;
+}
+
 bool BalanceSheet::parseGoalLine(const std::string &line, std::string &outId,
                                  Goal &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
@@ -636,6 +722,46 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
+    if (kind == "CM") {
+        std::string id;
+        CategoryOverride o;
+        if (!parseOverrideLine(line, id, o)) {
+            FileLog::w("BalanceSheet", "setLine rejected a category override line");
+            return false;
+        }
+        // One override per merchant key: a new entry for a known merchant
+        // replaces the old one whatever its id.
+        const std::string key = Spending::merchantKey(o.merchant);
+        overrides_.erase(std::remove_if(overrides_.begin(), overrides_.end(),
+                                        [&](const CategoryOverride &x) {
+                                            return x.id != id && Spending::merchantKey(x.merchant) == key;
+                                        }),
+                         overrides_.end());
+        auto it = std::find_if(overrides_.begin(), overrides_.end(),
+                               [&](const CategoryOverride &x) { return x.id == id; });
+        if (it != overrides_.end()) {
+            *it = std::move(o);
+        } else {
+            overrides_.push_back(std::move(o));
+        }
+        return true;
+    }
+    if (kind == "BG") {
+        std::string id;
+        Budget b;
+        if (!parseBudgetLine(line, id, b)) {
+            FileLog::w("BalanceSheet", "setLine rejected a budget line");
+            return false;
+        }
+        auto it = std::find_if(budgets_.begin(), budgets_.end(),
+                               [&](const Budget &x) { return x.id == id; });
+        if (it != budgets_.end()) {
+            *it = b;
+        } else {
+            budgets_.push_back(b);
+        }
+        return true;
+    }
     if (kind == "T") {
         std::string id;
         ManualTx tx;
@@ -661,6 +787,24 @@ bool BalanceSheet::setLine(const std::string &line) {
 
 bool BalanceSheet::deleteEntry(const std::string &kindId) {
     if (kindId.empty()) return false;
+    // The two-char kinds first ("CM", "BG"); no single-char kind starts
+    // with 'C' or 'B'.
+    if (kindId.size() > 2 && kindId.compare(0, 2, "CM") == 0) {
+        const std::string oid = kindId.substr(2);
+        auto it = std::find_if(overrides_.begin(), overrides_.end(),
+                               [&](const CategoryOverride &x) { return x.id == oid; });
+        if (it == overrides_.end()) return false;
+        overrides_.erase(it);
+        return true;
+    }
+    if (kindId.size() > 2 && kindId.compare(0, 2, "BG") == 0) {
+        const std::string bid = kindId.substr(2);
+        auto it = std::find_if(budgets_.begin(), budgets_.end(),
+                               [&](const Budget &x) { return x.id == bid; });
+        if (it == budgets_.end()) return false;
+        budgets_.erase(it);
+        return true;
+    }
     // "AL" is a two-char kind: it dispatches BEFORE the single-char
     // "A" (asset) branch (kindId = kind prefix + id, id is app-
     // generated and never starts with the other kind's prefix).
@@ -887,6 +1031,10 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
     } else if (kind == "S") {
         lines.reserve(stockHoldings_.size());
         for (const auto &h: stockHoldings_) lines.push_back(stockLine(h, true));
+    } else if (kind == "CM") {
+        for (const auto &o: overrides_) lines.push_back(overrideLine(o));
+    } else if (kind == "BG") {
+        for (const auto &b: budgets_) lines.push_back(budgetLine(b));
     } else if (kind == "T") {
         lines.reserve(manualTxs_.size());
         for (const auto &t: manualTxs_) lines.push_back(lineOf(t));
@@ -923,6 +1071,18 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
         if (!text.empty()) text += '\n';
         text += lineOf(t);
     }
+    for (const auto &o: overrides_) {
+        if (!text.empty()) text += '\n';
+        text += overrideLine(o);
+    }
+    for (const auto &b: budgets_) {
+        if (!text.empty()) text += '\n';
+        text += budgetLine(b);
+    }
+    for (const auto &[key, level]: budgetLatches_) {
+        if (!text.empty()) text += '\n';
+        text += "BX;" + key + ";" + std::to_string(level);
+    }
     // The goal latches: emitted ONLY while latched (the fired state is
     // the only non-default state; absence = disarmed).
     for (const auto &entry: goalLatches_) {
@@ -958,6 +1118,9 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::map<std::string, GoalLatch> nextLatches;
     std::vector<StockHolding> nextStocks;
     std::vector<ManualTx> nextManual;
+    std::vector<CategoryOverride> nextOverrides;
+    std::vector<Budget> nextBudgets;
+    std::map<std::string, int> nextBudgetLatches;
     if (!text.empty()) {
         std::size_t start = 0;
         while (start <= text.size()) {
@@ -1017,6 +1180,22 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "CM" || kind == "BG" || kind == "BX") {
+                std::string id;
+                CategoryOverride o;
+                Budget b;
+                int level = 0;
+                if (kind == "CM" && parseOverrideLine(line, id, o)) {
+                    nextOverrides.push_back(std::move(o));
+                } else if (kind == "BG" && parseBudgetLine(line, id, b)) {
+                    nextBudgets.push_back(b);
+                } else if (kind == "BX" && parseBudgetLatchLine(line, id, level)) {
+                    nextBudgetLatches[id] = level;
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "T") {
                 std::string id;
                 ManualTx tx;
@@ -1054,6 +1233,9 @@ size_t BalanceSheet::parse(const std::string &text) {
     goalLatches_ = std::move(nextLatches);
     stockHoldings_ = std::move(nextStocks);
     manualTxs_ = std::move(nextManual);
+    overrides_ = std::move(nextOverrides);
+    budgets_ = std::move(nextBudgets);
+    budgetLatches_ = std::move(nextBudgetLatches);
     return rejected;
 }
 

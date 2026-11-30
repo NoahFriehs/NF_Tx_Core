@@ -418,6 +418,10 @@ int detectMode(const std::vector<std::string> &lines) {
 // The cut result is per-thread state on TransactionManager itself - no live
 // manager is needed, so these are safe to call before any init (they report
 // the not-cut defaults then).
+std::vector<std::string> coreQuery(const std::string &query) {
+    return DataHolder::GetInstance().query(query);
+}
+
 int lastParseBudgetCut(void) {
     return TransactionManager::wasLastParseCutByBudget() ? 1 : 0;
 }
@@ -1082,6 +1086,20 @@ Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_alertCheck
         return stringsToJArray(env, alertCheck());
     } catch (const std::exception &e) {
         FileLog::e("library", "JNI alertCheck failed: " + std::string(e.what()));
+        return nullptr;
+    }
+}
+
+extern "C"
+JNIEXPORT jobjectArray JNICALL
+Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_coreQuery(
+        JNIEnv *env, jclass, jstring query) {
+    try {
+        ScopedUtfChars queryChars(env, query);
+        if (!queryChars) return nullptr;
+        return stringsToJArray(env, coreQuery(queryChars.value()));
+    } catch (const std::exception &e) {
+        FileLog::e("library", "JNI coreQuery failed: " + std::string(e.what()));
         return nullptr;
     }
 }

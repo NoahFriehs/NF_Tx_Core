@@ -1,0 +1,110 @@
+#ifndef NF_TX_CORE_SPENDING_H
+#define NF_TX_CORE_SPENDING_H
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "Transaction/BaseTransaction.h"
+
+//! The spending category of a card payment. The core owns the
+//! vocabulary: the serde carries the token, the app renders it.
+enum class SpendCategory {
+    Groceries,      //!< "GROCERIES"
+    Dining,         //!< "DINING"
+    Transport,      //!< "TRANSPORT"
+    Shopping,       //!< "SHOPPING"
+    Subscriptions,  //!< "SUBSCRIPTIONS"
+    Utilities,      //!< "UTILITIES"
+    Entertainment,  //!< "ENTERTAINMENT"
+    Travel,         //!< "TRAVEL"
+    Health,         //!< "HEALTH"
+    Cash,           //!< "CASH"
+    Other,          //!< "OTHER"
+};
+
+//! The serde token of [c] ("GROCERIES", ...).
+const char *spendCategoryToken(SpendCategory c);
+
+//! Parse a serde category token (case-sensitive). false = unknown token.
+bool spendCategoryFromToken(const std::string &token, SpendCategory &out);
+
+//! All categories in display order.
+const std::vector<SpendCategory> &allSpendCategories();
+
+//! One card payment (or refund) as the spending views see it.
+struct SpendRow {
+    //! The merchant as exported (first spelling seen wins in the views).
+    std::string merchant;
+    //! The normalized merchant (see Spending::merchantKey) - the override key.
+    std::string key;
+    int year = 0;
+    int month = 0;
+    //! Days since 1970-01-01 (the recurring cadence math).
+    long long epochDay = 0;
+    //! EUR spent: > 0 a payment, < 0 a refund.
+    double eur = 0.0;
+    //! The category the export itself carries (Curve), empty = none.
+    std::string exportCategory;
+};
+
+namespace Spending {
+
+//! Lower-case, trimmed, inner whitespace collapsed, the "Crv*" and refund
+//! prefixes removed: "Crv*SPOTIFY  AB" and "Spotify AB" share one key.
+std::string merchantKey(const std::string &merchant);
+
+//! The category of [merchant]: an export category that maps onto the
+//! vocabulary wins, else the built-in keyword table, else OTHER.
+SpendCategory categorize(const std::string &merchant, const std::string &exportCategory);
+
+//! The payments and refunds of the card bucket. Top-ups, transfers,
+//! excluded rows (REFUNDED/Declined) and other credits are left out. Sign:
+//! a CDC card or manual row books a payment negative, a Curve row
+//! positive (the Curve rows are the ones that carry a card hash).
+std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions);
+
+//! The category of one row: the user override for its key, else categorize.
+SpendCategory categoryOf(const SpendRow &row,
+                         const std::map<std::string, SpendCategory> &overrides);
+
+//! "YYYY-MM" -> (year, month); false on a malformed month.
+bool parseMonth(const std::string &ym, int &year, int &month);
+
+//! Spend per category in [year]/[month] (net of refunds), every category
+//! with activity, in vocabulary order: "CAT;<token>;<eur>;<payments>".
+std::vector<std::string> byCategory(const std::vector<SpendRow> &rows,
+                                    const std::map<std::string, SpendCategory> &overrides,
+                                    int year, int month);
+
+//! Net spend of [category] in [year]/[month].
+double spentIn(const std::vector<SpendRow> &rows,
+               const std::map<std::string, SpendCategory> &overrides,
+               SpendCategory category, int year, int month);
+
+//! The merchants of [year]/[month] (year 0 = all time), the largest spend
+//! first: "MER;<merchant>;<token>;<eur>;<payments>;<overridden 0|1>"
+//! (the merchant ';;'-escaped).
+std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
+                                   const std::map<std::string, SpendCategory> &overrides,
+                                   int year, int month);
+
+//! Recurring payments: a merchant with at least 3 payments (2 for yearly)
+//! at a steady cadence (every gap within the WEEKLY 5-9 / MONTHLY 25-35 /
+//! YEARLY 350-380 day window, one outlier allowed from 4 payments on) and
+//! a steady amount (within 25 % of the median, same outlier rule), still
+//! active at [todayEpochDay] (the next payment is at most one cadence
+//! overdue). The largest monthly-equivalent cost first:
+//! "REC;<merchant>;<token>;<typicalEur>;<WEEKLY|MONTHLY|YEARLY>;
+//!  <lastDate>;<nextDate>;<payments>" (dates YYYY-MM-DD).
+std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
+                                   const std::map<std::string, SpendCategory> &overrides,
+                                   long long todayEpochDay);
+
+//! Days since 1970-01-01 of a civil date / the inverse.
+long long epochDay(int year, int month, int day);
+void civilFromEpochDay(long long day, int &year, int &month, int &dayOfMonth);
+
+} // namespace Spending
+
+#endif //NF_TX_CORE_SPENDING_H
