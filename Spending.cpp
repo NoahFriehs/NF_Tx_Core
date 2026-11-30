@@ -207,6 +207,54 @@ const std::vector<SpendCategory> &allSpendCategories() {
 
 namespace Spending {
 
+namespace {
+
+//! [text] without its per-payment reference tokens (see merchantKey);
+//! case kept, tokens re-joined by one space. Nothing left = [text].
+std::string withoutReferences(const std::string &text) {
+    std::string kept;
+    std::string token;
+    auto flush = [&]() {
+        if (token.empty()) return;
+        int digits = 0;
+        bool letters = false;
+        for (char c: token) {
+            if (std::isdigit(static_cast<unsigned char>(c))) ++digits;
+            else if (std::isalpha(static_cast<unsigned char>(c))) letters = true;
+        }
+        const bool reference = token[0] == '#' || digits >= 3 || (token.size() >= 6 && digits > 0 && letters);
+        if (!reference) {
+            if (!kept.empty()) kept += ' ';
+            kept += token;
+        }
+        token.clear();
+    };
+    for (char c: text) {
+        if (std::isspace(static_cast<unsigned char>(c)) || c == '*') {
+            flush();
+        } else {
+            token += c;
+        }
+    }
+    flush();
+    return kept.empty() ? text : kept;
+}
+
+} // namespace
+
+std::string displayMerchant(const std::string &merchant) {
+    std::string s = merchant;
+    const std::string low = lower(s);
+    for (const char *prefix: {"refund reversal: ", "refund: ", "crv*"}) {
+        const std::string p(prefix);
+        if (low.compare(0, p.size(), p) == 0) {
+            s = s.substr(p.size());
+            break;
+        }
+    }
+    return withoutReferences(s);
+}
+
 std::string merchantKey(const std::string &merchant) {
     std::string out;
     bool space = false;
@@ -223,7 +271,11 @@ std::string merchantKey(const std::string &merchant) {
         const std::string p(prefix);
         if (out.compare(0, p.size(), p) == 0) out = out.substr(p.size());
     }
-    return out;
+    // Card texts carry per-payment references ("PAYPAL *NETFLIX 1111111111",
+    // "AMZN Mktp DE*A1B2C3D4", "BILLA #1234"): drop those tokens so one
+    // merchant keeps one key. A reference = a '#' token, 3+ digits, or a
+    // long letters-and-digits mix; short tokens like "a1" stay.
+    return withoutReferences(out);
 }
 
 SpendCategory categorize(const std::string &merchant, const std::string &exportCategory) {
@@ -331,7 +383,7 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
         if (year != 0 && (r.year != year || r.month != month)) continue;
         auto [it, fresh] = byKey.emplace(r.key, Agg());
         if (fresh) {
-            it->second.merchant = r.merchant;
+            it->second.merchant = displayMerchant(r.merchant);
             it->second.category = categoryOf(r, overrides);
         }
         it->second.eur += r.eur;
@@ -421,7 +473,7 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         if (todayEpochDay > next + static_cast<long long>(std::llround(cadence->nominal))) continue;
         const SpendRow &first = *list.front();
         hits.push_back({typical * cadence->perMonth,
-                        "REC;" + SheetSerde::escapeField(first.merchant) + ";" +
+                        "REC;" + SheetSerde::escapeField(displayMerchant(first.merchant)) + ";" +
                                 spendCategoryToken(categoryOf(first, overrides)) + ";" + money(typical) +
                                 ";" + cadence->name + ";" + isoDate(last) + ";" + isoDate(next) + ";" +
                                 std::to_string(list.size())});

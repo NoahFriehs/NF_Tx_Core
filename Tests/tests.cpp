@@ -4651,6 +4651,13 @@ static void testSpending() {
     SECTION("spending: merchant keys and the category table");
     CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify ab");
     CHECK(Spending::merchantKey("Refund: Billa 12") == "billa 12");
+    // Per-payment references do not split a merchant.
+    CHECK(Spending::merchantKey("PAYPAL *NETFLIX 1111111111") == "paypal netflix");
+    CHECK(Spending::merchantKey("AMZN Mktp DE*A1B2C3D4") == "amzn mktp de");
+    CHECK(Spending::merchantKey("BILLA DANKT #1234") == "billa dankt");
+    CHECK(Spending::merchantKey("A1 Telekom") == "a1 telekom");
+    CHECK(Spending::merchantKey("123456") == "123456");   // nothing left: the text stays
+    CHECK(Spending::displayMerchant("Crv*PAYPAL *Spotify AB 1111111111") == "PAYPAL Spotify AB");
     CHECK(Spending::categorize("Crv*SPOTIFY AB", "") == SpendCategory::Subscriptions);
     CHECK(Spending::categorize("BP Tankstelle Wien", "") == SpendCategory::Transport);
     CHECK(Spending::categorize("BPOST shop", "") == SpendCategory::Shopping);   // "bp" is a whole word only
@@ -4711,12 +4718,17 @@ static void testSpending() {
             rows.push_back(spendRow("Strom AG", 2026, month, 10, month == 2 ? 140.0 : 60.0));
         }
         for (int month = 1; month <= 3; ++month) rows.push_back(spendRow("Old Mag", 2025, month, 1, 5.0));
+        // A subscription whose text changes per payment: still one merchant.
+        rows.push_back(spendRow("PAYPAL *SPOTIFY 1111111", 2026, 3, 15, 10.99));
+        rows.push_back(spendRow("PAYPAL *SPOTIFY 2222222", 2026, 4, 15, 10.99));
+        rows.push_back(spendRow("PAYPAL *SPOTIFY 3333333", 2026, 5, 15, 10.99));
         const long long today = Spending::epochDay(2026, 5, 25);
         const auto rec = Spending::recurring(rows, {}, today);
-        CHECK(rec.size() == 3);
+        CHECK(rec.size() == 4);
         CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4");
         CHECK(rec[1] == "REC;Gym Club;ENTERTAINMENT;9.9;WEEKLY;2026-05-22;2026-05-29;4");
         CHECK(rec[2] == "REC;NETFLIX.COM;SUBSCRIPTIONS;12.99;MONTHLY;2026-05-03;2026-06-03;5");
+        CHECK(rec[3] == "REC;PAYPAL SPOTIFY;SUBSCRIPTIONS;10.99;MONTHLY;2026-05-15;2026-06-15;3");
     }
 
     SECTION("spending: budgets and their 80/100 % alerts (once per month and level)");

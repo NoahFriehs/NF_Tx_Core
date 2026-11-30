@@ -54,6 +54,10 @@ namespace Spending {
 //! prefixes removed: "Crv*SPOTIFY  AB" and "Spotify AB" share one key.
 std::string merchantKey(const std::string &merchant);
 
+//! [merchant] for display: the per-payment references and the card /
+//! refund prefixes removed, case kept ("PAYPAL *SPOTIFY 1111" -> "PAYPAL SPOTIFY").
+std::string displayMerchant(const std::string &merchant);
+
 //! The category of [merchant]: an export category that maps onto the
 //! vocabulary wins, else the built-in keyword table, else OTHER.
 SpendCategory categorize(const std::string &merchant, const std::string &exportCategory);
