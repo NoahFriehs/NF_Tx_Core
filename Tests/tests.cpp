@@ -1881,6 +1881,29 @@ static void testNetWorthSnapshot() {
                 tm->getTotalValueOfAssets(), SheetSerde::todayWallClock());
         CHECK(cardScope[0] == "NW;30;200000;0;200030;0;0");
     }
+
+    SECTION("snapshot: a negative buffer (EUR spent, never deposited) counts as 0");
+    {
+        // 600 EUR spent with no EUR in: the buffer sits at -600, which is
+        // money from outside the export, not a debt.
+        std::vector<std::string> data{
+                blockPitHeader(),
+                bpLine("02.01.2026 21:30:23", "Bitpanda", "Trade", "EUR", "600", "BTC", "0.006")};
+        auto tm = buildTmFromBlockPitLines(data);
+        CHECK_NEAR(tm->getWallets().at("EUR").getBalance(), -600.0, 1e-9);
+
+        const auto &curs = tm->getCurrencies();
+        std::vector<double> prices(curs.size(), 0.0);
+        for (size_t i = 0; i < curs.size(); i++) {
+            if (curs[i] == "BTC") prices[i] = 5000.0;
+            if (curs[i] == "EUR") prices[i] = 1.0;
+        }
+        tm->setPrices(prices);
+        tm->calculateWalletBalances();
+
+        CHECK_NEAR(tm->getTotalValueOfAssets(), 30.0, 1e-9);
+        CHECK_NEAR(tm->getTotalValueOfAssetsIncludingBuffer(), 30.0, 1e-9);
+    }
 }
 
 // ---------------------------------------------------------- alert tests ---

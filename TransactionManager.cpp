@@ -873,9 +873,12 @@ double TransactionManager::getTotalValueOfAssets() const {
 
 double TransactionManager::getTotalValueOfAssetsIncludingBuffer() const {
     // The SAME priced wallet state as walletsBalance, minus the "EUR"
-    // skip: the buffer is tracked cash, part of the net worth.
+    // skip: the buffer is tracked cash, part of the net worth. A NEGATIVE
+    // buffer is EUR the export shows spent but never arriving (funded
+    // from outside the export) - not a debt, so it counts as 0.
     long double sum = 0.0;
     for (const auto &pair: walletBalanceMap) {
+        if (pair.first == "EUR" && pair.second.nativeBalance < 0) continue;
         sum += pair.second.nativeBalance;
     }
     return static_cast<double>(sum);
