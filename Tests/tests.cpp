@@ -4619,6 +4619,30 @@ static SpendRow spendRow(const std::string &merchant, int y, int m, int d, doubl
     return r;
 }
 
+static void testCurveTwelveColumns() {
+    SECTION("curve: the 12-column layout with a separate time column (header mapped by name)");
+    const std::vector<std::string> data = {
+            "Date (YYYY-MM-DD as UTC),Time (HH:MM:SS as UTC),Merchant,Txn Amount (Funding Card),"
+            "Txn Currency (Funding Card),Txn Amount (Foreign Spend),Txn Currency (Foreign Spend),"
+            "Card Name,Card Last 4 Digits,Type,Category,Notes",
+            "2026-04-01,09:30:00,BILLA,42.50,EUR,42.50,EUR,Curve Blue,1111,Approved,Groceries,",
+            "2026-04-02,18:05,Ristorante,125.00,EUR,118.00,USD,Curve Blue,1111,Approved,Eating Out,Dinner",
+            "2026-04-03,10:00:00,Shop,10.00,EUR,10.00,EUR,Curve Blue,1111,Declined,Shopping,",
+    };
+    CHECK(TransactionParser::detectMode(data) == static_cast<int>(Mode::CurveCard));
+    TransactionParser parser(data);
+    parser.parseFromCsv(Mode::CurveCard);
+    CHECK(parser.getFailedLines() == 0);
+    CHECK(parser.getTransactions().size() == 3);
+    const TransactionData second = parser.getTransactions()[1].getTransactionData();
+    CHECK(second.description == "Ristorante");
+    CHECK(second.transactionDate.tm_hour == 18 && second.transactionDate.tm_min == 5);
+    CHECK(second.notes == "Eating Out: Dinner");
+    CHECK(parser.getTransactions()[2].isExcludedFromTotals());
+    CHECK(initWithData(data, static_cast<int>(Mode::CurveCard), "tests.log", 0));
+    CHECK((coreQuery("SPEND;2026-04") == std::vector<std::string>{"CAT;GROCERIES;42.5;1", "CAT;DINING;125;1"}));
+}
+
 static void testSpending() {
     SECTION("spending: merchant keys and the category table");
     CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify ab");
@@ -4940,6 +4964,7 @@ int main() {
     testManualEntry();
     testLoadKeepsEachRowOnce();
     testSpending();
+    testCurveTwelveColumns();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

@@ -139,49 +139,85 @@ TransactionData BaseTransaction::getTransactionData() const {
     return txData;
 }
 
+bool BaseTransaction::CurveColumns::fromHeader(const std::string &header, CurveColumns &out) {
+    const auto names = splitCsvLine(header, ',');
+    CurveColumns c;
+    c.date = c.time = c.merchant = c.fundAmount = c.fundCurrency = -1;
+    c.foreignAmount = c.foreignCurrency = c.cardName = c.cardLast4 = -1;
+    c.type = c.category = c.notes = -1;
+    auto starts = [](const std::string &s, const char *p) { return s.rfind(p, 0) == 0; };
+    for (size_t i = 0; i < names.size(); ++i) {
+        const std::string &n = names[i];
+        const int idx = static_cast<int>(i);
+        if (starts(n, "Date")) c.date = idx;
+        else if (starts(n, "Time")) c.time = idx;
+        else if (n == "Merchant") c.merchant = idx;
+        else if (starts(n, "Txn Amount (Funding Card)")) c.fundAmount = idx;
+        else if (starts(n, "Txn Currency (Funding Card)")) c.fundCurrency = idx;
+        else if (starts(n, "Txn Amount (Foreign Spend)")) c.foreignAmount = idx;
+        else if (starts(n, "Txn Currency (Foreign Spend)")) c.foreignCurrency = idx;
+        else if (n == "Card Name") c.cardName = idx;
+        else if (starts(n, "Card Last 4")) c.cardLast4 = idx;
+        else if (n == "Type") c.type = idx;
+        else if (n == "Category") c.category = idx;
+        else if (n == "Notes") c.notes = idx;
+    }
+    if (c.date < 0 || c.merchant < 0 || c.fundAmount < 0 || c.fundCurrency < 0 || c.type < 0) return false;
+    c.count = names.size();
+    out = c;
+    return true;
+}
+
 void BaseTransaction::parseCurve(const std::string &txString) {
-    // Column layout (Curve export, 11 fields):
-    // 0 date (YYYY-MM-DD or full date+time)  1 merchant
-    // 2 amount (funding)  3 funding currency  4 amount (foreign spend)
-    // 5 foreign currency  6 card name  7 card last 4 digits
-    // 8 type (the exclusion set)  9 category  10 notes
+    parseCurve(txString, CurveColumns());
+}
+
+void BaseTransaction::parseCurve(const std::string &txString, const CurveColumns &cols) {
     auto tx = splitCsvLine(txString, ',');
 
     // splitCsvLine drops TRAILING empty fields, so a line ending in an
-    // empty Notes (...,Groceries,) splits to 10 fields; one trailing
-    // comma pads the empty 11th field back. A 10-field line WITHOUT a
-    // trailing comma is a broken row (skipped by the caller).
-    if (tx.size() == 10 && !txString.empty() && txString.back() == ',') {
+    // empty last column (...,Groceries,) splits one short; the trailing
+    // comma pads it back. A short line WITHOUT a trailing comma is a broken
+    // row (skipped by the caller).
+    if (tx.size() + 1 == cols.count && !txString.empty() && txString.back() == ',') {
         tx.push_back("");
     }
 
-    if (tx.size() != 11) {
+    if (tx.size() != cols.count) {
         throw std::invalid_argument(
-                "Curve line needs exactly 11 columns, got " + std::to_string(tx.size()));
+                "Curve line needs exactly " + std::to_string(cols.count) + " columns, got " +
+                std::to_string(tx.size()));
     }
+    auto field = [&](int i) { return i >= 0 ? tx[static_cast<size_t>(i)] : std::string(); };
 
     transactionId = txIdCounter++;
-    transactionDate = TimestampConverter::stringToTmCurve(tx[0]);
-    description = tx[1];
-    transactionTypeString = tx[1];   // merchant-based wallet routing
-    currencyType = tx[3];
-    amount = parseCurveAmount(tx[2]);
+    std::string when = field(cols.date);
+    const std::string time = field(cols.time);
+    if (!time.empty() && when.find(' ') == std::string::npos) {
+        when += " " + time + (time.size() == 5 ? ":00" : "");   // HH:MM -> HH:MM:SS
+    }
+    transactionDate = TimestampConverter::stringToTmCurve(when);
+    description = field(cols.merchant);
+    transactionTypeString = description;   // merchant-based wallet routing
+    currencyType = field(cols.fundCurrency);
+    amount = parseCurveAmount(field(cols.fundAmount));
     // Empty OR whitespace-only foreign spend means funding-only: the
     // funding amount is the native amount.
-    nativeAmount =
-            tx[4].find_first_not_of(" \t") == std::string::npos ? amount
-                                                                 : parseCurveAmount(tx[4]);
-    toCurrencyType = tx[5];
-    transactionHash = tx[6] + tx[7];
+    const std::string foreign = field(cols.foreignAmount);
+    nativeAmount = foreign.find_first_not_of(" \t") == std::string::npos ? amount
+                                                                         : parseCurveAmount(foreign);
+    toCurrencyType = field(cols.foreignCurrency);
+    transactionHash = field(cols.cardName) + field(cols.cardLast4);
     transactionType = STRING;
 
     // Exclusion set: the exact legacy set, case-sensitive. Rows of these
     // Types stay in the lists but apply no wallet totals.
-    excludedFromTotals = (tx[8] == "REFUNDED" || tx[8] == "Declined");
+    const std::string type = field(cols.type);
+    excludedFromTotals = (type == "REFUNDED" || type == "Declined");
 
     // Category + Notes are concatenated unconditionally (a trailing ": "
     // stays when Notes is empty).
-    notes = tx[9] + ": " + tx[10];
+    notes = field(cols.category) + ": " + field(cols.notes);
 }
 
 void BaseTransaction::parseCard(const std::string &txString) {

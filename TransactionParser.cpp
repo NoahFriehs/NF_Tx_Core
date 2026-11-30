@@ -57,10 +57,8 @@ int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     if (header.find("Date (UTC)") != std::string::npos) return BlockPit;
     if (header.find(R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw")
         != std::string::npos) return Kraken;
-    if (header.find("Date (YYYY-MM-DD as UTC),Merchant,Txn Amount (Funding Card),"
-                    "Txn Currency (Funding Card),Txn Amount (Foreign Spend),"
-                    "Txn Currency (Foreign Spend),Card Name,Card Last 4 Digits,Type,"
-                    "Category,Notes") != std::string::npos) return CurveCard;
+    BaseTransaction::CurveColumns curve;
+    if (BaseTransaction::CurveColumns::fromHeader(header, curve)) return CurveCard;
     if (header.find("Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,"
                     "To Amount,Native Currency,Native Amount,Native Amount (in USD),"
                     "Transaction Kind,Transaction Hash") != std::string::npos) {
@@ -184,15 +182,11 @@ void TransactionParser::parseCard() {
 }
 
 void TransactionParser::parseCurveCard() {
-    // The exact Curve export header (kept in sync with the Kotlin
-    // curveTxString literal in AppTypeIdentifier).
-    constexpr const char *CURVE_HEADER =
-            "Date (YYYY-MM-DD as UTC),Merchant,Txn Amount (Funding Card),"
-            "Txn Currency (Funding Card),Txn Amount (Foreign Spend),"
-            "Txn Currency (Foreign Spend),Card Name,Card Last 4 Digits,Type,"
-            "Category,Notes";
-    if (CURVE_HEADER == cleanCsvLine(data[0]))
-        data.erase(data.begin());   // remove header row, if needed
+    // The header maps the columns by name (Curve has shipped an 11- and a
+    // 12-column layout); a file without one uses the 11-column default.
+    BaseTransaction::CurveColumns columns;
+    if (BaseTransaction::CurveColumns::fromHeader(cleanCsvLine(data[0]), columns))
+        data.erase(data.begin());
 
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
@@ -204,7 +198,7 @@ void TransactionParser::parseCurveCard() {
         }
         BaseTransaction transaction;
         try {
-            transaction.parseCurve(cleanCsvLine(item));
+            transaction.parseCurve(cleanCsvLine(item), columns);
             transactions.push_back(transaction);
         } catch (const std::exception &e) {
             // Skip the broken line, continue with the rest (same behavior

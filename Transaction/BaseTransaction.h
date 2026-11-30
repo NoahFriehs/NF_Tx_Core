@@ -22,7 +22,25 @@ public:
     //! Parse the card transaction string
     void parseCard(const std::string &txString);
 
-    //! Parse the Curve card export row (11 columns)
+    //! Where each field sits in a Curve export row. Curve has shipped more
+    //! than one layout (11 columns, and 12 with a separate time column), so
+    //! the parser maps the header by column NAME; the defaults are the
+    //! 11-column layout for a file without a header row. -1 = absent.
+    struct CurveColumns {
+        int date = 0, time = -1, merchant = 1, fundAmount = 2, fundCurrency = 3,
+            foreignAmount = 4, foreignCurrency = 5, cardName = 6, cardLast4 = 7,
+            type = 8, category = 9, notes = 10;
+        size_t count = 11;
+
+        //! Maps a header row; false = not a Curve header (Date, Merchant,
+        //! the funding amount + currency and Type are required).
+        static bool fromHeader(const std::string &header, CurveColumns &out);
+    };
+
+    //! Parse one Curve card export row laid out as [columns]
+    void parseCurve(const std::string &txString, const CurveColumns &columns);
+
+    //! Parse one Curve row in the 11-column default layout
     void parseCurve(const std::string &txString);
 
     void parseKraken(const std::string &txString);
