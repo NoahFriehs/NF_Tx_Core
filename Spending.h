@@ -97,8 +97,9 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
 //! at a steady cadence (every gap within the WEEKLY 5-9 / MONTHLY 25-35 /
 //! YEARLY 350-380 day window, one outlier allowed from 4 payments on) and
 //! a steady amount (within 25 % of the median, same outlier rule), still
-//! active at [todayEpochDay] (the next payment is at most one cadence
-//! overdue). The largest monthly-equivalent cost first:
+//! active (the next payment at most one cadence overdue) as of the
+//! earlier of [todayEpochDay] and the last payment in [rows] - an export
+//! that ends earlier is judged where it ends). The largest monthly-equivalent cost first:
 //! "REC;<merchant>;<token>;<typicalEur>;<WEEKLY|MONTHLY|YEARLY>;
 //!  <lastDate>;<nextDate>;<payments>" (dates YYYY-MM-DD).
 std::vector<std::string> recurring(const std::vector<SpendRow> &rows,

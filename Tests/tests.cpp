@@ -4733,6 +4733,9 @@ static void testSpending() {
         rows.push_back(spendRow("PAYPAL *SPOTIFY 3333333", 2026, 5, 15, 10.99));
         const long long today = Spending::epochDay(2026, 5, 25);
         const auto rec = Spending::recurring(rows, {}, today);
+        // Judged where the data ends: half a year later the same rows still
+        // show their subscriptions (the export simply stops in May).
+        CHECK(Spending::recurring(rows, {}, Spending::epochDay(2026, 11, 30)).size() == 4);
         CHECK(rec.size() == 4);
         CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4");
         CHECK(rec[1] == "REC;Gym Club;ENTERTAINMENT;9.9;WEEKLY;2026-05-22;2026-05-29;4");

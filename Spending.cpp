@@ -409,9 +409,14 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
                                    const std::map<std::string, SpendCategory> &overrides,
                                    long long todayEpochDay) {
     std::map<std::string, std::vector<const SpendRow *>> byKey;
+    long long dataEnd = 0;
     for (const auto &r: rows) {
         if (r.eur > 0.0) byKey[r.key].push_back(&r);
+        dataEnd = std::max(dataEnd, r.epochDay);
     }
+    // "Still active" is judged where the export ends: an export that stops
+    // in September must not make every subscription look lapsed in November.
+    const long long asOf = std::min(todayEpochDay, dataEnd);
     struct Hit {
         double monthly;
         std::string line;
@@ -474,7 +479,7 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             d = std::min(d, kDays[m - 1] + (m == 2 && leap ? 1 : 0));
             next = epochDay(y, m, d);
         }
-        if (todayEpochDay > next + static_cast<long long>(std::llround(cadence->nominal))) continue;
+        if (asOf > next + static_cast<long long>(std::llround(cadence->nominal))) continue;
         const SpendRow &first = *list.front();
         hits.push_back({typical * cadence->perMonth,
                         "REC;" + SheetSerde::escapeField(displayMerchant(first.merchant)) + ";" +
