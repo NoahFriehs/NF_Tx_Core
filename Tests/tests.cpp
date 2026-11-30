@@ -4620,19 +4620,23 @@ static SpendRow spendRow(const std::string &merchant, int y, int m, int d, doubl
 }
 
 static void testCurveTwelveColumns() {
-    SECTION("curve: the 12-column layout with a separate time column (header mapped by name)");
+    SECTION("curve: the current export layout (Export Format .. Fees, header mapped by name)");
+    // The header exactly as a 2026 Curve export carries it (14 columns).
     const std::vector<std::string> data = {
-            "Date (YYYY-MM-DD as UTC),Time (HH:MM:SS as UTC),Merchant,Txn Amount (Funding Card),"
-            "Txn Currency (Funding Card),Txn Amount (Foreign Spend),Txn Currency (Foreign Spend),"
-            "Card Name,Card Last 4 Digits,Type,Category,Notes",
-            "2026-04-01,09:30:00,BILLA,42.50,EUR,42.50,EUR,Curve Blue,1111,Approved,Groceries,",
-            "2026-04-02,18:05,Ristorante,125.00,EUR,118.00,USD,Curve Blue,1111,Approved,Eating Out,Dinner",
-            "2026-04-03,10:00:00,Shop,10.00,EUR,10.00,EUR,Curve Blue,1111,Declined,Shopping,",
+            "Export Format,Date (YYYY-MM-DD as UTC),Time (HH:MM:SS as UTC),Merchant,"
+            "Txn Amount (Funding Card),Txn Currency (Funding Card),Txn Amount (Foreign Spend),"
+            "Txn Currency (Foreign Spend),Card Name,Card Last 4 Digits,Type,Category,Notes,Fees",
+            // Notes and Fees empty: both trailing fields are dropped by the split.
+            "v2,2026-04-01,09:30:00,BILLA,42.50,EUR,42.50,EUR,Curve Blue,1111,Approved,Groceries,,",
+            "v2,2026-04-02,18:05,Ristorante,125.00,EUR,118.00,USD,Curve Blue,1111,Approved,Eating Out,Dinner,0.00",
+            "v2,2026-04-03,10:00:00,Shop,10.00,EUR,10.00,EUR,Curve Blue,1111,Declined,Shopping,,",
+            // Too short for its trailing commas: a broken row.
+            "v2,2026-04-04,10:00:00,Shop,10.00,EUR",
     };
     CHECK(TransactionParser::detectMode(data) == static_cast<int>(Mode::CurveCard));
     TransactionParser parser(data);
     parser.parseFromCsv(Mode::CurveCard);
-    CHECK(parser.getFailedLines() == 0);
+    CHECK(parser.getFailedLines() == 1);
     CHECK(parser.getTransactions().size() == 3);
     const TransactionData second = parser.getTransactions()[1].getTransactionData();
     CHECK(second.description == "Ristorante");

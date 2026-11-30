@@ -175,12 +175,16 @@ void BaseTransaction::parseCurve(const std::string &txString) {
 void BaseTransaction::parseCurve(const std::string &txString, const CurveColumns &cols) {
     auto tx = splitCsvLine(txString, ',');
 
-    // splitCsvLine drops TRAILING empty fields, so a line ending in an
-    // empty last column (...,Groceries,) splits one short; the trailing
-    // comma pads it back. A short line WITHOUT a trailing comma is a broken
-    // row (skipped by the caller).
-    if (tx.size() + 1 == cols.count && !txString.empty() && txString.back() == ',') {
-        tx.push_back("");
+    // splitCsvLine drops TRAILING empty fields, so a line ending in empty
+    // columns (...,Groceries,,) splits short; its trailing commas pad them
+    // back. A line short by more than its trailing commas is a broken row
+    // (skipped by the caller).
+    size_t trailingCommas = 0;
+    while (trailingCommas < txString.size() && txString[txString.size() - 1 - trailingCommas] == ',') {
+        ++trailingCommas;
+    }
+    if (tx.size() < cols.count && tx.size() + trailingCommas >= cols.count) {
+        tx.resize(cols.count);
     }
 
     if (tx.size() != cols.count) {
