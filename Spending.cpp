@@ -8,6 +8,7 @@
 #include <cstdio>
 
 #include "BalanceSheet.h"
+#include "FileLog.h"
 
 namespace {
 
@@ -422,6 +423,9 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         std::string line;
     };
     std::vector<Hit> hits;
+    FileLog::i("Recurring", "Checking " + std::to_string(byKey.size()) + " merchant(s) of " +
+                                    std::to_string(rows.size()) + " card row(s), data until " +
+                                    isoDate(dataEnd) + ", judged as of " + isoDate(asOf));
     for (auto &[key, list]: byKey) {
         if (list.size() < 2) continue;
         std::stable_sort(list.begin(), list.end(),
@@ -431,6 +435,22 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             gaps.push_back(static_cast<double>(list[i]->epochDay - list[i - 1]->epochDay));
         }
         const double gap = median(gaps);
+        // One diagnosis line per candidate: why it was (not) taken.
+        auto verdict = [&](const std::string &outcome) {
+            std::string gapList;
+            for (size_t i = 0; i < gaps.size() && i < 12; ++i) {
+                gapList += (i ? "," : "") + std::to_string(static_cast<long long>(gaps[i]));
+            }
+            double lo = list.front()->eur, hi = lo;
+            for (const auto *r: list) {
+                lo = std::min(lo, r->eur);
+                hi = std::max(hi, r->eur);
+            }
+            FileLog::i("Recurring", "'" + key + "' " + std::to_string(list.size()) + " payments, gaps [" +
+                                            gapList + "] median " + std::to_string(static_cast<long long>(gap)) +
+                                            ", amounts " + money(lo) + ".." + money(hi) + ", last " +
+                                            isoDate(list.back()->epochDay) + ": " + outcome);
+        };
         struct Cadence {
             const char *name;
             double lo, hi, nominal, perMonth;
@@ -444,15 +464,24 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         for (const auto &c: cadences) {
             if (gap >= c.lo && gap <= c.hi) cadence = &c;
         }
-        if (cadence == nullptr) continue;
+        if (cadence == nullptr) {
+            verdict("no cadence (median gap outside 5-9 / 25-35 / 350-380 days)");
+            continue;
+        }
         const bool yearly = cadence->nominal > 300;
-        if (list.size() < (yearly ? 2u : 3u)) continue;
+        if (list.size() < (yearly ? 2u : 3u)) {
+            verdict("too few payments");
+            continue;
+        }
         const size_t allowed = list.size() >= 4 ? 1 : 0;
         size_t offGaps = 0;
         for (double g: gaps) {
             if (g < cadence->lo || g > cadence->hi) ++offGaps;
         }
-        if (offGaps > allowed) continue;
+        if (offGaps > allowed) {
+            verdict(std::to_string(offGaps) + " gap(s) off the " + cadence->name + " window");
+            continue;
+        }
         std::vector<double> amounts;
         for (const auto *r: list) amounts.push_back(r->eur);
         const double typical = median(amounts);
@@ -460,7 +489,10 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         for (double a: amounts) {
             if (std::fabs(a - typical) > 0.25 * typical) ++offAmounts;
         }
-        if (offAmounts > allowed) continue;
+        if (offAmounts > allowed) {
+            verdict(std::to_string(offAmounts) + " amount(s) more than 25 % off " + money(typical));
+            continue;
+        }
         const long long last = list.back()->epochDay;
         long long next = last + 7;
         if (cadence->nominal > 8) {
@@ -479,7 +511,11 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             d = std::min(d, kDays[m - 1] + (m == 2 && leap ? 1 : 0));
             next = epochDay(y, m, d);
         }
-        if (asOf > next + static_cast<long long>(std::llround(cadence->nominal))) continue;
+        if (asOf > next + static_cast<long long>(std::llround(cadence->nominal))) {
+            verdict("lapsed (next was " + isoDate(next) + ")");
+            continue;
+        }
+        verdict(std::string("RECURRING ") + cadence->name);
         const SpendRow &first = *list.front();
         hits.push_back({typical * cadence->perMonth,
                         "REC;" + SheetSerde::escapeField(displayMerchant(first.merchant)) + ";" +
