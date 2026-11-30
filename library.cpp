@@ -946,15 +946,13 @@ extern "C"
 JNIEXPORT jdouble JNICALL
 Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_getStaticPrice(
         JNIEnv *env, jclass, jstring symbol) {
+    // Called off the cpp-core thread (stateless table read), so it must
+    // not log: the log file is not synchronized.
     try {
         if (symbol == nullptr) return 0.0;
         ScopedUtfChars symbolChars(env, symbol);
         return getStaticPrice(symbolChars.value().c_str());
-    } catch (const std::exception &e) {
-        FileLog::e("library", "JNI getStaticPrice failed: " + std::string(e.what()));
-        return 0.0;
     } catch (...) {
-        FileLog::e("library", "JNI getStaticPrice failed: unknown error");
         return 0.0;
     }
 }
