@@ -35,6 +35,7 @@
 #include "../TransactionParser.h"
 #include "../Util/CharUtil.h"
 #include "../Util/Util.h"
+#include "../Util/Utf16.h"
 #include "../DataHolder.h"
 #include "../ExportCsv.h"
 #include "../Wallet/Wallet.h"
@@ -4493,6 +4494,41 @@ static void testReturnMetrics() {
             "TWR;INSUFFICIENT;0;0\nMWR;INSUFFICIENT;0"));
 }
 
+static void testUtf16Boundary() {
+    SECTION("JNI boundary: UTF-8 <-> UTF-16 keeps 4-byte characters intact");
+
+    // Plain ASCII, a 2-byte and a 3-byte character.
+    CHECK(utf16ToUtf8(utf8ToUtf16("Depot")) == "Depot");
+    CHECK(utf8ToUtf16("\xC3\xA4") == std::u16string(u"ä"));
+    CHECK(utf16ToUtf8(utf8ToUtf16("\xE2\x82\xAC 5")) == "\xE2\x82\xAC 5");
+
+    // U+1F680 (rocket): one 4-byte UTF-8 sequence = one surrogate pair.
+    const std::string rocket = "\xF0\x9F\x9A\x80";
+    const std::u16string pair = utf8ToUtf16(rocket);
+    CHECK(pair.size() == 2);
+    CHECK(pair[0] == 0xD83D && pair[1] == 0xDE80);
+    CHECK(utf16ToUtf8(pair) == rocket);
+
+    // A label as the app sends it: emoji next to the sheet escape rule.
+    const std::string label = "L;id-1;Car \xF0\x9F\x9A\x97;;loan;1000;0;2024-01-01;2025-01-01;10";
+    CHECK(utf16ToUtf8(utf8ToUtf16(label)) == label);
+
+    // Modified UTF-8 left in older saves (the surrogates as two 3-byte
+    // sequences) decodes to the same pair, so it re-encodes as standard.
+    const std::string cesu = "\xED\xA0\xBD\xED\xBA\x80";
+    CHECK(utf8ToUtf16(cesu) == pair);
+    CHECK(utf16ToUtf8(utf8ToUtf16(cesu)) == rocket);
+
+    // Modified UTF-8 NUL, malformed bytes and lone surrogates degrade
+    // without throwing.
+    CHECK(utf8ToUtf16(std::string("\xC0\x80", 2)) == std::u16string(1, u'\0'));
+    CHECK(utf8ToUtf16("a\xFFz") == std::u16string(u"a�z"));
+    CHECK(utf8ToUtf16("\xF0\x9F") == std::u16string(u"��"));
+    const char16_t lone[] = {u'x', 0xD83D, u'y'};
+    CHECK(utf16ToUtf8(lone, 3) == "x\xEF\xBF\xBDy");
+    CHECK(utf8ToUtf16("").empty());
+}
+
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
 
@@ -4549,6 +4585,7 @@ int main() {
     testDlsymSurfaceLinkage();
     testAlerts();
     testReturnMetrics();
+    testUtf16Boundary();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

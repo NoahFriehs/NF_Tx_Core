@@ -6,6 +6,7 @@
 #include "TransactionParser.h"
 #include "TransactionManager.h"
 #include "TimeSpan.h"
+#include "Util/Utf16.h"
 #include <memory>
 
 #ifdef __ANDROID__
@@ -421,28 +422,32 @@ int lastParseUnprocessedRows(void) {
 
 namespace {
 
-// RAII wrapper keeping GetStringUTFChars/ReleaseStringUTFChars in lockstep.
+// A jstring read as standard UTF-8 (via UTF-16: the JNI "UTF" calls use
+// Modified UTF-8, which splits a 4-byte character into two surrogates).
 struct ScopedUtfChars {
-    JNIEnv *env;
-    jstring string;
-    const char *chars;
+    bool present;
+    std::string text;
 
-    ScopedUtfChars(JNIEnv *env_, jstring string_) : env(env_), string(string_), chars(nullptr) {
-        if (env != nullptr && string != nullptr) {
-            chars = env->GetStringUTFChars(string, nullptr);
-        }
+    ScopedUtfChars(JNIEnv *env, jstring string) : present(false) {
+        if (env == nullptr || string == nullptr) return;
+        const jsize length = env->GetStringLength(string);
+        const jchar *chars = env->GetStringChars(string, nullptr);
+        if (chars == nullptr) return;
+        text = utf16ToUtf8(reinterpret_cast<const char16_t *>(chars), static_cast<size_t>(length));
+        env->ReleaseStringChars(string, chars);
+        present = true;
     }
 
-    ~ScopedUtfChars() {
-        if (env != nullptr && string != nullptr && chars != nullptr) {
-            env->ReleaseStringUTFChars(string, chars);
-        }
-    }
+    explicit operator bool() const { return present; }
 
-    explicit operator bool() const { return chars != nullptr; }
-
-    std::string value() const { return chars == nullptr ? std::string() : std::string(chars); }
+    std::string value() const { return text; }
 };
+
+// A java.lang.String from standard UTF-8 (the counterpart of ScopedUtfChars).
+jstring newJString(JNIEnv *env, const std::string &utf8) {
+    const std::u16string utf16 = utf8ToUtf16(utf8);
+    return env->NewString(reinterpret_cast<const jchar *>(utf16.data()), static_cast<jsize>(utf16.size()));
+}
 
 // Build a java.lang.String[] from std::string values, releasing every
 // temporary local reference (including the per-element jstrings) as we go.
@@ -453,7 +458,7 @@ jobjectArray stringsToJArray(JNIEnv *env, const std::vector<std::string> &values
     env->DeleteLocalRef(stringClass);
     if (result == nullptr) return nullptr;
     for (size_t i = 0; i < values.size(); i++) {
-        jstring value = env->NewStringUTF(values[i].c_str());
+        jstring value = newJString(env, values[i]);
         if (value == nullptr) break;
         env->SetObjectArrayElement(result, static_cast<jsize>(i), value);
         env->DeleteLocalRef(value);
@@ -462,9 +467,9 @@ jobjectArray stringsToJArray(JNIEnv *env, const std::vector<std::string> &values
 }
 
 // Read a java.lang.String[] into std::vector<std::string>.
-// The UTF chars must be released (in the inner scope) while the element's
-// local reference is still valid - deleting it first makes
-// ReleaseStringUTFChars touch a popped reference and the runtime aborts.
+// The chars are read and released (in the inner scope) while the element's
+// local reference is still valid - deleting it first makes the release
+// touch a popped reference and the runtime aborts.
 bool jArrayToStrings(JNIEnv *env, jobjectArray array, std::vector<std::string> &out) {
     if (array == nullptr) return false;
     jsize len = env->GetArrayLength(array);
@@ -1037,7 +1042,7 @@ Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_exportCsv(
         // core's not-ready convention (no live core) or a build failure.
         const std::string file = exportCsv();
         if (file.empty()) return nullptr;
-        return env->NewStringUTF(file.c_str());
+        return newJString(env, file);
     } catch (const std::exception &e) {
         FileLog::e("library", "JNI exportCsv failed: " + std::string(e.what()));
         return nullptr;
@@ -1064,7 +1069,7 @@ Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_computeRet
         ScopedUtfChars seriesChars(env, series);
         if (!seriesChars) return nullptr;
         const std::string result = computeReturns(seriesChars.value());
-        return env->NewStringUTF(result.c_str());
+        return newJString(env, result);
     } catch (const std::exception &e) {
         FileLog::e("library", "JNI computeReturns failed: " + std::string(e.what()));
         return nullptr;
