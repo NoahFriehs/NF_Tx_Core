@@ -236,6 +236,11 @@ std::vector<std::string> alertCheck();
 //! its JNI pair) - do not add it to the tester for that reason.
 std::string computeReturns(const std::string &series);
 
+//! The parse mode a file's first lines ask for (TransactionParser::
+//! detectMode): a Mode ordinal, or -1 when the content does not decide.
+//! Stateless - no DataHolder access, callable from any thread.
+int detectMode(const std::vector<std::string> &lines);
+
 }
 
 #endif //NF_TX_CORE_LIBRARY_H

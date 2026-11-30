@@ -24,7 +24,54 @@ std::string cleanCsvLine(std::string line) {
     if (line.rfind(bom, 0) == 0) line.erase(0, bom.size());
     return line;
 }
+// Second-to-last column of a CDC row (the last is the hash): counting
+// from the end stays right when a quoted description holds commas.
+bool looksLikeCardRow(const std::string &line) {
+    std::vector<std::string> fields;
+    std::string field;
+    for (char c: line) {
+        if (c == ',') {
+            fields.push_back(field);
+            field.clear();
+        } else {
+            field += c;
+        }
+    }
+    fields.push_back(field);
+    if (fields.size() < 10) return false;
+    std::string kind = fields[fields.size() - 2];
+    const auto first = kind.find_first_not_of(" \t");
+    const auto last = kind.find_last_not_of(" \t");
+    kind = first == std::string::npos ? "" : kind.substr(first, last - first + 1);
+    return kind == "0";
+}
+
+bool isBlank(const std::string &line) {
+    return line.find_first_not_of(" \t\r\n") == std::string::npos;
+}
 }  // namespace
+
+int TransactionParser::detectMode(const std::vector<std::string> &lines) {
+    if (lines.empty() || isBlank(lines[0])) return -1;
+    const std::string header = cleanCsvLine(lines[0]);
+    if (header.find("Date (UTC)") != std::string::npos) return BlockPit;
+    if (header.find(R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw")
+        != std::string::npos) return Kraken;
+    if (header.find("Date (YYYY-MM-DD as UTC),Merchant,Txn Amount (Funding Card),"
+                    "Txn Currency (Funding Card),Txn Amount (Foreign Spend),"
+                    "Txn Currency (Foreign Spend),Card Name,Card Last 4 Digits,Type,"
+                    "Category,Notes") != std::string::npos) return CurveCard;
+    if (header.find("Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,"
+                    "To Amount,Native Currency,Native Amount,Native Amount (in USD),"
+                    "Transaction Kind,Transaction Hash") != std::string::npos) {
+        for (size_t i = 1; i < lines.size(); ++i) {
+            if (isBlank(lines[i])) continue;
+            return looksLikeCardRow(cleanCsvLine(lines[i])) ? Card : CDC;
+        }
+        return CDC;
+    }
+    return -1;
+}
 
 void TransactionParser::parseFromCsv(Mode mode) {
 

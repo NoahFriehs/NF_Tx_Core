@@ -407,6 +407,10 @@ std::string computeReturns(const std::string &series) {
     return ReturnMetrics::compute(series);
 }
 
+int detectMode(const std::vector<std::string> &lines) {
+    return TransactionParser::detectMode(lines);
+}
+
 // The cut result is per-thread state on TransactionManager itself - no live
 // manager is needed, so these are safe to call before any init (they report
 // the not-cut defaults then).
@@ -526,6 +530,23 @@ Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_init(JNIEnv *env, jobject
     } catch (...) {
         FileLog::e("library", "JNI init failed: unknown error");
         return JNI_FALSE;
+    }
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_detectMode(JNIEnv *env, jobject,
+                                                                  jobjectArray lines) {
+    try {
+        std::vector<std::string> head;
+        if (!jArrayToStrings(env, lines, head)) return -1;
+        return detectMode(head);
+    } catch (const std::exception &e) {
+        FileLog::e("library", "JNI detectMode failed: " + std::string(e.what()));
+        return -1;
+    } catch (...) {
+        FileLog::e("library", "JNI detectMode failed: unknown error");
+        return -1;
     }
 }
 

@@ -4571,6 +4571,29 @@ static void testUtf16Boundary() {
     CHECK(utf8ToUtf16("").empty());
 }
 
+static void testDetectMode() {
+    SECTION("detectMode: the file content picks the parse mode");
+    CHECK(detectMode(loadFixture("blockpit_export.csv")) == Mode::BlockPit);
+    CHECK(detectMode(loadFixture("kraken_trades.csv")) == Mode::Kraken);
+    CHECK(detectMode(loadFixture("curve_card.csv")) == Mode::CurveCard);
+    // The shared Crypto.com header: the first data line decides.
+    CHECK(detectMode(loadFixture("cdc_crypto.csv")) == Mode::CDC);
+    CHECK(detectMode(loadFixture("cdc_card.csv")) == Mode::Card);
+
+    // BOM + CRLF on the header, blank lines before the first row.
+    const std::string bom = "\xEF\xBB\xBF";
+    CHECK(detectMode({bom + CDC_HEADER + "\r", "", "  ",
+                      "2023-05-10 08:00:00,Card purchase,EUR,-5,,,EUR,-5,-5.4,0,"}) == Mode::Card);
+    CHECK(detectMode({CDC_HEADER,
+                      cdcLine("2023-05-10 08:00:00", "BTC", "2.5", "100", "crypto_purchase")}) == Mode::CDC);
+    // Header only: the crypto default.
+    CHECK(detectMode({CDC_HEADER}) == Mode::CDC);
+    // Undecided: empty, blank, unknown header.
+    CHECK(detectMode({}) == -1);
+    CHECK(detectMode({"   "}) == -1);
+    CHECK(detectMode({"a,b,c", "1,2,3"}) == -1);
+}
+
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
 
@@ -4628,6 +4651,7 @@ int main() {
     testAlerts();
     testReturnMetrics();
     testUtf16Boundary();
+    testDetectMode();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");
