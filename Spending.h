@@ -93,15 +93,18 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
                                    const std::map<std::string, SpendCategory> &overrides,
                                    int year, int month);
 
-//! Recurring payments: a merchant with at least 3 payments (2 for yearly)
-//! at a steady cadence (every gap within the WEEKLY 5-9 / MONTHLY 25-35 /
-//! YEARLY 350-380 day window, one outlier allowed from 4 payments on) and
-//! a steady amount (within 25 % of the median, same outlier rule), still
-//! active (the next payment at most one cadence overdue) as of the
-//! earlier of [todayEpochDay] and the last payment in [rows] - an export
-//! that ends earlier is judged where it ends). The largest monthly-equivalent cost first:
-//! "REC;<merchant>;<token>;<typicalEur>;<WEEKLY|MONTHLY|YEARLY>;
-//!  <lastDate>;<nextDate>;<payments>" (dates YYYY-MM-DD).
+//! Recurring payments: a merchant whose payments come at a steady rhythm -
+//! WEEKLY (median gap 5-9 days), MONTHLY (25-35), YEARLY (350-380, two
+//! payments suffice) or any other interval of 10-120 days (DAYS) - with
+//! every gap inside that window except one per four payments. Three
+//! payments must also agree on the amount (within 25 % of the median);
+//! from four on a varying amount is flagged, not rejected. Still active =
+//! the next payment at most one interval overdue, judged as of the earlier
+//! of [todayEpochDay] and the last payment in [rows]. Largest monthly cost
+//! first:
+//! "REC;<merchant>;<token>;<typicalEur>;<WEEKLY|MONTHLY|YEARLY|DAYS>;
+//!  <lastDate>;<nextDate>;<payments>;<intervalDays>;<variable 0|1>"
+//! (dates YYYY-MM-DD; the merchant without its payment references).
 std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
                                    const std::map<std::string, SpendCategory> &overrides,
                                    long long todayEpochDay);

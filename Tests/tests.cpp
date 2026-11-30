@@ -4736,11 +4736,28 @@ static void testSpending() {
         // Judged where the data ends: half a year later the same rows still
         // show their subscriptions (the export simply stops in May).
         CHECK(Spending::recurring(rows, {}, Spending::epochDay(2026, 11, 30)).size() == 4);
+
+        // A delivery every ~6 weeks with changing baskets (the yfood shape,
+        // 11 payments): a DAYS rhythm with a variable amount.
+        std::vector<SpendRow> orders;
+        long long day = Spending::epochDay(2025, 1, 10);
+        const int gapsDays[] = {41, 43, 42, 40, 44, 42, 41, 43, 42, 42};
+        const double amounts[] = {59.9, 72.5, 59.9, 88.0, 64.2, 59.9, 99.0, 59.9, 92.3, 61.0, 70.4};
+        for (int i = 0; i < 11; ++i) {
+            int y, m, dd;
+            Spending::civilFromEpochDay(day, y, m, dd);
+            orders.push_back(spendRow("yfood.eu", y, m, dd, amounts[i]));
+            if (i < 10) day += gapsDays[i];
+        }
+        const auto deliveries = Spending::recurring(orders, {}, day + 5);
+        CHECK(deliveries.size() == 1);
+        CHECK(deliveries.size() == 1 && deliveries[0].find(";DAYS;") != std::string::npos &&
+              deliveries[0].substr(deliveries[0].size() - 5) == ";42;1");
         CHECK(rec.size() == 4);
-        CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4");
-        CHECK(rec[1] == "REC;Gym Club;ENTERTAINMENT;9.9;WEEKLY;2026-05-22;2026-05-29;4");
-        CHECK(rec[2] == "REC;NETFLIX.COM;SUBSCRIPTIONS;12.99;MONTHLY;2026-05-03;2026-06-03;5");
-        CHECK(rec[3] == "REC;PAYPAL SPOTIFY;SUBSCRIPTIONS;10.99;MONTHLY;2026-05-15;2026-06-15;3");
+        CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4;30;0");
+        CHECK(rec[1] == "REC;Gym Club;ENTERTAINMENT;9.9;WEEKLY;2026-05-22;2026-05-29;4;7;0");
+        CHECK(rec[2] == "REC;NETFLIX.COM;SUBSCRIPTIONS;12.99;MONTHLY;2026-05-03;2026-06-03;5;30;0");
+        CHECK(rec[3] == "REC;PAYPAL SPOTIFY;SUBSCRIPTIONS;10.99;MONTHLY;2026-05-15;2026-06-15;3;30;0");
     }
 
     SECTION("spending: budgets and their 80/100 % alerts (once per month and level)");

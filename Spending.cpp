@@ -464,8 +464,12 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         for (const auto &c: cadences) {
             if (gap >= c.lo && gap <= c.hi) cadence = &c;
         }
+        // Any other steady rhythm (a delivery every ~6 weeks): its own
+        // interval, the gaps within 35 % of it.
+        Cadence custom{"DAYS", gap * 0.65, gap * 1.35, std::round(gap), 30.4375 / std::max(1.0, std::round(gap))};
+        if (cadence == nullptr && gap >= 10 && gap <= 120) cadence = &custom;
         if (cadence == nullptr) {
-            verdict("no cadence (median gap outside 5-9 / 25-35 / 350-380 days)");
+            verdict("no rhythm (median gap outside 5-9 / 10-120 / 350-380 days)");
             continue;
         }
         const bool yearly = cadence->nominal > 300;
@@ -473,7 +477,8 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             verdict("too few payments");
             continue;
         }
-        const size_t allowed = list.size() >= 4 ? 1 : 0;
+        // One odd gap is tolerated per four payments.
+        const size_t allowed = list.size() / 4;
         size_t offGaps = 0;
         for (double g: gaps) {
             if (g < cadence->lo || g > cadence->hi) ++offGaps;
@@ -489,13 +494,16 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         for (double a: amounts) {
             if (std::fabs(a - typical) > 0.25 * typical) ++offAmounts;
         }
-        if (offAmounts > allowed) {
+        // Three payments must agree on the amount; from four on the timing
+        // carries it and a varying amount is only flagged (orders, usage).
+        const bool variable = offAmounts > allowed;
+        if (variable && list.size() < 4) {
             verdict(std::to_string(offAmounts) + " amount(s) more than 25 % off " + money(typical));
             continue;
         }
         const long long last = list.back()->epochDay;
-        long long next = last + 7;
-        if (cadence->nominal > 8) {
+        long long next = last + static_cast<long long>(std::llround(cadence->nominal));
+        if (cadence != &custom && cadence->nominal > 8) {
             // Calendar steps: the same day next month / next year (clamped
             // to the month's length).
             int y, m, d;
@@ -515,13 +523,14 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             verdict("lapsed (next was " + isoDate(next) + ")");
             continue;
         }
-        verdict(std::string("RECURRING ") + cadence->name);
+        verdict(std::string("RECURRING ") + cadence->name + (variable ? ", variable amount" : ""));
         const SpendRow &first = *list.front();
         hits.push_back({typical * cadence->perMonth,
                         "REC;" + SheetSerde::escapeField(displayMerchant(first.merchant)) + ";" +
                                 spendCategoryToken(categoryOf(first, overrides)) + ";" + money(typical) +
                                 ";" + cadence->name + ";" + isoDate(last) + ";" + isoDate(next) + ";" +
-                                std::to_string(list.size())});
+                                std::to_string(list.size()) + ";" +
+                                std::to_string(std::llround(cadence->nominal)) + ";" + (variable ? "1" : "0")});
     }
     std::stable_sort(hits.begin(), hits.end(),
                      [](const Hit &a, const Hit &b) { return a.monthly > b.monthly; });
