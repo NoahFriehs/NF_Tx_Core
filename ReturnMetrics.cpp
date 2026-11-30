@@ -23,6 +23,9 @@ constexpr long long kMinSpanDays = 30;
 constexpr double kRateLo = -0.999;
 constexpr double kRateHi = 10.0;
 constexpr int kRootIters = 120;
+//! More unvalued periods than this share of the window (V_{t-1} <= 0:
+//! missing prices or an incomplete export) and neither metric is backed.
+constexpr double kMaxUnvaluedShare = 0.25;
 
 const char *kTag = "ReturnMetrics";
 
@@ -147,9 +150,20 @@ std::string ReturnMetrics::compute(const std::string &series) {
         periods++;
         product *= (days[i].value - days[i].flow) / days[i - 1].value; // 1 + R_t
     }
+    // The valuation guard: a negative portfolio value (negative balances
+    // from a partial export) or a window mostly without a valuation backs
+    // no return figure - both metrics are marked with the VALUATION reason.
+    const bool negativeValue =
+            std::any_of(days.begin(), days.end(), [](const DayLine &d) { return d.value < 0.0; });
+    const bool mostlyUnvalued =
+            n > 1 && static_cast<double>(skipped) > kMaxUnvaluedShare * static_cast<double>(n - 1);
+    const bool valuationGap = negativeValue || mostlyUnvalued;
+
     std::string twrLine;
     if (spanDays < kMinSpanDays || periods == 0) {
         twrLine = "TWR;INSUFFICIENT;" + std::to_string(periods) + ";" + std::to_string(skipped);
+    } else if (valuationGap) {
+        twrLine = "TWR;INSUFFICIENT;" + std::to_string(periods) + ";" + std::to_string(skipped) + ";VALUATION";
     } else {
         const double absReturn = product - 1.0;
         std::string ann;
@@ -181,6 +195,8 @@ std::string ReturnMetrics::compute(const std::string &series) {
     std::string mwrLine;
     if (n < 2 || spanDays < kMinSpanDays || allZeroFlows) {
         mwrLine = "MWR;INSUFFICIENT;" + std::to_string(spanDays);
+    } else if (valuationGap) {
+        mwrLine = "MWR;INSUFFICIENT;" + std::to_string(spanDays) + ";VALUATION";
     } else {
         const long long dEnd = days.back().day;
         const double v0 = days.front().value;

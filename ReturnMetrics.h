@@ -31,6 +31,11 @@
 //!     bracket -> the numbers are replaced by the marker:
 //!     "TWR;INSUFFICIENT;<periods>;<skipped>" respectively
 //!     "MWR;INSUFFICIENT;<spandays>";
+//!   - a series with a negative day value (negative balances from a
+//!     partial export) or with more than 25 % of its periods unvalued
+//!     (V_{t-1} <= 0) backs neither metric: both lines carry the marker
+//!     plus the reason, "TWR;INSUFFICIENT;<periods>;<skipped>;VALUATION"
+//!     and "MWR;INSUFFICIENT;<spandays>;VALUATION";
 //!   - a TWR product <= 0 has no real 365-geometric: the annualized
 //!     field carries the marker "-" (product == 0 -> "-1.0000"), the
 //!     absolute value is still reported.

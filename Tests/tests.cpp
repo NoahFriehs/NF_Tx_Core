@@ -4452,16 +4452,35 @@ static void testReturnMetrics() {
                   "R;2023-01-01;120;0\n"
                   "R;2024-01-01;144;0") == "TWR;0.4400;0.2000;2;0\nMWR;INSUFFICIENT;730"));
 
-    // Negative-V skip window: two periods start at V <= 0 and are
-    // skipped (the count is reported, not hidden); the computable period
-    // pins the absolute (45-30)/30 = 0.5, the MWR roots the equation
-    // 45 + 5x - 37*x^(50/80) = 0 (V_0 < 0 - still well defined in the
-    // bracket).
+    // Valuation guard, negative value: a day valued below zero is the
+    // partial-export signal (negative balances) - neither metric is
+    // backed, both carry the VALUATION reason; the counts stay honest
+    // (one computable period, two skipped).
     CHECK((computeReturns(
                   "R;2023-01-01;-5;0\n"
                   "R;2023-01-11;-2;0\n"
                   "R;2023-01-31;30;37\n"
-                  "R;2023-03-22;45;0") == "TWR;0.5000;5.3594;1;2\nMWR;0.8427;15.2593;80"));
+                  "R;2023-03-22;45;0") ==
+           "TWR;INSUFFICIENT;1;2;VALUATION\nMWR;INSUFFICIENT;80;VALUATION"));
+
+    // Valuation guard, unvalued share: no negative day, but two of the
+    // three periods start at V = 0 (> 25 %) - marked the same way.
+    CHECK((computeReturns(
+                  "R;2023-01-01;0;0\n"
+                  "R;2023-01-11;0;0\n"
+                  "R;2023-01-21;100;100\n"
+                  "R;2023-03-22;110;0") ==
+           "TWR;INSUFFICIENT;1;2;VALUATION\nMWR;INSUFFICIENT;80;VALUATION"));
+
+    // Exactly 25 % unvalued (one of four periods) is still numbered:
+    // TWR = 1.1 * 1.1 * 1.0 - 1 = 0.21 over 60 days; with V_0 = 0 the
+    // MWR solves 121 = 100 * x^(50/60), x = 1.21^1.2.
+    CHECK((computeReturns(
+                  "R;2023-01-01;0;0\n"
+                  "R;2023-01-11;100;100\n"
+                  "R;2023-01-21;110;0\n"
+                  "R;2023-02-10;121;0\n"
+                  "R;2023-03-02;121;0") == "TWR;0.2100;2.1887;3;1\nMWR;0.2570;3.0210;60"));
 
     // Sub-30-day window: neither metric may emit a percentage (no
     // silent, no unqualified figures) - both lines carry the marker,
