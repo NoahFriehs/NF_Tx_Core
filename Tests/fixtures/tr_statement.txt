@@ -1,0 +1,84 @@
+TRADE REPUBLIC BANK GMBH, BRANCH AUSTRIA KÄRNTNER RING 5-7 1010 WIEN, ÖSTERREICH
+DATUM 01 Jän. 2025 - 31 März 2025
+IBAN AT000000000000000000
+BIC TRBKATW2XXX
+MAX MUSTER
+Musterstraße 1
+1010 Wien
+Trade Republic Bank GmbH, Branch Austria
+Kärntner Ring 5-7
+1010 Wien, Österreich
+Geschäftsführer
+Erstellt am 2025-04-01 10:00:00 Europe/Vienna (UTC+01:00) Seite 1 von 2
+KONTOÜBERSICHT
+PRODUKT ANFANGSSALDO ZAHLUNGSEINGANG ZAHLUNGSAUSGANG ENDSALDO
+Cashkonto € 10,00 € 1.704,46 € 1.621,54 € 92,92
+UMSATZÜBERSICHT
+DATUM TYP BESCHREIBUNG ZAHLUNGSEINGANG ZAHLUNGSAUSGANG SALDO
+02
+Jän.
+2025
+Überweisung
+Einzahlung akzeptiert: AT000000000000000001 auf
+DE00000000000000000000
+€ 1.000,00 € 1.010,00
+03
+Jän.
+2025
+Handel
+Buy trade LU1681043599 Amundi Index Solutions - Amundi
+MSCI World UCITS ETF - EUR (C), quantity: 2
+€ 1.000,00 € 10,00
+01
+Feb.
+2025
+Zinsen Your interest payment € 0,46 € 10,46
+05
+Feb.
+2025
+Überweisung Direct Debit Top up with AT000000000000000001 € 200,00 € 210,46
+06
+Feb.
+2025
+Handel
+Buy trade XF000BTC0017 Bitcoin, quantity: 0.001
+€ 90,00 € 120,46
+10
+Feb.
+2025
+Kartentransaktion CRV*AMZN Mktp DE € 25,54 € 94,92TRADE REPUBLIC BANK GMBH, BRANCH AUSTRIA KÄRNTNER RING 5-7 1010 WIEN, ÖSTERREICH
+Trade Republic Bank GmbH, Branch Austria
+Kärntner Ring 5-7
+Geschäftsführer
+Erstellt am 2025-04-01 10:00:00 Europe/Vienna (UTC+01:00) Seite 2 von 2
+DATUM TYP BESCHREIBUNG ZAHLUNGSEINGANG ZAHLUNGSAUSGANG SALDO
+01
+März
+2025
+Ertrag Dividend equivalent for ISIN LU1681043599 € 3,00 € 97,92
+02
+März
+2025
+Handel
+Savings plan execution LU1681043599 Amundi Index Solutions - Amundi
+MSCI World UCITS ETF - EUR (C), quantity: 0.05
+€ 30,00 € 67,92
+15
+März
+2025
+Handel
+Sell trade LU1681043599 Amundi Index Solutions - Amundi
+MSCI World UCITS ETF - EUR (C), quantity: 1
+€ 500,00 € 567,92
+20
+März
+2025
+Bonus Private Markets 1% Bonus € 1,00 € 568,92
+25
+März
+2025
+Überweisung PayOut to transit € 476,00 € 92,92
+BARMITTELÜBERSICHT
+Zum 31 März 2025
+TREUHANDKONTEN SALDO
+Citibank € 92,92

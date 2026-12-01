@@ -40,6 +40,7 @@
 #include "../DataHolder.h"
 #include "../Spending.h"
 #include "../Tax.h"
+#include "../TradeRepublic.h"
 #include "../ExportCsv.h"
 #include "../Wallet/Wallet.h"
 
@@ -5497,6 +5498,107 @@ static void testTaxOverview() {
     }
 }
 
+static void testTradeRepublicStatement() {
+    SECTION("trade republic: statement rows, signs from the running balance (synthetic fixture)");
+    {
+        const auto lines = loadFixture("tr_statement.txt");
+        CHECK(TransactionParser::detectMode(lines) == Mode::TradeRepublic);
+        const auto st = TrStatement::parseStatement(lines);
+        CHECK_NEAR(st.opening, 10.0, 1e-9);
+        CHECK(st.rows.size() == 11);
+        CHECK(st.failed == 0);
+        double in = 0, out = 0;
+        for (const auto &r: st.rows) (r.amount > 0 ? in : out) += r.amount;
+        CHECK_NEAR(in, 1704.46, 1e-9);
+        CHECK_NEAR(out, -1621.54, 1e-9);
+        if (st.rows.size() == 11) {
+            CHECK(st.rows[0].type == "Überweisung");
+            CHECK(st.rows[0].date.tm_mday == 2 && st.rows[0].date.tm_mon == 0 && st.rows[0].date.tm_year == 125);
+            CHECK(st.rows[5].type == "Kartentransaktion");
+            CHECK(st.rows[5].description == "CRV*AMZN Mktp DE");   // the glued page footer is gone
+            CHECK_NEAR(st.rows[5].amount, -25.54, 1e-9);
+            CHECK(st.rows[6].date.tm_mon == 2);                    // "März", after the page break
+            CHECK_NEAR(st.rows.back().balance, 92.92, 1e-9);
+        }
+        TrStatement::Trade t;
+        CHECK(TrStatement::parseTrade(st.rows[1].description, t));
+        CHECK(t.buy && t.isin == "LU1681043599" && t.quantity == 2.0);
+        CHECK(t.name == "Amundi Index Solutions - Amundi MSCI World UCITS ETF - EUR (C)");
+        CHECK(!TrStatement::parseTrade("Private Markets Kauforder", t));
+        CHECK(TrStatement::cryptoSymbolOf("XF000BTC0017") == "BTC");
+        CHECK(TrStatement::cryptoSymbolOf("LU1681043599").empty());
+    }
+
+    SECTION("trade republic: the Android extractor's no-break spaces and padded page numbers");
+    {
+        // PdfBox writes "€\u00A0123,45" and "Seite   1 von 2", with trailing
+        // spaces on the date lines.
+        auto lines = loadFixture("tr_statement.txt");
+        for (auto &l: lines) {
+            for (size_t at = l.find("€ "); at != std::string::npos; at = l.find("€ ", at + 1))
+                l.replace(at, std::string("€ ").size(), "€\xC2\xA0");
+            const size_t seite = l.find("Seite ");
+            if (seite != std::string::npos) l.replace(seite, 6, "Seite   ");
+            if (l.size() <= 4) l += " ";
+        }
+        const auto st = TrStatement::parseStatement(lines);
+        CHECK(st.rows.size() == 11);
+        CHECK(st.failed == 0);
+        CHECK_NEAR(st.opening, 10.0, 1e-9);
+        CHECK(st.rows.size() == 11 && st.rows[5].description == "CRV*AMZN Mktp DE");
+    }
+
+    SECTION("trade republic: cash, crypto, card and positions booked; a second copy books nothing");
+    {
+        const auto lines = loadFixture("tr_statement.txt");
+        TransactionManager tm;
+        CHECK(tm.importTradeRepublic(lines) == 12);   // 11 rows + the opening balance
+        const auto &eur = tm.getWallets().at("EUR");
+        CHECK_NEAR(static_cast<double>(eur.getBalance()), 92.92, 1e-9);
+        // Money in and out (deposits, trades, card, payout) moves "spent";
+        // interest 0.46 + dividend 3 + bonus 1 do not: 92.92 - 4.46.
+        CHECK_NEAR(static_cast<double>(eur.getMoneySpent()), 88.46, 1e-9);
+        const auto &btc = tm.getWallets().at("BTC");
+        CHECK_NEAR(static_cast<double>(btc.getBalance()), 0.001, 1e-12);
+        CHECK_NEAR(static_cast<double>(btc.getMoneySpent()), 90.0, 1e-9);
+        CHECK(tm.getCardWallets().count("Trade Republic") == 1);
+        const auto spend = Spending::rowsFrom(tm.getCardTransactions());
+        CHECK(spend.size() == 1);
+        CHECK(!spend.empty() && std::fabs(spend[0].eur - 25.54) < 1e-9);
+        // The ETF is a wallet of its ISIN with one dated row per trade:
+        // 2 + 0.05 bought for 1030, 1 sold for 500 (the sale books its
+        // proceeds out of "spent", like a coin sold for EUR).
+        CHECK(tm.getWallets().count("LU1681043599") == 1);
+        if (tm.getWallets().count("LU1681043599") == 1) {
+            const auto &etf = tm.getWallets().at("LU1681043599");
+            CHECK_NEAR(static_cast<double>(etf.getBalance()), 1.05, 1e-12);
+            CHECK_NEAR(static_cast<double>(etf.getMoneySpent()), 530.0, 1e-9);
+            const auto rows = etf.getTransactions();
+            CHECK(rows.size() == 3);
+            CHECK(rows.size() == 3 && rows[0].getTransactionData().transactionDate.tm_mday == 3 &&
+                  rows[1].getTransactionData().transactionDate.tm_mon == 2);
+        }
+        // Securities are not crypto: the tax overview leaves them out.
+        bool etfInTax = false;
+        for (const auto &l: Tax::compute(tm.getTransactions(), "")) etfInTax |= l.find("LU1681043599") != std::string::npos;
+        CHECK(!etfInTax);
+        CHECK(tm.importTradeRepublic(lines) == 0);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 92.92, 1e-9);
+    }
+
+    SECTION("trade republic: the C surface starts a model and adds onto one");
+    {
+        auto &dh = DataHolder::GetInstance();
+        CHECK(initWithData(loadFixture("tr_statement.txt"), Mode::TradeRepublic, "tests.log", 0));
+        CHECK(dh.GetTransactionManager()->getWallets().count("LU1681043599") == 1);
+        CHECK(initWithData(loadFixture("cdc_crypto.csv"), Mode::CDC, "tests.log", 0));
+        CHECK(appendWithData(loadFixture("tr_statement.txt"), Mode::TradeRepublic, "tests.log", 0));
+        CHECK(dh.GetTransactionManager()->getWallets().count("EUR") == 1);
+        CHECK(dh.GetTransactionManager()->getWallets().count("LU1681043599") == 1);
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+    }
+}
+
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
 
@@ -5564,6 +5666,7 @@ int main() {
     testLedgerRebuildOnLoad();
     testOwnExportRestore();
     testTaxOverview();
+    testTradeRepublicStatement();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

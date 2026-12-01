@@ -46,7 +46,9 @@ enum Mode {
     // reordered or inserted).
     CurveCard,
     // The app's own CSV export (v2 = a full restore, v1 = its balance sheet)
-    OwnExport
+    OwnExport,
+    // Trade Republic's account statement (the PDF's text, content order)
+    TradeRepublic
 };
 
 

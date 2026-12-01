@@ -17,6 +17,7 @@ set(NF_TX_CORE_SOURCES
         ReturnMetrics.cpp
         Spending.cpp
         Tax.cpp
+        TradeRepublic.cpp
         Transaction/BaseTransaction.cpp
         TransactionManager.cpp
         TransactionParser.cpp

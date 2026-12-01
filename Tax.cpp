@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <deque>
 #include <map>
+#include <regex>
 #include <set>
 
 #include "BalanceSheet.h"
@@ -50,7 +51,12 @@ struct Event {
     std::string skipped;   // the row kind, for Kind::Skip
 };
 
-bool isFiat(const std::string &c) { return c.empty() || BaseTransaction::isFiatCurrency(c); }
+//! Fiat, or a security wallet (an ISIN): neither is crypto, the overview
+//! leaves them out.
+bool isFiat(const std::string &c) {
+    static const std::regex isin("^[A-Z]{2}[A-Z0-9]{9}[0-9]$");
+    return c.empty() || BaseTransaction::isFiatCurrency(c) || std::regex_match(c, isin);
+}
 
 //! A CDC row's amounts are in its native currency (kept in notes).
 std::string nativeCurrencyOf(const BaseTransaction &tx, const TransactionData &d) {

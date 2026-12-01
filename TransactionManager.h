@@ -96,6 +96,14 @@ public:
     //! false-y header = nothing done (the manager stays not ready).
     size_t restoreOwnExport(const std::vector<std::string> &lines, std::string &sheetSection);
 
+    //! Books a Trade Republic statement (TradeRepublic::parseStatement) into
+    //! this manager, fresh or not: every row moves the EUR cash wallet, card
+    //! payments also go to the card part, a crypto trade to its coin
+    //! wallet, a security trade to a wallet keyed by its ISIN. A row
+    //! already booked by an earlier file is skipped. Returns the rows
+    //! booked.
+    size_t importTradeRepublic(const std::vector<std::string> &lines);
+
     size_t getFailedLines() const { return failedLines; }
 
     //!

@@ -74,6 +74,19 @@ bool initWithData(const std::vector<std::string> &data, int mode,
         return dataHolder.isInitialized();
     }
 
+    if (mode == Mode::TradeRepublic) {
+        auto statementManager = std::make_unique<TransactionManager>();
+        const size_t booked = statementManager->importTradeRepublic(data);
+        TransactionManager::setParseBudgetMs(0);
+        if (booked == 0) {
+            FileLog::e("library", "initWithData: no readable Trade Republic statement rows");
+            return false;
+        }
+        dataHolder.SetTransactionManager(std::move(statementManager));
+        dataHolder.syncManual();
+        return dataHolder.isInitialized();
+    }
+
     TimeSpan timeSpan;
     timeSpan.start();
 
@@ -131,6 +144,11 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
         // A restore replaces the whole state; it is never added on top.
         FileLog::e("library", "appendWithData: the app's own export can only start a model");
         return false;
+    }
+    if (mode == Mode::TradeRepublic) {
+        const size_t booked = transactionManager->importTradeRepublic(data);
+        // A statement whose rows were all booked by an earlier one is fine.
+        return booked > 0 || transactionManager->getFailedLines() == 0;
     }
 
     FileLog::i("library", "Appending data, with mode " + std::to_string(mode) + "...");
