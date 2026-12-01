@@ -168,6 +168,11 @@ public:
     //!   "FIRE;<series>"        -> Fire::compute over the sheet's settings, the
     //!                             investable net worth and the card spending
     //!                             (series = the returns "R;..." lines '|'-joined)
+    //!   "FXSET;<lines>"        -> TransactionParser::setFxRates ('|'-joined
+    //!                             "CUR;YYYY-MM-DD;eurPerUnit", the whole
+    //!                             table), "<taken>"; needs no live core
+    //!   "FXNEEDS"              -> "<CUR>;<rows>" per native currency whose
+    //!                             CDC rows are still unconverted (no rate)
     //! The overrides of the sheet apply to every view.
     std::vector<std::string> query(const std::string &q);
 

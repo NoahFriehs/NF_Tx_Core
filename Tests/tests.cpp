@@ -5408,6 +5408,87 @@ static void testStateV6() {
     std::filesystem::remove_all(dir);
 }
 
+// CDC exports whose native currency is not EUR book in EUR at the day's
+// rate once the app has handed the rates; without them the rows stay in
+// their native currency and FXNEEDS names it.
+static void testNativeFx() {
+    SECTION("fx: rate lookup reaches a week back, then a week ahead");
+    {
+        CHECK(TransactionParser::setFxRates({"USD;2024-03-01;0.92", "USD;2024-03-04;0.90",
+                                             "USD;2024-03-05;bad", "USD;2024-13-01;1", "USD;2024-03-06;-1"}) == 2);
+        auto on = [](int y, int m, int d) {
+            std::tm t{};
+            t.tm_year = y - 1900;
+            t.tm_mon = m - 1;
+            t.tm_mday = d;
+            return TransactionParser::fxRateOn("USD", t);
+        };
+        CHECK(on(2024, 3, 1) == 0.92);
+        CHECK(on(2024, 3, 2) == 0.92);    // weekend: Friday's close
+        CHECK(on(2024, 3, 4) == 0.90);
+        CHECK(on(2024, 3, 11) == 0.90);   // a week on
+        CHECK(on(2024, 3, 12) == 0.0);    // out of reach
+        CHECK(on(2024, 2, 25) == 0.92);   // before the table: the first rate within a week
+        CHECK(on(2024, 2, 20) == 0.0);
+        std::tm any{};
+        any.tm_year = 124;
+        any.tm_mday = 1;
+        CHECK(TransactionParser::fxRateOn("GBP", any) == 0.0);
+        CHECK(TransactionParser::setFxRates({}) == 0);
+        CHECK(on(2024, 3, 1) == 0.0);
+    }
+
+    SECTION("fx: a USD-native export books EUR at the day's rate, the native amount in the notes");
+    {
+        TransactionParser::setFxRates({"USD;2024-03-01;0.5", "USD;2024-03-04;0.8"});
+        const std::vector<std::string> lines{
+                CDC_HEADER,
+                cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
+                cdcLine("2024-03-02 10:00:00", "ETH", "1", "300", "crypto_purchase"),
+                cdcLine("2024-03-04 10:00:00", "BTC", "-0.005", "400", "crypto_viban_exchange"),
+        };
+        TransactionParser parser(lines);
+        parser.parseFromCsv(Mode::CDC);
+        const auto &rows = parser.getTransactions();
+        CHECK(rows.size() == 3);
+        CHECK(rows[0].getNativeAmount() == 300.0L);
+        CHECK(rows[0].getNotes() == "EUR (USD 600)");
+        CHECK(rows[1].getNativeAmount() == 150.0L);   // Saturday: Friday's rate
+        CHECK_NEAR(static_cast<double>(rows[2].getNativeAmount()), 320.0, 1e-9);
+        CHECK(rows[2].getNotes() == "EUR (USD 400)");
+        auto tm = buildTmFromCdcLines({lines.begin() + 1, lines.end()});
+        TransactionParser::setFxRates({});
+        CHECK_NEAR(static_cast<double>(tm->getWallets().at("ETH").getMoneySpent()), 150.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(tm->getWallets().at("BTC").getMoneySpent()), 300.0 - 320.0, 1e-9);
+    }
+
+    SECTION("fx: without a rate the rows stay native and FXNEEDS names the currency");
+    {
+        auto &dh = DataHolder::GetInstance();
+        CHECK(dh.query("FXSET;").at(0) == "0");
+        CHECK(initWithData({CDC_HEADER, cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
+                            cdcLine("2024-03-02 10:00:00", "ETH", "1", "300", "crypto_purchase")},
+                           Mode::CDC, "tests.log", 0));
+        CHECK(dh.query("FXNEEDS") == std::vector<std::string>{"USD;2"});
+        CHECK(dh.GetTransactionManager()->getTransactions()[0].getNativeAmount() == 600.0L);
+        // the tax overview converts the native rows itself
+        bool fxNeeded = false;
+        for (const auto &need: dh.query("TAXNEEDS")) fxNeeded |= need.rfind("FX;USD;", 0) == 0;
+        CHECK(fxNeeded);
+
+        // the rates arrive: the re-parse converts, nothing is left to fetch
+        CHECK(dh.query("FXSET;USD;2024-03-01;0.5|USD;2024-03-02;0.5").at(0) == "2");
+        CHECK(initWithData({CDC_HEADER, cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
+                            cdcLine("2024-03-02 10:00:00", "ETH", "1", "300", "crypto_purchase")},
+                           Mode::CDC, "tests.log", 0));
+        CHECK(dh.query("FXNEEDS").empty());
+        CHECK(dh.GetTransactionManager()->getTransactions()[0].getNativeAmount() == 300.0L);
+        // converted rows are EUR to the tax overview (no second conversion)
+        for (const auto &need: dh.query("TAXNEEDS")) CHECK(need.rfind("FX;", 0) != 0);
+        dh.query("FXSET;");
+    }
+}
+
 static void testOwnExportRestore() {
     SECTION("own export: rows parse back with escaped text and empty fields");
     {
@@ -6071,6 +6152,7 @@ int main() {
     testLedgerRebuildOnLoad();
     testOwnExportRestore();
     testStateV6();
+    testNativeFx();
     testTaxOverview();
     testTradeRepublicStatement();
     testFire();

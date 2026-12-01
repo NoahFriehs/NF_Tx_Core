@@ -58,10 +58,11 @@ bool isFiat(const std::string &c) {
     return c.empty() || BaseTransaction::isFiatCurrency(c) || std::regex_match(c, isin);
 }
 
-//! A CDC row's amounts are in its native currency (kept in notes).
+//! A CDC row's amounts are in its native currency (kept in notes; a row
+//! converted at import reads "EUR (USD -12.5)").
 std::string nativeCurrencyOf(const BaseTransaction &tx, const TransactionData &d) {
     (void) tx;
-    return d.notes.empty() ? "EUR" : d.notes;
+    return d.notes.empty() ? "EUR" : d.notes.substr(0, d.notes.find(' '));
 }
 
 std::vector<Event> eventsOf(const BaseTransaction &tx) {

@@ -33,6 +33,24 @@ public:
     //! "0"). -1 = unknown (the caller's selected mode applies).
     static int detectMode(const std::vector<std::string> &lines);
 
+    //! EUR rates for CDC exports whose native currency is not EUR:
+    //! "CUR;YYYY-MM-DD;eurPerUnit" lines replace the whole table (a
+    //! malformed line or a non-positive rate is skipped; no lines = no
+    //! rates). Process-wide runtime state, not saved: the next CDC parse
+    //! converts with it. Returns the number of rates taken.
+    static size_t setFxRates(const std::vector<std::string> &lines);
+
+    //! EUR per unit of [currency] on [date]: the latest rate on or before
+    //! the day within a week (FX closes skip weekends and holidays), else
+    //! the earliest within a week after it; 0 = none.
+    static double fxRateOn(const std::string &currency, const std::tm &date);
+
+    //! Books a CDC row whose native currency is not EUR in EUR at the
+    //! day's rate; the original native amount stays readable in the notes
+    //! ("EUR (USD -12.5)"). false = no rate: the row stays in its native
+    //! currency (notes = that currency) until a parse with a rate.
+    static bool convertNativeToEur(BaseTransaction &tx);
+
 private:
     std::vector<std::string> data;
     std::vector<BaseTransaction> transactions;

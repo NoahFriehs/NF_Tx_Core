@@ -5,12 +5,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <set>
 #include <sstream>
 
 #include "ExportCsv.h"
 #include "Fire.h"
 #include "Tax.h"
+#include "TransactionParser.h"
 #include "Util/Util.h"
 #include "FileLog.h"
 
@@ -269,9 +271,31 @@ std::string money2(double v) {
 
 std::vector<std::string> DataHolder::query(const std::string &q) {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
-    if (!transactionManager) return {};
     const std::string head = q.substr(0, q.find(';'));
     const std::string arg = q.find(';') == std::string::npos ? "" : q.substr(q.find(';') + 1);
+    if (head == "FXSET") {
+        // Handed before a parse, so it works without a live core.
+        std::vector<std::string> lines;
+        std::stringstream ss(arg);
+        for (std::string line; std::getline(ss, line, '|');) if (!line.empty()) lines.push_back(line);
+        return {std::to_string(TransactionParser::setFxRates(lines))};
+    }
+    if (!transactionManager) return {};
+    if (head == "FXNEEDS") {
+        // An unconverted CDC row keeps its bare native currency code in
+        // the notes (a converted one reads "EUR (USD ...)").
+        std::map<std::string, size_t> rows;
+        for (const auto &tx: transactionManager->getTransactions()) {
+            if (tx.getTransactionHash().rfind(kManualHashPrefix, 0) == 0) continue;   // a user's note
+            const std::string &notes = tx.getNotes();
+            const bool code = notes.size() == 3 &&
+                              std::all_of(notes.begin(), notes.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+            if (code && notes != "EUR") ++rows[notes];
+        }
+        std::vector<std::string> out;
+        for (const auto &[currency, n]: rows) out.push_back(currency + ";" + std::to_string(n));
+        return out;
+    }
     if (head == "CATEGORIES") {
         std::vector<std::string> out;
         for (SpendCategory c: allSpendCategories()) out.emplace_back(spendCategoryToken(c));

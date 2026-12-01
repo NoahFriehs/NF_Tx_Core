@@ -1,7 +1,11 @@
 
 #include <vector>
+#include <map>
+#include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include "TransactionParser.h"
+#include "BalanceSheet.h"
 #include "ExportCsv.h"
 #include "TradeRepublic.h"
 #include "TransactionManager.h"
@@ -116,6 +120,7 @@ void TransactionParser::parseCDC() {
         cleanCsvLine(data[0]))
         data.erase(data.begin());   // remove header row, if needed
 
+    size_t unconverted = 0;
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
         if (TransactionManager::parseBudgetExceeded()) {
@@ -127,6 +132,7 @@ void TransactionParser::parseCDC() {
         BaseTransaction transaction;
         try {
             transaction.parseCDC(cleanCsvLine(item));
+            if (!convertNativeToEur(transaction)) ++unconverted;
             transactions.push_back(transaction);
         } catch (const std::exception &e) {
             // Skip the broken line, continue with the rest (same behavior
@@ -137,6 +143,10 @@ void TransactionParser::parseCDC() {
         }
     }
 
+    if (unconverted > 0) {
+        FileLog::w("TransactionParser", std::to_string(unconverted) +
+                                                " CDC row(s) kept in their native currency: no EUR rate yet");
+    }
     FileLog::i("TransactionParser",
                "Parsed " + std::to_string(transactions.size()) + " transactions" +
                        (failedLines > 0
@@ -299,4 +309,72 @@ void TransactionParser::parseBlockPit() {
 
     data.clear();
     hasData = false;
+}
+
+namespace {
+
+// Days since 1970-01-01 of a civil date (proleptic Gregorian).
+long daysFromCivil(int y, int m, int d) {
+    y -= m <= 2;
+    const long era = (y >= 0 ? y : y - 399) / 400;
+    const long yoe = y - era * 400;
+    const long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+std::mutex fxMutex;
+std::map<std::string, std::map<long, double>> fxTables;   // currency -> day -> EUR per unit
+
+constexpr long kFxReachDays = 7;
+
+} // namespace
+
+size_t TransactionParser::setFxRates(const std::vector<std::string> &lines) {
+    std::map<std::string, std::map<long, double>> fresh;
+    size_t taken = 0;
+    for (const auto &line: lines) {
+        std::stringstream ss(line);
+        std::string currency, day, value;
+        if (!std::getline(ss, currency, ';') || !std::getline(ss, day, ';') || !std::getline(ss, value)) continue;
+        int y = 0, m = 0, d = 0;
+        double rate = 0;
+        if (currency.empty() || !SheetSerde::parseDate(day, y, m, d) ||
+            !SheetSerde::parseDecimal(value, rate) || !(rate > 0)) {
+            FileLog::w("TransactionParser", "Skipping FX rate line: " + line);
+            continue;
+        }
+        fresh[currency][daysFromCivil(y, m, d)] = rate;
+        ++taken;
+    }
+    std::lock_guard<std::mutex> lock(fxMutex);
+    fxTables = std::move(fresh);
+    return taken;
+}
+
+double TransactionParser::fxRateOn(const std::string &currency, const std::tm &date) {
+    std::lock_guard<std::mutex> lock(fxMutex);
+    const auto table = fxTables.find(currency);
+    if (table == fxTables.end() || table->second.empty()) return 0.0;
+    const long day = daysFromCivil(date.tm_year + 1900, date.tm_mon + 1, date.tm_mday);
+    const auto &rates = table->second;
+    auto after = rates.lower_bound(day);
+    if (after != rates.end() && after->first == day) return after->second;
+    if (after != rates.begin()) {
+        const auto before = std::prev(after);
+        if (day - before->first <= kFxReachDays) return before->second;
+    }
+    if (after != rates.end() && after->first - day <= kFxReachDays) return after->second;
+    return 0.0;
+}
+
+bool TransactionParser::convertNativeToEur(BaseTransaction &tx) {
+    const std::string currency = tx.getNotes();
+    if (currency.empty() || currency == "EUR") return true;
+    const double rate = fxRateOn(currency, tx.getTransactionData().transactionDate);
+    if (rate <= 0) return false;
+    const long double native = tx.getNativeAmount();
+    tx.setNativeAmount(native * rate);
+    tx.setNotes("EUR (" + currency + " " + SheetSerde::formatDecimalSigned(static_cast<double>(native)) + ")");
+    return true;
 }

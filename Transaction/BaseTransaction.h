@@ -117,6 +117,12 @@ public:
     //! Set the currency type
     void setCurrencyType(const std::string &currencyType_);
 
+    //! The free-text notes (a CDC row: its native currency; a Curve row:
+    //! its category)
+    const std::string &getNotes() const { return notes; }
+
+    void setNotes(const std::string &notes_) { notes = notes_; }
+
     //! Set the to amount
     void setToAmount(long double toAmount_);
 
