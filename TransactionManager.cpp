@@ -738,6 +738,10 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
 
     size_t booked = 0;
     size_t duplicates = 0;
+    // Private-market orders (an ELTIF) carry no ISIN or quantity: they wait
+    // here until a sale of more than the statement holds names the asset.
+    std::vector<const TrStatement::Row *> privateOrders;
+    std::map<std::string, double> held;
     for (const auto &row: rows) {
         const std::string kind = "Trade Republic " + row.type;
         // Money put in or taken out moves "money spent"; earnings
@@ -763,6 +767,10 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         }
 
         TrStatement::Trade trade;
+        if (row.type == "Handel" && row.amount < 0 && row.description.rfind("Private Markets", 0) == 0) {
+            privateOrders.push_back(&row);
+            continue;
+        }
         if (row.type != "Handel" || !TrStatement::parseTrade(row.description, trade)) {
             // Only the cash leg was booked: name the row, so a missing
             // position can be traced to the statement line that carried it.
@@ -777,6 +785,20 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         // the per-day quantity from the wallet ledger).
         const std::string crypto = TrStatement::cryptoSymbolOf(trade.isin);
         const std::string asset = crypto.empty() ? trade.isin : crypto;
+        if (!trade.buy && held[asset] + 1e-9 < trade.quantity && !privateOrders.empty()) {
+            // The sale names what the private-market orders bought: book
+            // them as its buy, dated at the first order, at their summed cost.
+            double cost = 0;
+            for (const auto *order: privateOrders) cost += std::fabs(order->amount);
+            const double quantity = trade.quantity - std::max(0.0, held[asset]);
+            BaseTransaction buy = make(privateOrders.front()->date, asset, quantity, cost, "crypto_purchase",
+                                       privateOrders.front()->description + " " + trade.isin + " " + trade.name);
+            getOrCreateWallet(wallets, asset).addTransaction(buy, false);
+            transactions.push_back(buy);
+            held[asset] += quantity;
+            privateOrders.clear();
+        }
+        held[asset] += trade.buy ? trade.quantity : -trade.quantity;
         BaseTransaction tx = trade.buy
                 ? make(row.date, asset, trade.quantity, value, "crypto_purchase", row.description)
                 : make(row.date, asset, -trade.quantity, -value, "crypto_viban_exchange", row.description);

@@ -5596,6 +5596,27 @@ static void testTradeRepublicStatement() {
         CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 92.92, 1e-9);
     }
 
+    SECTION("trade republic: private-market orders become the buy of the asset sold later");
+    {
+        const auto lines = loadFixture("tr_private_markets.txt");
+        TransactionManager tm;
+        CHECK(tm.importTradeRepublic(lines) == 5);   // 4 rows + the opening balance
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 1011.29, 1e-9);
+        CHECK(tm.getWallets().count("LU3176111881") == 1);
+        if (tm.getWallets().count("LU3176111881") == 1) {
+            const auto &eltif = tm.getWallets().at("LU3176111881");
+            // Bought 1.01 for 1 + 101, sold for 103.29: closed, never negative.
+            CHECK_NEAR(static_cast<double>(eltif.getBalance()), 0.0, 1e-12);
+            CHECK_NEAR(static_cast<double>(eltif.getMoneySpent()), -1.29, 1e-9);
+            const auto rows = eltif.getTransactions();
+            CHECK(rows.size() == 2);
+            CHECK(rows.size() == 2 && rows[0].getTransactionData().transactionDate.tm_mday == 3 &&
+                  rows[0].getTransactionData().transactionDate.tm_mon == 0);
+        }
+        CHECK(tm.importTradeRepublic(lines) == 0);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("LU3176111881").getBalance()), 0.0, 1e-12);
+    }
+
     SECTION("trade republic: the C surface starts a model and adds onto one");
     {
         auto &dh = DataHolder::GetInstance();
