@@ -558,7 +558,8 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
     std::string header = lines[0];
     if (header.rfind("\xEF\xBB\xBF", 0) == 0) header.erase(0, 3);
     while (!header.empty() && (header.back() == '\r' || header.back() == '\n')) header.pop_back();
-    const bool v2 = header == CsvExport::kHeaderLine;
+    const bool v3 = header == CsvExport::kHeaderLine;
+    const bool v2 = v3 || header == CsvExport::kHeaderLineV2;
     if (!v2 && header != CsvExport::kHeaderLineV1) return 0;
 
     // Same-row copies: one crypto row booked into two wallets (a transfer
@@ -584,6 +585,17 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
         return std::fabs(a - b) <= 1e-9L * std::max({1.0L, std::fabs(a), std::fabs(b)});
     };
 
+    // v3: the exported row id -> the restored one, and whether the group's
+    // row is in the bucket yet (a group without a primary copy falls back
+    // to its first copy).
+    struct Group {
+        int id;
+        bool inBucket;
+        bool card;
+        BaseTransaction first;
+    };
+    std::map<int, Group> groups;
+
     size_t restored = 0;
     size_t failed = 0;
     bool inSheet = false;
@@ -608,8 +620,55 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
             continue;
         }
         CsvExport::Row row;
-        if (!CsvExport::parseRow(line, row)) {
+        if (!CsvExport::parseRow(line, row, v3)) {
             ++failed;
+            continue;
+        }
+        if (v3) {
+            // The row is exported whole: no inference from its delta.
+            const bool card = row.walletKind == "card" || row.walletKind == "unbooked-card";
+            auto [it, fresh] = groups.try_emplace(row.group);
+            Group &group = it->second;
+            if (fresh) {
+                group.id = BaseTransaction::getTxIdCounter();
+                BaseTransaction::setTxIdCounter(group.id + 1);
+                group.inBucket = false;
+                group.card = card;
+            }
+            TransactionStruct s;
+            s.transactionId = group.id;
+            s.transactionDate = row.date;
+            s.description = row.description;
+            s.currencyType = row.currency;
+            s.toCurrencyType = row.toCurrency;
+            s.amount = row.amount;
+            s.toAmount = row.toAmount;
+            s.nativeAmount = row.nativeAmount;
+            s.amountBonus = row.amountBonus;
+            s.transactionTypeString = row.txKind;
+            s.transactionType = row.typeOrdinal >= 0 && row.typeOrdinal <= static_cast<int>(NONE)
+                                        ? static_cast<TransactionType>(row.typeOrdinal)
+                                        : ttConverter(row.txKind);
+            s.transactionHash = row.hash;
+            s.notes = row.notes;
+            s.excludedFromTotals = (row.flags & 1) != 0;
+            s.isOutsideTransaction = (row.flags & 2) != 0;
+            BaseTransaction tx;
+            tx.fromTransactionStruct(s);
+
+            if (row.walletKind != "unbooked" && row.walletKind != "unbooked-card") {
+                const bool outside = row.walletKind == "outside";
+                std::map<std::string, Wallet> &target = card ? cardWallets : outside ? outWallets : wallets;
+                Wallet &wallet = getOrCreateWallet(target, row.wallet);
+                if (outside) wallet.setIsOutWallet(true);
+                wallet.restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta});
+            }
+            if (fresh) group.first = tx;
+            if (row.primary && !group.inBucket) {
+                (card ? cardTransactions : transactions).push_back(tx);
+                group.inBucket = true;
+            }
+            ++restored;
             continue;
         }
 
@@ -682,6 +741,11 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
         ++restored;
     }
 
+    for (auto &[exported, group]: groups) {
+        if (group.inBucket) continue;
+        (group.card ? cardTransactions : transactions).push_back(group.first);
+    }
+
     hasTxData = !transactions.empty();
     hasCardTxData = !cardTransactions.empty();
     currencies.clear();
@@ -696,7 +760,7 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
     isReadyFlag = true;
     FileLog::i("TransactionManager",
                "Restored " + std::to_string(restored) + " row(s) from the app's own export (v" +
-                       (v2 ? "2" : "1") + "), " + std::to_string(failed) + " line(s) failed");
+                       (v3 ? "3" : v2 ? "2" : "1") + "), " + std::to_string(failed) + " line(s) failed");
     return restored;
 }
 

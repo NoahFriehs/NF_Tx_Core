@@ -10,16 +10,22 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace {
 
-//! One export row: the sort key (wallet name + folded timestamp) plus
-//! the already-built 9-column line.
+//! One export row: the sort key (wallet name + folded timestamp), the
+//! 12 v2 columns and the v3 tail columns after the group column (the
+//! primary marker is set once every copy of the group is known).
 struct CsvRow {
     std::string walletName;
     long long timeKey = 0;
-    std::string line;
+    std::string head;
+    int group = 0;
+    std::string tail;
+    int score = 0;       // how closely this copy matches its bucket row
+    bool primary = false;
 };
 
 //! Fold a timestamp into one sortable long (ymdhms, zero-padded fields).
@@ -46,10 +52,103 @@ std::string formatExact(long double value) {
     return std::string(buf);
 }
 
+//! The tail's free text is percent-encoded, so the tail never holds a
+//! raw ';' and is cut off the line by count before the v2 head is read.
+std::string encodeTail(const std::string &s) {
+    std::string out;
+    for (char c: s) {
+        switch (c) {
+            case '%': out += "%25"; break;
+            case ';': out += "%3B"; break;
+            case '\n': out += "%0A"; break;
+            case '\r': out += "%0D"; break;
+            default: out += c;
+        }
+    }
+    return out;
+}
+
+std::string decodeTail(const std::string &s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size()) {
+            const std::string hex = s.substr(i + 1, 2);
+            char *endp = nullptr;
+            const long v = std::strtol(hex.c_str(), &endp, 16);
+            if (endp == hex.c_str() + 2) {
+                out += static_cast<char>(v);
+                i += 2;
+                continue;
+            }
+        }
+        out += s[i];
+    }
+    return out;
+}
+
+//! The 12 v2 columns of one row.
+std::string headColumns(const TransactionData &d, const std::string &txKind,
+                        const std::string &walletName, const char *kind, const LedgerDelta &delta) {
+    char dateBuf[16] = {};
+    std::strftime(dateBuf, sizeof(dateBuf), "%Y-%m-%d", &d.transactionDate);
+
+    // Exactly-midnight is the core's "no time held" marker (the date-only
+    // export forms parse to midnight): it renders EMPTY, a held minute
+    // renders HH:MM, held seconds HH:MM:SS.
+    std::string timeBuf;
+    const std::tm &t = d.transactionDate;
+    if (t.tm_hour != 0 || t.tm_min != 0 || t.tm_sec != 0) {
+        char tBuf[12] = {};
+        std::strftime(tBuf, sizeof(tBuf), t.tm_sec != 0 ? "%H:%M:%S" : "%H:%M", &t);
+        timeBuf = tBuf;
+    }
+
+    // The symbol column is the token code itself; fiat rows carry none
+    // (the core's own fiat table decides).
+    const std::string symbol =
+            BaseTransaction::isFiatCurrency(d.currencyType) ? std::string() : d.currencyType;
+
+    return std::string(dateBuf) + ";" + timeBuf + ";" + SheetSerde::escapeField(walletName) + ";" +
+           kind + ";" + SheetSerde::escapeField(txKind) + ";" +
+           SheetSerde::formatDecimalSigned(static_cast<double>(d.amount)) + ";" + d.currencyType + ";" +
+           symbol + ";" + SheetSerde::escapeField(d.description) + ";" + formatExact(delta.balance) + ";" +
+           formatExact(delta.bonus) + ";" + formatExact(delta.spent);
+}
+
+//! The v3 tail after the group column, without the primary marker.
+std::string tailColumns(const TransactionData &d) {
+    const int flags = (d.excludedFromTotals ? 1 : 0) | (d.isOutsideTransaction ? 2 : 0);
+    return std::to_string(d.transactionTypeOrdinal) + ";" + encodeTail(d.toCurrencyType) + ";" +
+           formatExact(d.toAmount) + ";" + formatExact(d.nativeAmount) + ";" +
+           formatExact(d.amountBonus) + ";" + std::to_string(flags) + ";" +
+           encodeTail(d.transactionHash) + ";" + encodeTail(d.notes);
+}
+
+bool isManual(const BaseTransaction &tx) {
+    return tx.getTransactionHash().rfind(DataHolder::kManualHashPrefix, 0) == 0;
+}
+
+//! How closely a wallet copy matches the bucket row of its id: 2 = the
+//! same row, 1 = same currency and kind (a transfer's inner copy with its
+//! EUR value zeroed), 0 = a derived leg (a swap debit, a fee).
+int matchScore(const TransactionData &copy, const std::string &copyKind,
+               const BaseTransaction *bucketRow) {
+    if (bucketRow == nullptr) return 0;
+    if (copy.currencyType != bucketRow->getCurrencyType() ||
+        copyKind != bucketRow->getTransactionTypeString())
+        return 0;
+    const bool same = copy.amount == bucketRow->getAmount() &&
+                      copy.toAmount == bucketRow->getToAmount() &&
+                      copy.nativeAmount == bucketRow->getNativeAmount() &&
+                      copy.amountBonus == bucketRow->getAmountBonus();
+    return same ? 2 : 1;
+}
+
 //! Append one row per transaction of [wallets] (key = the wallet name,
 //! the map's sorted order is the contract's stable tie-break) under the
 //! kind token [kind] (the core's own wallet partition).
 void appendWalletRows(const std::map<std::string, Wallet> &wallets, const char *kind,
+                      const std::map<int, const BaseTransaction *> &bucketById,
                       std::vector<CsvRow> &out) {
     for (const auto &entry: wallets) {
         const std::string &name = entry.first;
@@ -58,32 +157,13 @@ void appendWalletRows(const std::map<std::string, Wallet> &wallets, const char *
         const bool parallel = ledger.size() == txs.size();
         for (size_t i = 0; i < txs.size(); ++i) {
             const BaseTransaction &tx = txs[i];
-            if (tx.getTransactionHash().rfind(DataHolder::kManualHashPrefix, 0) == 0) continue;
+            if (isManual(tx)) continue;
             // The getter copy carries the private fields (date,
             // description) that have no per-field accessor. The type
             // STRING comes from the live row: the TransactionData
             // projection only carries the enum ordinal.
             const TransactionData d = tx.getTransactionData();
             const std::string txKind = tx.getTransactionTypeString();
-
-            char dateBuf[16] = {};
-            std::strftime(dateBuf, sizeof(dateBuf), "%Y-%m-%d", &d.transactionDate);
-
-            // Exactly-midnight is the core's "no time held" marker (the
-            // date-only export forms parse to midnight): it renders
-            // EMPTY, a held minute renders HH:MM.
-            std::string timeBuf;
-            if (d.transactionDate.tm_hour != 0 || d.transactionDate.tm_min != 0) {
-                char tBuf[8] = {};
-                std::strftime(tBuf, sizeof(tBuf), "%H:%M", &d.transactionDate);
-                timeBuf = tBuf;
-            }
-
-            // The symbol column is the token code itself; fiat rows carry
-            // none (the core's own fiat table decides).
-            const std::string symbol =
-                    BaseTransaction::isFiatCurrency(d.currencyType) ? std::string()
-                                                                    : d.currencyType;
 
             // A wallet whose ledger could not be rebuilt from a save books
             // by its side (the same fallback as Wallet::removeTransaction).
@@ -96,19 +176,35 @@ void appendWalletRows(const std::map<std::string, Wallet> &wallets, const char *
                 delta = {tx.getAmount(), tx.getNativeAmount(), tx.getAmountBonus()};
             }
 
+            const auto bucket = bucketById.find(d.transactionId);
             CsvRow row;
             row.walletName = name;
             row.timeKey = foldTime(d.transactionDate);
-            row.line = std::string(dateBuf) + ";" + timeBuf + ";" +
-                       SheetSerde::escapeField(name) + ";" + kind + ";" +
-                       SheetSerde::escapeField(txKind) + ";" +
-                       SheetSerde::formatDecimalSigned(static_cast<double>(d.amount)) + ";" +
-                       d.currencyType + ";" + symbol + ";" +
-                       SheetSerde::escapeField(d.description) + ";" +
-                       formatExact(delta.balance) + ";" + formatExact(delta.bonus) + ";" +
-                       formatExact(delta.spent);
+            row.head = headColumns(d, txKind, name, kind, delta);
+            row.group = d.transactionId;
+            row.tail = tailColumns(d);
+            row.score = matchScore(d, txKind, bucket == bucketById.end() ? nullptr : bucket->second);
             out.push_back(std::move(row));
         }
+    }
+}
+
+//! The bucket rows no wallet holds (lockups, Earn program events, card
+//! types without a wallet): listed under their currency with no ledger.
+void appendUnbookedRows(const std::vector<BaseTransaction> &bucket, const char *kind,
+                        const std::set<int> &booked, std::vector<CsvRow> &out) {
+    for (const auto &tx: bucket) {
+        if (booked.count(tx.getTransactionId()) > 0 || isManual(tx)) continue;
+        const TransactionData d = tx.getTransactionData();
+        const std::string walletName = d.currencyType.empty() ? "-" : d.currencyType;
+        CsvRow row;
+        row.walletName = walletName;
+        row.timeKey = foldTime(d.transactionDate);
+        row.head = headColumns(d, tx.getTransactionTypeString(), walletName, kind, LedgerDelta{});
+        row.group = d.transactionId;
+        row.tail = tailColumns(d);
+        row.primary = true;
+        out.push_back(std::move(row));
     }
 }
 
@@ -118,6 +214,10 @@ namespace CsvExport {
 
 const char *kHeaderLine =
         "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;"
+        "balance_delta;bonus_delta;spent;"
+        "group;type;to_currency;to_amount;native_amount;amount_bonus;flags;hash;notes;primary";
+const char *kHeaderLineV2 =
+        "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;"
         "balance_delta;bonus_delta;spent";
 const char *kHeaderLineV1 =
         "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description";
@@ -125,13 +225,32 @@ const char *kBalanceSheetMarker = "# balance sheet";
 
 std::string buildCsvFile(TransactionManager &tm, const BalanceSheet &sheet,
                          const std::tm &now) {
+    std::map<int, const BaseTransaction *> bucketById;
+    for (const auto &tx: tm.getTransactions()) bucketById[tx.getTransactionId()] = &tx;
+    for (const auto &tx: tm.getCardTransactions()) bucketById[tx.getTransactionId()] = &tx;
+
     std::vector<CsvRow> rows;
     // The collection order below is the stable tie-break of the sort:
     // the crypto inner wallets, then the outside wallets, then the card
-    // wallets (identical name+date rows keep this order).
-    appendWalletRows(tm.getWallets(), "crypto", rows);
-    appendWalletRows(tm.getOutWallets(), "outside", rows);
-    appendWalletRows(tm.getCardWallets(), "card", rows);
+    // wallets, then the unbooked rows (identical name+date rows keep this
+    // order).
+    appendWalletRows(tm.getWallets(), "crypto", bucketById, rows);
+    appendWalletRows(tm.getOutWallets(), "outside", bucketById, rows);
+    appendWalletRows(tm.getCardWallets(), "card", bucketById, rows);
+
+    // One copy per group is the bucket row (the best match, the first on
+    // a tie); a restore lists only that one.
+    std::map<int, size_t> best;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        auto [it, fresh] = best.emplace(rows[i].group, i);
+        if (!fresh && rows[i].score > rows[it->second].score) it->second = i;
+    }
+    for (const auto &[group, index]: best) rows[index].primary = true;
+
+    std::set<int> booked;
+    for (const auto &[group, index]: best) booked.insert(group);
+    appendUnbookedRows(tm.getTransactions(), "unbooked", booked, rows);
+    appendUnbookedRows(tm.getCardTransactions(), "unbooked-card", booked, rows);
 
     std::stable_sort(rows.begin(), rows.end(),
                      [](const CsvRow &a, const CsvRow &b) {
@@ -143,12 +262,21 @@ std::string buildCsvFile(TransactionManager &tm, const BalanceSheet &sheet,
     const std::string section = sheet.serialize(now);
 
     std::string out;
-    out.reserve(64 + 96 * rows.size() + section.size());
+    out.reserve(128 + 160 * rows.size() + section.size());
     out += kHeaderLine;
     out += '\n';
+    // The group column labels the copies of one row by first appearance in
+    // file order, not by the row id: a restore renumbers the ids, and the
+    // label keeps export -> restore -> export byte-identical.
+    std::map<int, int> label;
     for (const CsvRow &row: rows) {
-        out += row.line;
-        out += '\n';
+        const int group = label.emplace(row.group, static_cast<int>(label.size()) + 1).first->second;
+        out += row.head;
+        out += ';';
+        out += std::to_string(group);
+        out += ';';
+        out += row.tail;
+        out += row.primary ? ";1\n" : ";0\n";
     }
     out += kBalanceSheetMarker;
     out += '\n';
@@ -201,17 +329,52 @@ bool parseNumber(const std::string &s, long double &out) {
 
 } // namespace
 
-bool parseRow(const std::string &line, Row &out) {
+bool parseRow(const std::string &line, Row &out, bool withTail) {
+    out.hasTail = false;
+    if (withTail) {
+        // The tail holds no raw ';' (percent-encoded): cut it off by count.
+        size_t cut = line.size();
+        for (size_t i = 0; i < kTailColumns; ++i) {
+            if (cut == 0) return false;
+            cut = line.rfind(';', cut - 1);
+            if (cut == std::string::npos) return false;
+        }
+        const std::vector<std::string> tail = splitRaw(line.substr(cut + 1));
+        if (tail.size() != kTailColumns) return false;
+        char *endp = nullptr;
+        out.group = std::strtol(tail[0].c_str(), &endp, 10);
+        if (tail[0].empty() || *endp != '\0') return false;
+        out.typeOrdinal = std::strtol(tail[1].c_str(), &endp, 10);
+        if (tail[1].empty() || *endp != '\0') return false;
+        out.toCurrency = decodeTail(tail[2]);
+        if (!parseNumber(tail[3], out.toAmount) || !parseNumber(tail[4], out.nativeAmount) ||
+            !parseNumber(tail[5], out.amountBonus))
+            return false;
+        out.flags = std::strtol(tail[6].c_str(), &endp, 10);
+        if (tail[6].empty() || *endp != '\0') return false;
+        out.hash = decodeTail(tail[7]);
+        out.notes = decodeTail(tail[8]);
+        if (tail[9] != "0" && tail[9] != "1") return false;
+        out.primary = tail[9] == "1";
+        out.hasTail = true;
+        if (!parseRow(line.substr(0, cut), out, false)) return false;
+        out.hasTail = true;
+        return true;
+    }
+
     const std::vector<std::string> t = splitRaw(line);
     // date;time;wallet;kind;tx_kind;amount;currency;symbol;description;bal;bonus;spent
     if (t.size() < 12) return false;
     int y = 0, mo = 0, d = 0;
     if (!SheetSerde::parseDate(t[0], y, mo, d)) return false;
-    int hh = 0, mm = 0;
+    int hh = 0, mm = 0, ss = 0;
     if (!t[1].empty()) {
-        if (t[1].size() != 5 || t[1][2] != ':' || std::sscanf(t[1].c_str(), "%2d:%2d", &hh, &mm) != 2 ||
-            hh > 23 || mm > 59)
+        const bool minutes = t[1].size() == 5;
+        const bool seconds = t[1].size() == 8 && t[1][5] == ':';
+        if ((!minutes && !seconds) || t[1][2] != ':' ||
+            std::sscanf(t[1].c_str(), "%2d:%2d", &hh, &mm) != 2 || hh > 23 || mm > 59)
             return false;
+        if (seconds && (std::sscanf(t[1].c_str() + 6, "%2d", &ss) != 1 || ss > 59)) return false;
     }
     const size_t n = t.size();
     if (!parseNumber(t[n - 3], out.balanceDelta) || !parseNumber(t[n - 2], out.bonusDelta) ||
@@ -221,7 +384,9 @@ bool parseRow(const std::string &line, Row &out) {
     // Token layout: wallet span from 2, kind at k, tx_kind span, amount at
     // m, currency m+1, symbol m+2, description span from m+3, the three
     // deltas last - every span holds at least one token.
-    auto isKind = [](const std::string &s) { return s == "crypto" || s == "outside" || s == "card"; };
+    auto isKind = [](const std::string &s) {
+        return s == "crypto" || s == "outside" || s == "card" || s == "unbooked" || s == "unbooked-card";
+    };
     size_t k = 3;
     while (k + 9 <= n && !isKind(t[k])) ++k;
     if (k + 9 > n) return false;
@@ -239,6 +404,7 @@ bool parseRow(const std::string &line, Row &out) {
     out.date.tm_mday = d;
     out.date.tm_hour = hh;
     out.date.tm_min = mm;
+    out.date.tm_sec = ss;
     out.wallet = joinUnescaped(t, 2, k);
     out.walletKind = t[k];
     out.txKind = joinUnescaped(t, k + 1, m);

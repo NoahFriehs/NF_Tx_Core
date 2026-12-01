@@ -88,11 +88,14 @@ public:
     //! Number of CSV lines that could not be parsed (set after parsing)
     void setFailedLines(size_t n) { failedLines = n; }
 
-    //! Builds this (fresh) manager from the app's own CSV export: v2 rows
-    //! go straight into their named wallets with the deltas they carry (no
-    //! transaction semantics re-run, so nothing is booked twice); a v1
-    //! file has no ledger and restores no rows (they count as failed lines). [sheetSection] receives the
-    //! file's balance-sheet lines. Returns the number of restored rows;
+    //! Builds this (fresh) manager from the app's own CSV export: v2/v3
+    //! rows go straight into their named wallets with the deltas they
+    //! carry (no transaction semantics re-run, so nothing is booked
+    //! twice). A v3 row also carries the row itself, so the lists get each
+    //! row once with all its fields (the rows no wallet books included); a
+    //! v2 row is inferred from its delta. A v1 file has no ledger and
+    //! restores no rows (they count as failed lines). [sheetSection]
+    //! receives the file's balance-sheet lines. Returns the number of restored rows;
     //! false-y header = nothing done (the manager stays not ready).
     size_t restoreOwnExport(const std::vector<std::string> &lines, std::string &sheetSection);
 

@@ -4339,6 +4339,8 @@ static void testCsvExport() {
         now.tm_sec = 0;
 
         CHECK(std::string(CsvExport::kHeaderLine) ==
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent;group;type;to_currency;to_amount;native_amount;amount_bonus;flags;hash;notes;primary");
+        CHECK(std::string(CsvExport::kHeaderLineV2) ==
               "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent");
         CHECK(std::string(CsvExport::kHeaderLineV1) ==
               "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description");
@@ -4348,22 +4350,24 @@ static void testCsvExport() {
         // The WHOLE file, byte-exact. Row order = (wallet name, date,
         // time); the inner/outside tie of the withdrawal keeps the
         // collection order (crypto inner before outside); a midnight
-        // timestamp renders an empty time; the sheet section rides the
+        // timestamp renders an empty time, held seconds HH:MM:SS; the
+        // withdrawal's two copies share group 1 and the outside copy (the
+        // row as parsed) is the primary one; the sheet section rides the
         // line serde (L with the core-computed trailer); the stamp is
         // the pinned instant.
         const std::string expected =
-              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent\n"
-              "2026-03-01;;BTC;crypto;crypto_withdrawal;-0.5;BTC;BTC;Exchange out;-0.5;0;0\n"
-              "2026-03-01;;BTC;outside;crypto_withdrawal;-0.5;BTC;BTC;Exchange out;0.5;0;500\n"
-              "2026-03-02;09:00;BTC;crypto;crypto_purchase;0.5;BTC;BTC;Coinbase;; buy;0.5;0;500\n"
-              "2026-03-05;08:00;ETH;crypto;crypto_earn_interest_paid;1;ETH;ETH;;1;1;3000\n"
-              "2026-03-03;14:15;EUR;crypto;crypto_purchase;500;EUR;;Salary in;500;0;500\n"
-              "2026-03-01;11:11;EUR -> EUR;card;EUR -> EUR;25;EUR;;EUR -> EUR;25;0;25\n"
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent;group;type;to_currency;to_amount;native_amount;amount_bonus;flags;hash;notes;primary\n"
+              "2026-03-01;;BTC;crypto;crypto_withdrawal;-0.5;BTC;BTC;Exchange out;-0.5;0;0;1;9;;0;0;0;0;;USD;0\n"
+              "2026-03-01;;BTC;outside;crypto_withdrawal;-0.5;BTC;BTC;Exchange out;0.5;0;500;1;9;;0;-500;0;0;;USD;1\n"
+              "2026-03-02;09:00;BTC;crypto;crypto_purchase;0.5;BTC;BTC;Coinbase;; buy;0.5;0;500;2;0;;0;500;0;0;;USD;1\n"
+              "2026-03-05;08:00;ETH;crypto;crypto_earn_interest_paid;1;ETH;ETH;;1;1;3000;3;6;;0;3000;1;0;;USD;1\n"
+              "2026-03-03;14:15;EUR;crypto;crypto_purchase;500;EUR;;Salary in;500;0;500;4;0;;0;500;0;0;;USD;1\n"
+              "2026-03-01;11:11:11;EUR -> EUR;card;EUR -> EUR;25;EUR;;EUR -> EUR;25;0;25;5;25;;0;25;0;0;;;1\n"
               // The card wallet name is the payment text itself (the wallet
               // map key), so it - and the tx_kind - carry the escaped ';';
               // the card's "currency" column holds the CARD name (VISA),
               // which is not fiat, so the symbol column repeats it.
-              "2026-03-04;16:20;Grocery Store Pay;; loyalty;card;Grocery Store Pay;; loyalty;10.5;VISA;VISA;Grocery Store Pay;; loyalty;10.5;0;-10.5\n"
+              "2026-03-04;16:20;Grocery Store Pay;; loyalty;card;Grocery Store Pay;; loyalty;10.5;VISA;VISA;Grocery Store Pay;; loyalty;10.5;0;-10.5;6;25;;0;-10.5;0;0;;;1\n"
               "# balance sheet\n"
               "L;fx-1;Mortgage;100000;4.8;2025-01-01;-;800;bal;93829.05275\n"
               "A;fx-2;House;REAL_ESTATE;350000;2025-06-15T14:05:09;-\n"
@@ -4384,7 +4388,7 @@ static void testCsvExport() {
         now.tm_min = 59;
         now.tm_sec = 59;
         CHECK(CsvExport::buildCsvFile(tm, sheet, now) ==
-              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent\n"
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent;group;type;to_currency;to_amount;native_amount;amount_bonus;flags;hash;notes;primary\n"
               "# balance sheet\n"
               "# exported 2027-12-31T23:59:59 by cdcsvparser\n");
     }
@@ -4422,7 +4426,7 @@ static void testCsvExport() {
         }
         CHECK(lines.size() == 3);
         CHECK(lines[0] ==
-              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent");
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent;group;type;to_currency;to_amount;native_amount;amount_bonus;flags;hash;notes;primary");
         CHECK(lines[1] == "# balance sheet");
         CHECK(lines[2].size() == 45);   // "# exported " + ISO-8601 (19) + " by cdcsvparser"
         CHECK(lines[2].rfind("# exported ", 0) == 0);
@@ -5186,7 +5190,7 @@ static std::vector<std::string> fileLines(const std::string &file) {
 
 // export -> restore -> export is the identity, and the restored wallets
 // carry the exported totals and ledgers.
-static void checkExportRestores(TransactionManager &tm, bool sameRowList) {
+static void checkExportRestores(TransactionManager &tm) {
     BalanceSheet empty;
     std::tm now{};
     now.tm_year = 2026 - 1900;
@@ -5243,15 +5247,30 @@ static void checkExportRestores(TransactionManager &tm, bool sameRowList) {
     };
     CHECK(sameSeries(restored.getDailyWalletSeries(), tm.getDailyWalletSeries()));
     CHECK(sameSeries(restored.getDailySeries(), tm.getDailySeries()));
-    // The row list holds each booked row once (a row no wallet books, e.g.
-    // a supercharger deposit, is not in a per-wallet export).
-    if (sameRowList) {
-        std::set<int> ids;
-        for (const auto *map: {&tm.getWallets(), &tm.getOutWallets()})
-            for (const auto &entry: *map)
-                for (const auto &tx: entry.second.getTransactions()) ids.insert(tx.getTransactionId());
-        CHECK(restored.getTransactions().size() == ids.size());
-    }
+    // v3: the row lists come back whole - each row once (a swap debit, a
+    // fee leg or a transfer's inner copy is not a second row), the rows no
+    // wallet books included, every field but the id as it was.
+    auto rowKeys = [](const std::vector<BaseTransaction> &rows) {
+        std::multiset<std::string> keys;
+        for (const auto &tx: rows) {
+            if (tx.getTransactionHash().rfind(DataHolder::kManualHashPrefix, 0) == 0) continue;
+            const TransactionData d = tx.getTransactionData();
+            char date[24];
+            std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &d.transactionDate);
+            keys.insert(std::string(date) + "|" + tx.getTransactionTypeString() + "|" +
+                        std::to_string(d.transactionTypeOrdinal) + "|" + d.description + "|" +
+                        d.currencyType + "|" + d.toCurrencyType + "|" +
+                        std::to_string(static_cast<double>(d.amount)) + "|" +
+                        std::to_string(static_cast<double>(d.toAmount)) + "|" +
+                        std::to_string(static_cast<double>(d.nativeAmount)) + "|" +
+                        std::to_string(static_cast<double>(d.amountBonus)) + "|" + d.notes + "|" +
+                        d.transactionHash + "|" + (d.excludedFromTotals ? "x" : "") +
+                        (d.isOutsideTransaction ? "o" : ""));
+        }
+        return keys;
+    };
+    CHECK(rowKeys(restored.getTransactions()) == rowKeys(tm.getTransactions()));
+    CHECK(rowKeys(restored.getCardTransactions()) == rowKeys(tm.getCardTransactions()));
 }
 
 // State v6: the bucket rows no wallet books and the restored-base flag
@@ -5419,9 +5438,62 @@ static void testOwnExportRestore() {
         CHECK(!CsvExport::parseRow("2026-03-03;14:15;EUR;nowhere;crypto_purchase;500;EUR;;x;1;0;1", row));
     }
 
-    SECTION("own export: detected from its header (v1 and v2)");
+    SECTION("own export: a v3 row carries seconds and its percent-encoded tail");
+    {
+        CsvExport::Row row;
+        CHECK(CsvExport::parseRow("2026-03-04;16:20:07;Shop;; one;card;Shop;; one;10.5;EUR;;Shop;; one;"
+                                  "10.5;0;-10.5;7;25;USD;12.25;-10.5;0;1;Card%3B1;Food%3B Drink 100%25;1",
+                                  row, true));
+        CHECK(row.hasTail);
+        CHECK(row.date.tm_sec == 7);
+        CHECK(row.wallet == "Shop; one");
+        CHECK(row.description == "Shop; one");
+        CHECK(row.group == 7);
+        CHECK(row.typeOrdinal == 25);
+        CHECK(row.toCurrency == "USD");
+        CHECK(row.toAmount == 12.25L);
+        CHECK(row.nativeAmount == -10.5L);
+        CHECK(row.flags == 1);
+        CHECK(row.hash == "Card;1");
+        CHECK(row.notes == "Food; Drink 100%");
+        CHECK(row.primary);
+        // a raw ';' in the tail shifts the count: rejected, never misread
+        CHECK(!CsvExport::parseRow("2026-03-04;16:20;EUR;crypto;x;1;EUR;;d;1;0;1;1;0;;0;0;0;0;;a;b;1", row, true));
+        CHECK(!CsvExport::parseRow("2026-03-04;16:20:61;EUR;crypto;x;1;EUR;;d;1;0;1;1;0;;0;0;0;0;;;1", row, true));
+        CHECK(!CsvExport::parseRow("2026-03-04;16:20;EUR;crypto;x;1;EUR;;d;1;0;1;1;0;;0;0;0;0;;;2", row, true));
+    }
+
+    SECTION("own export: a v3 group without a primary copy lists its first copy once");
+    {
+        TransactionManager tm;
+        std::string section;
+        const size_t rows = tm.restoreOwnExport(
+                {CsvExport::kHeaderLine,
+                 "2026-03-02;09:00:30;BTC;crypto;Trade;0.5;BTC;BTC;buy;0.5;0;500;1;0;EUR;500;500;0;0;;;0",
+                 "2026-03-02;09:00:30;EUR;crypto;Trade;0.5;BTC;BTC;buy;-500;0;0;1;0;EUR;500;0;0;0;;;0",
+                 "2026-03-03;10:00;CRO;unbooked;lockup_lock;10;CRO;CRO;lock;0;0;0;2;8;;0;0;0;0;;EUR;1",
+                 CsvExport::kBalanceSheetMarker},
+                section);
+        CHECK(rows == 3);
+        CHECK(tm.getFailedLines() == 0);
+        CHECK(tm.getTransactions().size() == 2);
+        CHECK(tm.getWallets().size() == 2);   // the lockup books no wallet
+        CHECK(tm.getWallets().at("EUR").getBalance() == -500.0L);
+        size_t trades = 0, lockups = 0;
+        for (const auto &tx: tm.getTransactions()) {
+            if (tx.getTransactionType() == crypto_purchase && tx.getToAmount() == 500.0L &&
+                tx.getCurrencyType() == "BTC")
+                ++trades;
+            if (tx.getTransactionType() == lockup_lock) ++lockups;
+        }
+        CHECK(trades == 1);
+        CHECK(lockups == 1);
+    }
+
+    SECTION("own export: detected from its header (v1, v2 and v3)");
     {
         CHECK(TransactionParser::detectMode({CsvExport::kHeaderLine}) == Mode::OwnExport);
+        CHECK(TransactionParser::detectMode({CsvExport::kHeaderLineV2}) == Mode::OwnExport);
         CHECK(TransactionParser::detectMode({CsvExport::kHeaderLineV1}) == Mode::OwnExport);
     }
 
@@ -5432,7 +5504,7 @@ static void testOwnExportRestore() {
         lines.push_back(cdcLine("2023-07-02 10:00:00", "DOGE", "-5", "1", "dust_conversion_debited"));
         lines.push_back(cdcLine("2023-07-03 10:00:00", "ETH", "0.5", "900", "crypto_deposit"));
         auto tm = buildTmFromCdcLines(lines);
-        checkExportRestores(*tm, true);
+        checkExportRestores(*tm);
     }
 
     SECTION("own export: a file already inside a restore appends nothing");
@@ -5460,7 +5532,7 @@ static void testOwnExportRestore() {
         lines.push_back(bpLine("02.11.2026 10:00:00", "Kraken", "Trade", "EUR", "50", "ETH", "0.02",
                                "KFEE", "300"));
         auto tm = buildTmFromBlockPitLines(lines);
-        checkExportRestores(*tm, false);
+        checkExportRestores(*tm);
     }
 
     SECTION("own export: export -> restore -> export is the identity (Curve card, 10k CDC)");
@@ -5470,9 +5542,9 @@ static void testOwnExportRestore() {
         TransactionManager card;
         card.setTransactions(parser.getTransactions(), Mode::CurveCard);
         card.processTransactions();
-        checkExportRestores(card, true);
+        checkExportRestores(card);
         auto big = buildTmFromCdcLines(loadFixture("blockpit_10k.csv"));
-        checkExportRestores(*big, true);
+        checkExportRestores(*big);
     }
 
     SECTION("own export: a v1 file restores the sheet section only");
@@ -5512,7 +5584,7 @@ static void testOwnExportRestore() {
         clearSheet();
         CHECK(dh.getSheet().serialize(SheetSerde::todayWallClock()).empty());
         const std::vector<std::string> file{
-                CsvExport::kHeaderLine,
+                CsvExport::kHeaderLineV2,
                 "2026-03-02;09:00;BTC;crypto;crypto_purchase;0.5;BTC;BTC;buy;0.5;0;500",
                 CsvExport::kBalanceSheetMarker,
                 "A;fx-9;Car;VEHICLE;9000;2025-06-15T14:05:09;-",
