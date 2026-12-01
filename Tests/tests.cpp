@@ -39,6 +39,7 @@
 #include "../Util/Utf16.h"
 #include "../DataHolder.h"
 #include "../Spending.h"
+#include "../Fire.h"
 #include "../Tax.h"
 #include "../TradeRepublic.h"
 #include "../ExportCsv.h"
@@ -5599,6 +5600,141 @@ static void testTradeRepublicStatement() {
     }
 }
 
+static SpendRow fireRow(int year, int month, double eur) {
+    SpendRow r;
+    r.merchant = "Shop";
+    r.key = "shop";
+    r.year = year;
+    r.month = month;
+    r.epochDay = Spending::epochDay(year, month, 1);
+    r.eur = eur;
+    return r;
+}
+
+static std::string firstWithPrefix(const std::vector<std::string> &lines, const std::string &prefix) {
+    for (const auto &l: lines) {
+        if (l.rfind(prefix, 0) == 0) return l;
+    }
+    return "";
+}
+
+static size_t countWithPrefix(const std::vector<std::string> &lines, const std::string &prefix) {
+    return std::count_if(lines.begin(), lines.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+}
+
+static void testFire() {
+    std::tm today{};
+    today.tm_year = 2026 - 1900;
+    today.tm_mon = 2;
+    today.tm_mday = 15;
+
+    SECTION("fire: settings line serde and validation");
+    {
+        FireSettings s;
+        CHECK(Fire::lineOf(s) == "FI;4;-;-;5;15;-;-");
+        CHECK(Fire::parseLine("FI;3.5;2000;-;-1;0;1990;60", 2026, s));
+        CHECK(s.swrPct == 3.5 && s.expensesMonthly == 2000 && s.savingsMonthly < 0);
+        CHECK(s.realReturnPct == -1 && s.volatilityPct == 0 && s.birthYear == 1990 && s.retireAge == 60);
+        CHECK(Fire::lineOf(s) == "FI;3.5;2000;-;-1;0;1990;60");
+        FireSettings untouched;
+        CHECK(!Fire::parseLine("FI;0;-;-;5;15;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;25;-;-;5;15;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-5;-;5;15;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;2030;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;20", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;x", 2026, untouched));
+        CHECK(untouched.swrPct == 4.0);
+    }
+
+    SECTION("fire: the sheet keeps one settings line, delete resets it");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.listLines("FI", today).empty());
+        CHECK(sheet.setLine("FI;4;2500;-;5;15;1990;60"));
+        CHECK(sheet.setLine("FI;3;2500;-;5;15;1990;60"));
+        CHECK(sheet.listLines("FI", today) == std::vector<std::string>({"FI;3;2500;-;5;15;1990;60"}));
+        CHECK(!sheet.setLine("FI;3;2500"));
+        BalanceSheet back;
+        CHECK(back.parse(sheet.serialize(today)) == 0);
+        CHECK(back.fireSettings().swrPct == 3.0 && back.fireSettings().expensesMonthly == 2500);
+        CHECK(back.deleteEntry("FI"));
+        CHECK(back.listLines("FI", today).empty());
+        CHECK(back.fireSettings().swrPct == 4.0);
+        CHECK(!back.deleteEntry("FI"));
+    }
+
+    SECTION("fire: automatic expenses = the latest 12 months, annualized when shorter");
+    {
+        std::vector<SpendRow> rows{fireRow(2023, 1, 999)};
+        for (int i = 0; i < 12; ++i) rows.push_back(fireRow(2023 + (i + 1) / 12, (i + 1) % 12 + 1, 200));
+        rows.push_back(fireRow(2024, 1, -100));
+        rows.push_back(fireRow(2024, 1, 100));
+        FireSettings s;
+        auto out = Fire::compute(s, 30000, rows, "", today);
+        CHECK(out[0] == "FI;4;-;-;5;15;-;-");
+        // 2023-02 .. 2024-01: 12 x 200, the refund nets out; 2400 / 4 % = 60000.
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;2400;AUTO;12;60000;0.5;-;NONE;", 0) == 0);
+
+        const std::vector<SpendRow> partial{fireRow(2024, 1, 300), fireRow(2024, 3, 300)};
+        out = Fire::compute(s, 30000, partial, "", today);
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;2400;AUTO;3;60000;", 0) == 0);
+
+        // Refunds only: no expenses, no FIRE number (never a 0 target).
+        out = Fire::compute(s, 30000, {fireRow(2024, 1, -50)}, "", today);
+        CHECK(firstWithPrefix(out, "FN;") == "FN;30000;-;NONE;1;-;-;-;NONE;-;-");
+        CHECK(countWithPrefix(out, "CO;") == 0);
+        CHECK(firstWithPrefix(out, "PJ;1;").substr(firstWithPrefix(out, "PJ;1;").size() - 2) == ";-");
+    }
+
+    SECTION("fire: the way there, Coast FIRE and the history");
+    {
+        FireSettings s;
+        CHECK(Fire::parseLine("FI;4;200;1000;0;0;1990;60", 2026, s));
+        // Series: 365 days, 3650 in total inflow -> 304.38 a month (overridden here).
+        const std::string series = "R;2026-01-01;100;50|R;2026-01-31;150;0|R;2026-02-10;170;20";
+        auto out = Fire::compute(s, 50000, {}, series, today);
+        // 2400 a year -> 60000; 50000 + 1000 a month at 0 % -> 10 months -> 2027-01.
+        CHECK(firstWithPrefix(out, "FN;") == "FN;50000;2400;MANUAL;0;60000;0.8333333333;1000;MANUAL;10;2027-01");
+        // 10000 short at 0 % over 24 years = 288 months -> 34.72 a month.
+        CHECK(firstWithPrefix(out, "CO;") == "CO;36;60;60000;0;34.72");
+        // Volatility 0: the spread collapses onto the deterministic way.
+        CHECK(firstWithPrefix(out, "PJ;1;") == "PJ;1;62000;62000;62000;62000;1");
+        CHECK(countWithPrefix(out, "PJ;") == 10);
+        CHECK(hasLine(out, "AH;2026-01;150"));
+        CHECK(hasLine(out, "AH;2026-02;170"));
+
+        CHECK(Fire::parseLine("FI;4;200;-;5;15;1990;60", 2026, s));
+        out = Fire::compute(s, 50000, {}, series, today);
+        // Auto saving: 70 over the 41 days of the series -> 70 / 41 * 30.4375.
+        CHECK(firstWithPrefix(out, "FN;").find(";51.97;AUTO;") != std::string::npos);
+        // Coast reached: growth alone gets there, no saving needed.
+        CHECK(firstWithPrefix(out, "CO;") == "CO;36;60;18604.07;1;0");
+        CHECK(Fire::compute(s, 50000, {}, series, today) == out);
+        // 10000 at 5 % a year (monthly compounding) grows short of 60000 in 24
+        // years: (60000 - 10000 g^288)(g - 1) / (g^288 - 1), g = 1.05^(1/12).
+        CHECK(firstWithPrefix(Fire::compute(s, 10000, {}, series, today), "CO;") == "CO;36;60;18604.07;0;50.81");
+        bool ordered = true;
+        for (const auto &line: out) {
+            if (line.rfind("PJ;", 0) != 0) continue;
+            const auto f = SheetSerde::splitLine(line);
+            ordered = ordered && std::stod(f[3]) < std::stod(f[4]) && std::stod(f[4]) < std::stod(f[5]);
+        }
+        CHECK(ordered);
+    }
+
+    SECTION("fire: out of reach within 100 years");
+    {
+        FireSettings s;
+        CHECK(Fire::parseLine("FI;4;5000;0;0;0;-;-", 2026, s));
+        const auto out = Fire::compute(s, 100, {}, "", today);
+        const auto fn = SheetSerde::splitLine(firstWithPrefix(out, "FN;"));
+        CHECK(fn.size() == 11 && fn[5] == "1500000" && std::fabs(std::stod(fn[6]) - 100.0 / 1500000) < 1e-12);
+        CHECK(fn.size() == 11 && fn[9] == "-" && fn[10] == "-");
+        CHECK(countWithPrefix(out, "PJ;") == 50);
+        CHECK(firstWithPrefix(out, "PJ;50;") == "PJ;50;100;100;100;100;0");
+    }
+}
+
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
 
@@ -5667,6 +5803,7 @@ int main() {
     testOwnExportRestore();
     testTaxOverview();
     testTradeRepublicStatement();
+    testFire();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

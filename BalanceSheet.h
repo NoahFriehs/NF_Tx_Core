@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "Fire.h"
 #include "Spending.h"
 
 //! The user-declared category of a non-financial asset. The core is the
@@ -363,6 +364,15 @@ public:
     //! the net-worth snapshot).
     double assetsTotal() const;
 
+    //! The net worth without the non-financial assets (the FIRE base: a
+    //! house or a car does not pay for living).
+    double investableNetWorth(double trackedAssetsEur, const std::tm &asOf) const {
+        return netWorth(trackedAssetsEur, asOf) - assetsTotal();
+    }
+
+    //! The FIRE settings (kind "FI", one line; the defaults until set).
+    const FireSettings &fireSettings() const { return fire_; }
+
     //!
     //! The net-worth snapshot - the read-only contract the net-worth
     //! screen shows. Consumers dispatch on the KIND PREFIX, never the
@@ -591,6 +601,8 @@ private:
     std::vector<CategoryOverride> overrides_;
     std::vector<Budget> budgets_;
     std::vector<WatchItem> watchlist_;
+    FireSettings fire_;
+    bool fireSet_ = false;
     std::map<std::string, int> budgetLatches_;
     std::map<std::string, double> stockPrices_;
 };

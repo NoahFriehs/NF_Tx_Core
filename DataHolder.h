@@ -165,6 +165,9 @@ public:
     //!       coin that moved
     //!   "TAXNEEDS"             -> Tax::needs (the prices the overview needs)
     //!   "TAX;<prices>"         -> Tax::compute (prices '|'-joined)
+    //!   "FIRE;<series>"        -> Fire::compute over the sheet's settings, the
+    //!                             investable net worth and the card spending
+    //!                             (series = the returns "R;..." lines '|'-joined)
     //! The overrides of the sheet apply to every view.
     std::vector<std::string> query(const std::string &q);
 

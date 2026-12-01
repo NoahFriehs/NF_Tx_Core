@@ -813,6 +813,16 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
+    if (kind == "FI") {
+        FireSettings settings;
+        if (!Fire::parseLine(line, SheetSerde::todayWallClock().tm_year + 1900, settings)) {
+            FileLog::w("BalanceSheet", "setLine rejected a FIRE settings line");
+            return false;
+        }
+        fire_ = settings;
+        fireSet_ = true;
+        return true;
+    }
     // The "GA" kind is core-owned alert state: never user-editable (the
     // automaton is the single writer of a goal latch). Any other kind:
     // inactive.
@@ -822,6 +832,13 @@ bool BalanceSheet::setLine(const std::string &line) {
 
 bool BalanceSheet::deleteEntry(const std::string &kindId) {
     if (kindId.empty()) return false;
+    // The FIRE settings are a single line without an id: deleting resets them.
+    if (kindId == "FI") {
+        if (!fireSet_) return false;
+        fire_ = FireSettings();
+        fireSet_ = false;
+        return true;
+    }
     // The two-char kinds first ("CM", "BG"); no single-char kind starts
     // with 'C' or 'B'.
     if (kindId.size() > 2 && kindId.compare(0, 2, "CM") == 0) {
@@ -1082,6 +1099,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
     } else if (kind == "T") {
         lines.reserve(manualTxs_.size());
         for (const auto &t: manualTxs_) lines.push_back(lineOf(t));
+    } else if (kind == "FI") {
+        if (fireSet_) lines.push_back(Fire::lineOf(fire_));
     }
     // other collections resolve empty until active
     return lines;
@@ -1127,6 +1146,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
         if (!text.empty()) text += '\n';
         text += watchLine(w);
     }
+    if (fireSet_) {
+        if (!text.empty()) text += '\n';
+        text += Fire::lineOf(fire_);
+    }
     for (const auto &[key, level]: budgetLatches_) {
         if (!text.empty()) text += '\n';
         text += "BX;" + key + ";" + std::to_string(level);
@@ -1170,6 +1193,8 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::vector<Budget> nextBudgets;
     std::map<std::string, int> nextBudgetLatches;
     std::vector<WatchItem> nextWatchlist;
+    FireSettings nextFire;
+    bool nextFireSet = false;
     if (!text.empty()) {
         std::size_t start = 0;
         while (start <= text.size()) {
@@ -1265,6 +1290,16 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "FI") {
+                FireSettings settings;
+                if (Fire::parseLine(line, SheetSerde::todayWallClock().tm_year + 1900, settings)) {
+                    nextFire = settings;
+                    nextFireSet = true;
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "GA") {
                 std::string goalId;
                 std::string firedIso;
@@ -1296,6 +1331,8 @@ size_t BalanceSheet::parse(const std::string &text) {
     budgets_ = std::move(nextBudgets);
     budgetLatches_ = std::move(nextBudgetLatches);
     watchlist_ = std::move(nextWatchlist);
+    fire_ = nextFire;
+    fireSet_ = nextFireSet;
     return rejected;
 }
 
