@@ -1,5 +1,6 @@
 
 #include <set>
+#include <unordered_set>
 #include <stdexcept>
 #include <cstring>
 #include <algorithm>
@@ -1608,7 +1609,24 @@ bool TransactionManager::saveData(const std::string &dirPath) {
         cardWalletStructVector.push_back(*wallet.getWalletStruct());
     }
 
-    const auto state = getTransactionManagerState();
+    auto state = getTransactionManagerState();
+    state.restoredBase = restoredBase_;
+    auto collectUnbooked = [](const std::vector<BaseTransaction> &bucket,
+                              std::initializer_list<const std::map<std::string, Wallet> *> stores,
+                              std::vector<TransactionStruct> &out) {
+        std::unordered_set<int> booked;
+        for (const auto *store: stores)
+            for (const auto &[key, wallet]: *store)
+                for (const auto &tx: wallet.getTransactions()) booked.insert(tx.getTransactionId());
+        for (const auto &tx: bucket) {
+            if (booked.count(tx.getTransactionId()) == 0) {
+                BaseTransaction row = tx;
+                out.push_back(row.getTransactionStruct());
+            }
+        }
+    };
+    collectUnbooked(transactions, {&wallets, &outWallets}, state.unbookedTransactions);
+    collectUnbooked(cardTransactions, {&cardWallets}, state.unbookedCardTransactions);
 
     // The save layout writes <dirPath> + "wallets" | "cardWallets" | "state",
     // so the directory (with a trailing slash) must exist. Creating it here
@@ -1631,7 +1649,7 @@ bool TransactionManager::saveData(const std::string &dirPath) {
     if (upgradedLegacy_) {
         FileLog::i("TransactionManager",
                    "Legacy save files upgraded to format v" +
-                           std::to_string(BinaryUtil::kVersionV5));
+                           std::to_string(BinaryUtil::kVersionCurrent));
         upgradedLegacy_ = false;
     }
     FileLog::i("TransactionManager", "Finished saving data");
@@ -1674,11 +1692,12 @@ void TransactionManager::loadData(const std::string &dirPath) {
         return;
     }
 
-    upgradedLegacy_ = stateVersion < BinaryUtil::kVersionV5 ||
-                      walletVersion < BinaryUtil::kVersionV5 ||
-                      cardVersion < BinaryUtil::kVersionV5;
+    upgradedLegacy_ = stateVersion < BinaryUtil::kVersionCurrent ||
+                      walletVersion < BinaryUtil::kVersionCurrent ||
+                      cardVersion < BinaryUtil::kVersionCurrent;
 
     setTransactionManagerState(state);
+    restoredBase_ = state.restoredBase;
 
     if (hasTxData) {
         // One row can sit in two wallets (a transfer in the inner and the
@@ -1715,6 +1734,20 @@ void TransactionManager::loadData(const std::string &dirPath) {
             auto txs = wallet.getTransactions();
             cardTransactions.insert(cardTransactions.end(), txs.begin(), txs.end());
         }
+
+    // Rows no wallet books (lockups, Earn program events, card types
+    // without a wallet) exist only in the bucket; the state file keeps
+    // them so the lists and the export do not lose them on a load.
+    auto restoreUnbooked = [](std::vector<BaseTransaction> &bucket,
+                              const std::vector<TransactionStruct> &rows) {
+        for (const auto &row: rows) {
+            BaseTransaction tx;
+            tx.fromTransactionStruct(row);
+            bucket.push_back(tx);
+        }
+    };
+    if (hasTxData) restoreUnbooked(transactions, state.unbookedTransactions);
+    if (hasCardTxData) restoreUnbooked(cardTransactions, state.unbookedCardTransactions);
 
     // Multi-file append contract: the restored rows ARE the seen keys, so an
     // append after a restore dedups against the restored content (this also

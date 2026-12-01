@@ -273,6 +273,11 @@ struct TransactionManagerState {
     // text, all collections in one line-based section). Transported here
     // so the v5 state file carries it; empty on every pre-v5 file.
     std::string balanceSheetText = {};
+    // v6 tail: the manager was built from the app's own export (appends
+    // compare at export precision), and the bucket rows no wallet books.
+    bool restoredBase = false;
+    std::vector<TransactionStruct> unbookedTransactions = {};
+    std::vector<TransactionStruct> unbookedCardTransactions = {};
 };
 
 #endif //NF_TX_CORE_STRUCTS_H

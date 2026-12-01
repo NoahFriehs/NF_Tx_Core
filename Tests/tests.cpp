@@ -614,7 +614,7 @@ static void testBinaryUtil() {
         CHECK(BinaryUtil::writeStateFile(dir + "state", st));
         TransactionManagerState in;
         in.txIdCounter = -1;
-        CHECK(BinaryUtil::readStateFile(dir + "state", in) == BinaryUtil::kVersionV5);
+        CHECK(BinaryUtil::readStateFile(dir + "state", in) == BinaryUtil::kVersionCurrent);
         CHECK(in.hasTxData && in.hasCardTxData && in.isReadyFlag);
         CHECK(in.txIdCounter == 424242);
         CHECK(in.walletIdCounter == 7);
@@ -633,7 +633,7 @@ static void testBinaryUtil() {
         f.read(b, sizeof b);
         CHECK(f.gcount() == static_cast<std::streamsize>(sizeof b));
         CHECK(std::memcmp(b, "CWCP", 4) == 0);
-        CHECK(b[4] == BinaryUtil::kVersionV5);
+        CHECK(b[4] == BinaryUtil::kVersionCurrent);
         CHECK(static_cast<unsigned char>(b[5]) == 0);   // flags
         int32_t txCounter = 0, walletCounter = 0;
         std::memcpy(&txCounter, b + 6, 4);
@@ -647,7 +647,7 @@ static void testBinaryUtil() {
         CHECK(BinaryUtil::writeWalletStore(dir + "empty", {}));
         CHECK(std::filesystem::file_size(dir + "empty") == 5 + 4);
         std::vector<WalletStruct> in;
-        CHECK(BinaryUtil::readWalletStore(dir + "empty", in) == BinaryUtil::kVersionV5);
+        CHECK(BinaryUtil::readWalletStore(dir + "empty", in) == BinaryUtil::kVersionCurrent);
         CHECK(in.empty());
     }
 
@@ -758,7 +758,7 @@ static void testUnlimitedPersistence() {
     CHECK(BinaryUtil::writeWalletStore(dir + "big", in));
 
     std::vector<WalletStruct> out;
-    CHECK(BinaryUtil::readWalletStore(dir + "big", out) == BinaryUtil::kVersionV5);
+    CHECK(BinaryUtil::readWalletStore(dir + "big", out) == BinaryUtil::kVersionCurrent);
     CHECK(out.size() == nWallets);
     CHECK(out[0].transactions.size() == nTxsPerWallet);
     CHECK(out[149].walletId == 149);
@@ -909,7 +909,7 @@ static void testLegacyV2Migration() {
         char hb[5] = {};
         f.read(hb, 5);
         CHECK(std::memcmp(hb, "CWCP", 4) == 0);
-        CHECK(hb[4] == BinaryUtil::kVersionV5);
+        CHECK(hb[4] == BinaryUtil::kVersionCurrent);
     }
 
     TransactionManager loaded;
@@ -1066,7 +1066,7 @@ static void testSaveFormatV3LegacyRead() {
         char hb[5] = {};
         f.read(hb, 5);
         CHECK(std::memcmp(hb, "CWCP", 4) == 0);
-        CHECK(hb[4] == BinaryUtil::kVersionV5);
+        CHECK(hb[4] == BinaryUtil::kVersionCurrent);
     }
 
     // ...and the v4 round trip keeps the row (flag still false).
@@ -1358,7 +1358,7 @@ static void testBalanceSheet() {
             char hb[5] = {};
             f.read(hb, 5);
             CHECK(std::memcmp(hb, "CWCP", 4) == 0);
-            CHECK(hb[4] == BinaryUtil::kVersionV5);
+            CHECK(hb[4] == BinaryUtil::kVersionCurrent);
         }
         // The section is stored as plain text inside the file (the label
         // escaped per the line rule).
@@ -1447,7 +1447,7 @@ static void testBalanceSheet() {
         std::ifstream f(legacyDir + "state", std::ios::binary);
         char hb[5] = {};
         f.read(hb, 5);
-        CHECK(hb[4] == BinaryUtil::kVersionV5);
+        CHECK(hb[4] == BinaryUtil::kVersionCurrent);
         TransactionManager tm2;
         tm2.loadData(legacyDir);
         CHECK(tm2.getBalanceSheetText() == "L;z1;Legacy sheet;100;0;2020-01-01;-;-");
@@ -1512,7 +1512,7 @@ static void testBalanceSheet() {
             std::ifstream f(saveDir + "state", std::ios::binary);
             char hb[5] = {};
             f.read(hb, 5);
-            CHECK(hb[4] == BinaryUtil::kVersionV5);
+            CHECK(hb[4] == BinaryUtil::kVersionCurrent);
             std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
             CHECK(raw.find("Mortgage") != std::string::npos);
         }
@@ -4940,11 +4940,11 @@ static void testLoadKeepsEachRowOnce() {
     CHECK(save(dir));
     loadData(dir);
     // The fixture parses 16 rows; 5 are kinds no wallet books (lockup,
-    // supercharger, earn program, platform deposit) and only wallets are
-    // stored, so 11 come back - each ONCE (the withdrawal and the
-    // exchange sit in two wallets and used to come back twice: 13).
+    // supercharger, earn program, platform deposit) - the state file
+    // keeps those - so all 16 come back, each ONCE (the withdrawal and
+    // the exchange sit in two wallets and used to come back twice).
     CHECK(parsed == 16);
-    CHECK(getTransactionsAsStrings().size() == 11);
+    CHECK(getTransactionsAsStrings().size() == 16);
     bool withdrawalNative = false;
     for (const auto &tx: DataHolder::GetInstance().GetTransactionManager()->getTransactions()) {
         if (tx.getTransactionType() == crypto_withdrawal) {
@@ -5252,6 +5252,141 @@ static void checkExportRestores(TransactionManager &tm, bool sameRowList) {
                 for (const auto &tx: entry.second.getTransactions()) ids.insert(tx.getTransactionId());
         CHECK(restored.getTransactions().size() == ids.size());
     }
+}
+
+// State v6: the bucket rows no wallet books and the restored-base flag
+// survive a save -> load.
+static void testStateV6() {
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_state_v6").string() + "/";
+    auto fresh = [&dir](const std::string &name) {
+        const std::string sub = dir + name + "/";
+        std::filesystem::remove_all(sub);
+        std::filesystem::create_directories(sub);
+        return sub;
+    };
+    auto rowKeys = [](const std::vector<BaseTransaction> &rows) {
+        std::multiset<std::string> keys;
+        for (const auto &tx: rows) {
+            BaseTransaction copy = tx;
+            const auto row = copy.getTransactionStruct();
+            keys.insert(row.transactionTypeString + "|" + row.description + "|" + row.currencyType +
+                        "|" + row.notes + "|" + std::to_string(row.transactionId) + "|" +
+                        std::to_string(static_cast<double>(row.amount)));
+        }
+        return keys;
+    };
+
+    SECTION("state v6: unbooked CDC rows (lockups, Earn events) survive a load");
+    {
+        auto tm = buildTmFromCdcLines(loadFixture("cdc_crypto.csv"));
+        std::set<int> booked;
+        for (const auto *store: {&tm->getWallets(), &tm->getOutWallets()})
+            for (const auto &[key, wallet]: *store)
+                for (const auto &tx: wallet.getTransactions()) booked.insert(tx.getTransactionId());
+        size_t unbooked = 0;
+        for (const auto &tx: tm->getTransactions())
+            if (booked.count(tx.getTransactionId()) == 0) ++unbooked;
+        CHECK(unbooked > 0);   // the fixture carries rows no wallet books
+
+        const std::string sub = fresh("cdc");
+        CHECK(tm->saveData(sub));
+        TransactionManager loaded;
+        loaded.loadData(sub);
+        CHECK(loaded.getTransactions().size() == tm->getTransactions().size());
+        CHECK(rowKeys(loaded.getTransactions()) == rowKeys(tm->getTransactions()));
+
+        // a second round trip neither drops nor duplicates them
+        const std::string again = fresh("cdc2");
+        CHECK(loaded.saveData(again));
+        TransactionManager twice;
+        twice.loadData(again);
+        CHECK(rowKeys(twice.getTransactions()) == rowKeys(tm->getTransactions()));
+    }
+
+    SECTION("state v6: card bucket survives a load");
+    {
+        TransactionParser parser(loadFixture("curve_card.csv"));
+        parser.parseFromCsv(Mode::CurveCard);
+        TransactionManager tm;
+        tm.setTransactions(parser.getTransactions(), Mode::CurveCard);
+        tm.processTransactions();
+        const std::string sub = fresh("card");
+        CHECK(tm.saveData(sub));
+        TransactionManager loaded;
+        loaded.loadData(sub);
+        CHECK(rowKeys(loaded.getCardTransactions()) == rowKeys(tm.getCardTransactions()));
+    }
+
+    SECTION("state v6: the restored-base flag survives a load (no double rows on append)");
+    {
+        const auto lines = loadFixture("cdc_crypto.csv");
+        auto tm = buildTmFromCdcLines(lines);
+        BalanceSheet empty;
+        std::tm now{};
+        TransactionManager restored;
+        std::string section;
+        restored.restoreOwnExport(fileLines(CsvExport::buildCsvFile(*tm, empty, now)), section);
+        const std::string sub = fresh("restored");
+        CHECK(restored.saveData(sub));
+
+        TransactionManager loaded;
+        loaded.loadData(sub);
+        const auto before = loaded.getWallets().at("BTC").getBalance();
+        TransactionParser again(lines);
+        again.parseFromCsv(Mode::CDC);
+        auto rows = again.getTransactions();
+        auto rowsLive = rows;
+        // the loaded store dedups exactly like the live restore (the
+        // export carries no unbooked rows, so those append in both)
+        restored.appendTransactions(rowsLive, Mode::CDC);
+        loaded.appendTransactions(rows, Mode::CDC);
+        CHECK(loaded.getWallets().at("BTC").getBalance() == before);
+        CHECK(loaded.getTransactions().size() == restored.getTransactions().size());
+        CHECK(loaded.getDuplicateSkips() == restored.getDuplicateSkips());
+        CHECK(loaded.getDuplicateSkips() > 0);
+    }
+
+    SECTION("state v6: a v5 state file reads with no unbooked rows and the flag off");
+    {
+        const std::string sub = fresh("v5");
+        {
+            std::ofstream f(sub + "state", std::ios::binary | std::ios::trunc);
+            f.write(BinaryUtil::kMagic, 4);
+            const uint8_t version = BinaryUtil::kVersionV5;
+            f.write(reinterpret_cast<const char *>(&version), 1);
+            auto push_u8 = [&f](uint8_t v) { f.write(reinterpret_cast<const char *>(&v), 1); };
+            auto push_i32 = [&f](int32_t v) { f.write(reinterpret_cast<const char *>(&v), 4); };
+            auto push_str = [&f, &push_i32](const std::string &s) {
+                push_i32(static_cast<int32_t>(s.size()));
+                f.write(s.data(), static_cast<std::streamsize>(s.size()));
+            };
+            push_u8(1);
+            push_i32(9);
+            push_i32(9);
+            push_i32(1);
+            push_str("BTC");
+            push_i32(0);
+            push_str("sheet");
+        }
+        TransactionManagerState st;
+        CHECK(BinaryUtil::readStateFile(sub + "state", st) == BinaryUtil::kVersionV5);
+        CHECK(st.balanceSheetText == "sheet");
+        CHECK(!st.restoredBase);
+        CHECK(st.unbookedTransactions.empty());
+        CHECK(st.unbookedCardTransactions.empty());
+    }
+
+    SECTION("state v6: a truncated v6 tail is the corrupt verdict");
+    {
+        auto tm = buildTmFromCdcLines(loadFixture("cdc_crypto.csv"));
+        const std::string sub = fresh("short");
+        CHECK(tm->saveData(sub));
+        const auto size = std::filesystem::file_size(sub + "state");
+        std::filesystem::resize_file(sub + "state", size - 3);
+        TransactionManagerState st;
+        CHECK(BinaryUtil::readStateFile(sub + "state", st) == 0);
+    }
+    std::filesystem::remove_all(dir);
 }
 
 static void testOwnExportRestore() {
@@ -5863,6 +5998,7 @@ int main() {
     testCurveTwelveColumns();
     testLedgerRebuildOnLoad();
     testOwnExportRestore();
+    testStateV6();
     testTaxOverview();
     testTradeRepublicStatement();
     testFire();

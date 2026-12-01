@@ -1,4 +1,4 @@
-// Native binary persistence (format v5; v2/v3/v4 readable legacy).
+// Native binary persistence (format v6; v2 to v5 readable legacy).
 //
 // The portable layout (v3/v4) is an explicit byte layout:
 //   * all integers   : fixed width, little-endian
@@ -14,7 +14,7 @@
 // carries no ABI data, so the format is portable between architectures,
 // compilers and endiannesses.
 //
-// Version history (the reader accepts 2 to 5; writes are always v5):
+// Version history (the reader accepts 2 to 6; writes are always v6):
 //   v2 - raw memory dumps of fixed-size C structs. Reading requires the
 //        writing machine's long double ABI (checked via the v2 header);
 //        a v2 file from another ABI is rejected.
@@ -26,15 +26,21 @@
 //        sits MID-RECORD: under a shared version number an old v3 file
 //        would not be distinguishable and its strings would misparse
 //        instead of the layout being selected by version.
-//   v5 - current: the STATE file gained one ADDITIVE section at the end -
-//        the user-owned balance-sheet text (the core-serialized sheet,
-//        all collections in one line-based section). The transaction and
+//   v5 - the STATE file gained one ADDITIVE section at the end - the
+//        user-owned balance-sheet text (the core-serialized sheet, all
+//        collections in one line-based section). The transaction and
 //        wallet layout are UNCHANGED from v4. Legacy v3/v4 state files
-//        read with an empty sheet (the in-memory upgrade), written as v5
-//        on the next store.
+//        read with an empty sheet (the in-memory upgrade).
+//   v6 - current: the STATE file gained a second additive tail after the
+//        sheet text: a flag byte (bit 0 = the store was built from the
+//        app's own export, so appends compare at export precision) and
+//        the parse-bucket rows no wallet books (crypto, then card; the
+//        v4 record layout). Without them a store load lost those rows
+//        from the lists until a re-parse. v5 and older read with no
+//        unbooked rows and the flag off.
 //
-// Legacy v2/v3/v4 files are READ (so user data survives an app update) and
-// re-saved in v5 on the next store. A wallet store that fails MID-RECORD
+// Legacy v2 to v5 files are READ (so user data survives an app update) and
+// re-saved in v6 on the next store. A wallet store that fails MID-RECORD
 // reads as UNREADABLE (0 + an error log; the loader treats the store as
 // absent) - never as a silent half-state. The app's guarded re-import is
 // the recovery (Room fallback + the fast-start re-parse).
@@ -70,13 +76,17 @@ inline constexpr uint8_t kVersionV4 = 4;
 // Current: + the user-owned balance-sheet section in the state file (the
 // transaction/wallet layout unchanged from v4).
 inline constexpr uint8_t kVersionV5 = 5;
+// Current: + the restored-base flag and the unbooked bucket rows in the
+// state file (the transaction/wallet layout unchanged from v4).
+inline constexpr uint8_t kVersionV6 = 6;
+inline constexpr uint8_t kVersionCurrent = kVersionV6;
 
 // The transaction record layout of a readable file version (v2 is
 // converted struct-by-struct and never reaches the record reader).
 enum class TxRecordLayout { V3, V4 };
 
-// The v4 and v5 records are byte-identical (v5 only touches the STATE
-// file), so both ride the V4 record layout.
+// The v4, v5 and v6 records are byte-identical (v5 and v6 only touch the
+// STATE file), so all ride the V4 record layout.
 inline TxRecordLayout txLayoutOf(int version) {
     return version >= kVersionV4 ? TxRecordLayout::V4 : TxRecordLayout::V3;
 }
@@ -149,7 +159,7 @@ public:
     bool ok() const { return ok_; }
     size_t remaining() const { return pos_ <= size_ ? size_ - pos_ : 0; }
 
-    // Read the CWCP header. Returns the version (2 to 5) or 0, and on
+    // Read the CWCP header. Returns the version (2 to 6) or 0, and on
     // success leaves the stream positioned right after the header. For
     // v2 the long double ABI of the writing machine is validated here.
     int peekVersion() {
@@ -161,7 +171,7 @@ public:
         }
         uint8_t version = 0;
         if (!raw(&version, 1)) return 0;
-        if (version > kVersionV5) {
+        if (version > kVersionCurrent) {
             FileLog::w("BinaryUtil", "Unsupported version " + std::to_string(version));
             return 0;
         }
@@ -478,7 +488,7 @@ inline bool writeFileCurrent(const std::string &path, const std::function<bool(W
             return false;
         }
         f.write(kMagic, 4);
-        const char v = static_cast<char>(kVersionV5);
+        const char v = static_cast<char>(kVersionCurrent);
         f.write(&v, 1);
         Writer w(f);
         if (!emit(w) || !w.ok()) {
@@ -510,10 +520,11 @@ inline bool writeWalletStore(const std::string &path, const std::vector<WalletSt
 }
 
 inline bool writeStateFile(const std::string &path, const TransactionManagerState &st) {
-    // The v5 state file appends ONE additive tail section (v3/v4 layout +
-    // the user-owned balance-sheet text): the section rides the version
-    // byte, so a pre-v5 reader never sees it and a v5 reader can only
-    // meet it in a v5 file - same mechanism as the v4 record flag.
+    // The v5 and v6 tail sections (the user-owned balance-sheet text, then
+    // the restored-base flag and the unbooked bucket rows) ride the
+    // version byte, so an older reader never sees them and a reader can
+    // only meet them in a file of that version - same mechanism as the v4
+    // record flag.
     return writeFileCurrent(path, [&st](Writer &w) {
         w.u8(static_cast<uint8_t>((st.hasTxData ? 1 : 0) | (st.hasCardTxData ? 2 : 0) |
                                          (st.isReadyFlag ? 4 : 0)));
@@ -524,6 +535,11 @@ inline bool writeStateFile(const std::string &path, const TransactionManagerStat
         w.count(st.cardTxTypes.size());
         for (const auto &type: st.cardTxTypes) w.string(type);
         w.string(st.balanceSheetText);
+        w.u8(static_cast<uint8_t>(st.restoredBase ? 1 : 0));
+        for (const auto *rows: {&st.unbookedTransactions, &st.unbookedCardTransactions}) {
+            w.count(rows->size());
+            for (const auto &tx: *rows) writeTransaction(w, toTransactionData(tx));
+        }
         return w.ok();
     });
 }
@@ -697,7 +713,7 @@ inline int readWalletStore(const std::string &path, std::vector<WalletStruct> &o
     return version;
 }
 
-// Returns the version that was read (2 to 5) or 0 (out left default).
+// Returns the version that was read (2 to 6) or 0 (out left default).
 inline int readStateFile(const std::string &path, TransactionManagerState &st) {
     Reader r;
     if (!r.open(path)) return 0;
@@ -707,6 +723,9 @@ inline int readStateFile(const std::string &path, TransactionManagerState &st) {
     // type list; ONLY v5 carries the balance-sheet section at the tail
     // (v3/v4 read it as the empty default - the in-memory upgrade).
     st.balanceSheetText.clear();
+    st.restoredBase = false;
+    st.unbookedTransactions.clear();
+    st.unbookedCardTransactions.clear();
     if (version >= kVersionV3) {
         uint8_t flags = 0;
         if (!r.u8(flags)) return 0;
@@ -729,13 +748,28 @@ inline int readStateFile(const std::string &path, TransactionManagerState &st) {
             if (!r.string(s)) break;
             st.cardTxTypes.push_back(std::move(s));
         }
-        if (version == kVersionV5) {
+        if (version >= kVersionV5) {
             // The additive v5 section (the user-owned sheet text). A
             // short file here is the store's usual corrupt verdict: out
             // left default via the return-0 path below.
             std::string sheetText;
             if (!r.string(sheetText)) return 0;
             st.balanceSheetText = std::move(sheetText);
+        }
+        if (version >= kVersionV6) {
+            uint8_t tailFlags = 0;
+            if (!r.u8(tailFlags)) return 0;
+            st.restoredBase = (tailFlags & 1) != 0;
+            for (auto *rows: {&st.unbookedTransactions, &st.unbookedCardTransactions}) {
+                const uint32_t n = r.count(static_cast<int>(kMinTransactionSizeV4));
+                rows->reserve(n);
+                for (uint32_t i = 0; i < n; i++) {
+                    TransactionData tx;
+                    if (!readTransaction(r, tx, TxRecordLayout::V4)) return 0;
+                    rows->push_back(tx.getTransactionStruct());
+                }
+            }
+            if (!r.ok()) return 0;
         }
     } else {
         V2::State v;
