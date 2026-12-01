@@ -4755,6 +4755,17 @@ static void testSpending() {
               deliveries[0].substr(deliveries[0].size() - 5) == ";42;1");
         // The varying basket shows its average (787 / 11), not the median 64.2.
         CHECK(deliveries.size() == 1 && deliveries[0].find(";71.55;DAYS;") != std::string::npos);
+        // Month by month, gap months as 0, one category or all of them.
+        CHECK((Spending::history(rows, {}, false, SpendCategory::Subscriptions) == std::vector<std::string>{
+                "HIS;2025-01;0", "HIS;2025-02;0", "HIS;2025-03;0", "HIS;2025-04;0", "HIS;2025-05;0",
+                "HIS;2025-06;0", "HIS;2025-07;0", "HIS;2025-08;0", "HIS;2025-09;0", "HIS;2025-10;0",
+                "HIS;2025-11;0", "HIS;2025-12;0", "HIS;2026-01;12.99", "HIS;2026-02;12.99",
+                "HIS;2026-03;23.98", "HIS;2026-04;23.98", "HIS;2026-05;23.98"}));
+        const auto allMonths = Spending::history(rows, {}, true, SpendCategory::Other);
+        CHECK(allMonths.size() == 17);
+        CHECK(allMonths.front() == "HIS;2025-01;5");
+        CHECK(allMonths.back() == "HIS;2026-05;63.58");
+        CHECK(Spending::history({}, {}, true, SpendCategory::Other).empty());
         CHECK(rec.size() == 4);
         CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4;30;0");
         CHECK(rec[1] == "REC;Gym Club;ENTERTAINMENT;9.9;WEEKLY;2026-05-22;2026-05-29;4;7;0");
@@ -4775,6 +4786,13 @@ static void testSpending() {
         CHECK((coreQuery(std::string("BUDGETS;") + month) ==
                std::vector<std::string>{"BUD;b1;GROCERIES;100;85;85"}));
         CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;GROCERIES;80;85;100"}));
+        // The history ends with the category's budget; ALL carries none.
+        const auto groceries = coreQuery("HISTORY;GROCERIES");
+        CHECK(!groceries.empty() && groceries.back() == "LIM;100");
+        CHECK(groceries.size() >= 2 && groceries[groceries.size() - 2] == std::string("HIS;") + month + ";85");
+        const auto everything = coreQuery("HISTORY;ALL");
+        CHECK(!everything.empty() && everything.back().rfind("HIS;", 0) == 0);
+        CHECK(coreQuery("HISTORY;groceries").empty());
         CHECK(alertCheck().empty());
         CHECK(sheetSet(std::string("T;s2;") + stamp + ";SPEND;Spar;0;20;-"));
         CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;GROCERIES;100;105;100"}));

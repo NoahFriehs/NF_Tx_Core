@@ -275,6 +275,17 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         return Spending::recurring(rows, overrides,
                                    Spending::epochDay(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday));
     }
+    if (head == "HISTORY") {
+        SpendCategory category = SpendCategory::Other;
+        const bool all = arg == "ALL";
+        if (!all && !spendCategoryFromToken(arg, category)) return {};
+        auto out = Spending::history(rows, overrides, all, category);
+        // The category's monthly budget, for the chart's limit line.
+        for (const auto &b: sheet_.getBudgets()) {
+            if (!all && b.category == category) out.push_back("LIM;" + SheetSerde::formatDecimal(b.limitEur));
+        }
+        return out;
+    }
     int y = 0, m = 0;
     if (head == "MERCHANTS" && arg == "ALL") return Spending::merchants(rows, overrides, 0, 0);
     if (!Spending::parseMonth(arg, y, m)) return {};

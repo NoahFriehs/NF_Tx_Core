@@ -86,6 +86,13 @@ double spentIn(const std::vector<SpendRow> &rows,
                const std::map<std::string, SpendCategory> &overrides,
                SpendCategory category, int year, int month);
 
+//! Net spend per month from the first to the last month with a row (months
+//! in between without one included as 0), oldest first:
+//! "HIS;<YYYY-MM>;<eur>". [all] = every category, else only [category].
+std::vector<std::string> history(const std::vector<SpendRow> &rows,
+                                 const std::map<std::string, SpendCategory> &overrides,
+                                 bool all, SpendCategory category);
+
 //! The merchants of [year]/[month] (year 0 = all time), the largest spend
 //! first: "MER;<merchant>;<token>;<eur>;<payments>;<overridden 0|1>"
 //! (the merchant ';;'-escaped).

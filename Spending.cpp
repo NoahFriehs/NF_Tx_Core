@@ -374,6 +374,30 @@ double spentIn(const std::vector<SpendRow> &rows,
     return sum;
 }
 
+std::vector<std::string> history(const std::vector<SpendRow> &rows,
+                                 const std::map<std::string, SpendCategory> &overrides,
+                                 bool all, SpendCategory category) {
+    if (rows.empty()) return {};
+    // Months as year * 12 + (month - 1), so the gap months are a plain range.
+    std::map<int, double> sums;
+    int first = rows.front().year * 12 + rows.front().month - 1;
+    int last = first;
+    for (const auto &r: rows) {
+        const int index = r.year * 12 + r.month - 1;
+        first = std::min(first, index);
+        last = std::max(last, index);
+        if (all || categoryOf(r, overrides) == category) sums[index] += r.eur;
+    }
+    std::vector<std::string> lines;
+    for (int index = first; index <= last; ++index) {
+        char ym[8];
+        std::snprintf(ym, sizeof(ym), "%04d-%02d", index / 12, index % 12 + 1);
+        const auto it = sums.find(index);
+        lines.push_back(std::string("HIS;") + ym + ";" + money(it == sums.end() ? 0.0 : it->second));
+    }
+    return lines;
+}
+
 std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
                                    const std::map<std::string, SpendCategory> &overrides,
                                    int year, int month) {

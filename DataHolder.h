@@ -147,6 +147,8 @@ public:
     //!   "MERCHANTS;YYYY-MM|ALL"-> Spending::merchants lines
     //!   "RECURRING"            -> Spending::recurring lines (as of today)
     //!   "BUDGETS;YYYY-MM"      -> "BUD;<id>;<category>;<limit>;<spent>;<percent>"
+    //!   "HISTORY;<category>|ALL" -> Spending::history lines, then
+    //!                             "LIM;<limit>" when the category has a budget
     //! The overrides of the sheet apply to every view.
     std::vector<std::string> query(const std::string &q);
 
