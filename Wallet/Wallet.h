@@ -85,6 +85,10 @@ public:
     //! otherwise the wallet keeps no ledger and false is returned.
     bool restoreLedger(std::vector<LedgerDelta> deltas);
 
+    //! Appends a row restored from the app's own export together with the
+    //! delta it applied when it was first booked.
+    void restoreRow(BaseTransaction &transaction, const LedgerDelta &delta);
+
     //! Return WalletData
     std::unique_ptr<WalletData> getWalletData() const;
 

@@ -9,8 +9,9 @@
 // app-side serializer could only mirror them and drift). The app
 // transports the resulting bytes and owns no part of the format.
 //
-// File contract (byte-frozen by the core-suite fixture):
-//   line 1        the exact header (kHeaderLine)
+// File contract (byte-frozen by the core-suite fixture), format v2:
+//   line 1        the exact header (kHeaderLine; v1 = kHeaderLineV1, the
+//                 first nine columns only)
 //   one row each  every transaction of every wallet, sorted by wallet
 //                 name, then transaction date (exact ties keep the
 //                 wallet's stored row order)
@@ -25,6 +26,12 @@
 // Every line - including the last - ends with '\n'. The single escape
 // rule of the sheet serde (';' -> ';;') applies to every free-text
 // column (wallet, tx_kind, description).
+//
+// v2 appends what each row did to its wallet (the wallet ledger:
+// balance_delta;bonus_delta;spent, shortest exact form), which makes the
+// file a full restore (TransactionManager::restoreOwnExport). Rows the
+// core mirrors from the sheet's manual entries are left out: the sheet
+// section carries them as T lines and re-mirrors them.
 
 #ifndef NF_TX_CORE_EXPORTCSV_H
 #define NF_TX_CORE_EXPORTCSV_H
@@ -37,8 +44,10 @@ class TransactionManager;
 
 namespace CsvExport {
 
-//! The exact 9-column header line (part of the byte contract).
+//! The exact 12-column v2 header line (part of the byte contract).
 extern const char *kHeaderLine;
+//! The 9-column v1 header (files written before the ledger columns).
+extern const char *kHeaderLineV1;
 //! The balance-sheet section marker line (part of the byte contract).
 extern const char *kBalanceSheetMarker;
 
@@ -47,6 +56,25 @@ extern const char *kBalanceSheetMarker;
 //! trailing stamp, so the file is self-consistent at one instant.
 std::string buildCsvFile(TransactionManager &tm, const BalanceSheet &sheet,
                          const std::tm &now);
+
+//! One parsed v2 row (free text unescaped).
+struct Row {
+    std::tm date{};          //!< wall clock; seconds are not exported
+    std::string wallet;
+    std::string walletKind;  //!< "crypto", "outside" or "card"
+    std::string txKind;
+    long double amount = 0;
+    std::string currency;
+    std::string description;
+    long double balanceDelta = 0;
+    long double bonusDelta = 0;
+    long double spent = 0;
+};
+
+//! Parse one v2 row. The serde escape makes an empty field next to a
+//! separator ambiguous (";;"), so the row is anchored on its fixed
+//! columns from both ends and the three free-text spans are rejoined.
+bool parseRow(const std::string &line, Row &out);
 
 } // namespace CsvExport
 

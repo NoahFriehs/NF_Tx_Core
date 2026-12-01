@@ -106,6 +106,21 @@ BaseTransaction DataHolder::manualRow(const ManualTx &t) {
     return tx;
 }
 
+void DataHolder::restoreSheetSection(const std::string &text) {
+    std::lock_guard<std::mutex> lock(mutexData);
+    if (text.empty() || !transactionManager) return;
+    if (!sheet_.serialize(SheetSerde::todayWallClock()).empty()) {
+        FileLog::i("DataHolder", "Export sheet section skipped: the sheet already holds entries");
+        return;
+    }
+    const size_t rejected = sheet_.parse(text);
+    if (rejected > 0) {
+        FileLog::e("DataHolder",
+                   "Export sheet section: " + std::to_string(rejected) + " line(s) rejected (skipped)");
+    }
+    sheetAutoSave();
+}
+
 void DataHolder::syncManual() {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     syncManualLocked();

@@ -44,7 +44,9 @@ enum Mode {
     // The ordinal IS the contract: the Kotlin side and the tester pass
     // plain ints, so new modes can only be appended at the tail (never
     // reordered or inserted).
-    CurveCard
+    CurveCard,
+    // The app's own CSV export (v2 = a full restore, v1 = its balance sheet)
+    OwnExport
 };
 
 

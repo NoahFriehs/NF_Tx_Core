@@ -57,6 +57,23 @@ bool initWithData(const std::vector<std::string> &data, int mode,
     // init DataHolder
     DataHolder &dataHolder = DataHolder::GetInstance();
 
+    if (mode == Mode::OwnExport) {
+        // A full state, not transactions to book: the rows go straight
+        // into their wallets with the deltas they carry.
+        auto restoredManager = std::make_unique<TransactionManager>();
+        std::string sheetSection;
+        restoredManager->restoreOwnExport(data, sheetSection);
+        TransactionManager::setParseBudgetMs(0);
+        if (!restoredManager->isReady()) {
+            FileLog::e("library", "initWithData: not an export of this app");
+            return false;
+        }
+        dataHolder.SetTransactionManager(std::move(restoredManager));
+        dataHolder.restoreSheetSection(sheetSection);
+        dataHolder.syncManual();
+        return dataHolder.isInitialized();
+    }
+
     TimeSpan timeSpan;
     timeSpan.start();
 
@@ -109,6 +126,12 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
     TransactionManager *transactionManager = dataHolder.GetTransactionManager();
 
     FileLog::init(logFilePath, true, FileLog::LOG_DEBUG);
+
+    if (mode == Mode::OwnExport) {
+        // A restore replaces the whole state; it is never added on top.
+        FileLog::e("library", "appendWithData: the app's own export can only start a model");
+        return false;
+    }
 
     FileLog::i("library", "Appending data, with mode " + std::to_string(mode) + "...");
     FileLog::i("library", "Data size: " + std::to_string(data.size()));

@@ -141,6 +141,12 @@ public:
     //! from the manual rows alone (a manual-only user).
     void syncManual();
 
+    //! Loads [text] (an export's balance-sheet section) into the sheet when
+    //! the sheet is empty. A sheet that already holds entries wins: a
+    //! fast-start re-parse of the restore file must not undo the user's
+    //! edits since the restore.
+    void restoreSheetSection(const std::string &text);
+
     //! The computed read views over the live core, one query string in,
     //! lines out (empty for an unknown query or no live core):
     //!   "CATEGORIES"           -> the category tokens, display order

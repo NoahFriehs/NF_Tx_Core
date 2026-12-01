@@ -71,7 +71,11 @@ public:
 
     //! Exact-tuple bookkeeping of one row (internal: the mutating paths
     //! call it while holding the mutex; read-only access is safe)
-    static AppendKey appendKeyOf(const BaseTransaction &tx);
+    //! [exportPrecision]: the precision of the app's own export (no
+    //! seconds, 10 significant digits) - a manager restored from one
+    //! compares appended rows at that precision, so a file already inside
+    //! the restore is recognized.
+    static AppendKey appendKeyOf(const BaseTransaction &tx, bool exportPrecision = false);
 
     bool hasAppendKey(bool isCard, const BaseTransaction &tx) const;
 
@@ -83,6 +87,14 @@ public:
 
     //! Number of CSV lines that could not be parsed (set after parsing)
     void setFailedLines(size_t n) { failedLines = n; }
+
+    //! Builds this (fresh) manager from the app's own CSV export: v2 rows
+    //! go straight into their named wallets with the deltas they carry (no
+    //! transaction semantics re-run, so nothing is booked twice); a v1
+    //! file has no ledger and restores no rows (they count as failed lines). [sheetSection] receives the
+    //! file's balance-sheet lines. Returns the number of restored rows;
+    //! false-y header = nothing done (the manager stays not ready).
+    size_t restoreOwnExport(const std::vector<std::string> &lines, std::string &sheetSection);
 
     size_t getFailedLines() const { return failedLines; }
 
@@ -360,6 +372,7 @@ private:
     bool isReadyFlag = false;
     Mode currentMode = Default;
     size_t failedLines = 0;
+    bool restoredBase_ = false;   // built by restoreOwnExport
     bool upgradedLegacy_ = false;   // last load used v2/v3/v4 files: next save upgrades them
 
     // The balance-sheet section transport (see the public accessors:

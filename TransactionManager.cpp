@@ -14,6 +14,13 @@
 #include "TransactionManager.h"
 #include "FileLog.h"
 #include "BinaryUtil.h"
+#include "ExportCsv.h"
+#include "Util/Util.h"
+#include <cmath>
+#include <cstdlib>
+#include <cstdio>
+#include <map>
+#include <tuple>
 
 
 TransactionManager::TransactionManager() = default;
@@ -539,6 +546,156 @@ void TransactionManager::rebuildLedgers() {
             [&](const BaseTransaction &tx, const std::string &) { return withdraw(tx); });
     rebuild(cardWallets, "card",
             [&](const BaseTransaction &tx, const std::string &) { return add(tx); });
+}
+
+size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &lines,
+                                            std::string &sheetSection) {
+    std::lock_guard<std::mutex> lock(mutex);
+    sheetSection.clear();
+    if (lines.empty()) return 0;
+    std::string header = lines[0];
+    if (header.rfind("\xEF\xBB\xBF", 0) == 0) header.erase(0, 3);
+    while (!header.empty() && (header.back() == '\r' || header.back() == '\n')) header.pop_back();
+    const bool v2 = header == CsvExport::kHeaderLine;
+    if (!v2 && header != CsvExport::kHeaderLineV1) return 0;
+
+    // Same-row copies: one crypto row booked into two wallets (a transfer
+    // in the inner AND the outside wallet, a viban purchase in both of its
+    // currencies) keeps one id, so the row list shows it once. Identical
+    // rows in the SAME wallet are separate rows.
+    struct PairKey {
+        std::string kind, description, currency;
+        long long minute;
+        long double amount;
+        bool operator<(const PairKey &o) const {
+            return std::tie(kind, description, currency, minute, amount) <
+                   std::tie(o.kind, o.description, o.currency, o.minute, o.amount);
+        }
+    };
+    struct Unpaired {
+        std::string wallet;   // kind + name
+        size_t index;         // in `transactions`
+    };
+    std::multimap<PairKey, Unpaired> unpaired;
+
+    auto close = [](long double a, long double b) {
+        return std::fabs(a - b) <= 1e-9L * std::max({1.0L, std::fabs(a), std::fabs(b)});
+    };
+
+    size_t restored = 0;
+    size_t failed = 0;
+    bool inSheet = false;
+    for (size_t i = 1; i < lines.size(); ++i) {
+        std::string line = lines[i];
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        if (line.empty()) continue;
+        if (line == CsvExport::kBalanceSheetMarker) {
+            inSheet = true;
+            continue;
+        }
+        if (line.rfind("# exported ", 0) == 0) continue;
+        if (inSheet) {
+            if (!sheetSection.empty()) sheetSection += '\n';
+            sheetSection += line;
+            continue;
+        }
+        if (!v2) {
+            // v1 rows carry no ledger: not restorable; counted, so the
+            // import reports them as skipped.
+            ++failed;
+            continue;
+        }
+        CsvExport::Row row;
+        if (!CsvExport::parseRow(line, row)) {
+            ++failed;
+            continue;
+        }
+
+        // The apply path the row went through, read back from its delta:
+        // added (+amount), withdrawn (-amount) or credited with the to-side
+        // amount; a row that booked nothing was excluded from the totals.
+        TransactionStruct s;
+        s.transactionDate = row.date;
+        s.description = row.description;
+        s.currencyType = row.currency;
+        s.amount = row.amount;
+        s.transactionTypeString = row.txKind;
+        s.transactionType = ttConverter(row.txKind);
+        s.amountBonus = row.bonusDelta;
+        const bool booked = row.balanceDelta != 0.0L || row.bonusDelta != 0.0L || row.spent != 0.0L;
+        if (!booked && row.amount != 0.0L) {
+            s.excludedFromTotals = true;
+        } else if (row.amount != 0.0L && close(row.balanceDelta, -row.amount) &&
+                   !close(row.balanceDelta, row.amount)) {
+            s.nativeAmount = -row.spent;
+        } else {
+            s.nativeAmount = row.spent;
+            if (!close(row.balanceDelta, row.amount)) s.toAmount = row.balanceDelta;
+        }
+        s.isOutsideTransaction = row.walletKind == "outside";
+
+        const long long minute =
+                ((((static_cast<long long>(row.date.tm_year) * 12 + row.date.tm_mon) * 31 +
+                   row.date.tm_mday) * 24 + row.date.tm_hour) * 60) + row.date.tm_min;
+        const PairKey key{row.txKind, row.description, row.currency, minute, row.amount};
+        const std::string walletId = row.walletKind + ";" + row.wallet;
+
+        const bool card = row.walletKind == "card";
+        const bool outside = row.walletKind == "outside";
+        std::map<std::string, Wallet> &target = card ? cardWallets : outside ? outWallets : wallets;
+        Wallet &wallet = getOrCreateWallet(target, row.wallet);
+        if (outside) wallet.setIsOutWallet(true);
+
+        auto paired = unpaired.end();
+        if (!card) {
+            for (auto [it, end] = unpaired.equal_range(key); it != end; ++it) {
+                if (it->second.wallet != walletId) {
+                    paired = it;
+                    break;
+                }
+            }
+        }
+        if (paired != unpaired.end()) {
+            s.transactionId = transactions[paired->second.index].getTransactionId();
+        } else {
+            s.transactionId = BaseTransaction::getTxIdCounter();
+            BaseTransaction::setTxIdCounter(s.transactionId + 1);
+        }
+        BaseTransaction tx;
+        tx.fromTransactionStruct(s);
+        wallet.restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta});
+
+        if (card) {
+            cardTransactions.push_back(tx);
+        } else if (paired != unpaired.end()) {
+            // The later copy wins, as on a load: the outside copy of a
+            // transfer is the row as parsed (the inner one has its EUR value
+            // zeroed).
+            transactions[paired->second.index] = tx;
+            unpaired.erase(paired);
+        } else {
+            unpaired.emplace(key, Unpaired{walletId, transactions.size()});
+            transactions.push_back(tx);
+        }
+        ++restored;
+    }
+
+    hasTxData = !transactions.empty();
+    hasCardTxData = !cardTransactions.empty();
+    currencies.clear();
+    for (const auto &entry: wallets) currencies.push_back(entry.first);
+    cardTxTypes.clear();
+    for (const auto &entry: cardWallets) cardTxTypes.push_back(entry.first);
+    currentMode = Mode::OwnExport;
+    restoredBase_ = true;
+    registerAppendKeys(false, transactions);
+    registerAppendKeys(true, cardTransactions);
+    failedLines = failed;
+    isReadyFlag = true;
+    FileLog::i("TransactionManager",
+               "Restored " + std::to_string(restored) + " row(s) from the app's own export (v" +
+                       (v2 ? "2" : "1") + "), " + std::to_string(failed) + " line(s) failed");
+    return restored;
 }
 
 void TransactionManager::removeEmptyWallets() {
@@ -1068,27 +1225,32 @@ void TransactionManager::setTransactions(std::vector<BaseTransaction> &transacti
     }
 }
 
-TransactionManager::AppendKey TransactionManager::appendKeyOf(const BaseTransaction &tx) {
+TransactionManager::AppendKey TransactionManager::appendKeyOf(const BaseTransaction &tx, bool exportPrecision) {
     const TransactionData d = tx.getTransactionData();
     AppendKey k;
     const std::tm &t = d.transactionDate;
     k.time = (((((static_cast<long long>(t.tm_year) * 12) + t.tm_mon) * 31 + t.tm_mday) * 24
-               + t.tm_hour) * 60 + t.tm_min) * 60 + t.tm_sec;
+               + t.tm_hour) * 60 + t.tm_min) * 60 + (exportPrecision ? 0 : t.tm_sec);
     k.description = d.description;
     const long double amount = tx.getAmount();
     k.amount = (amount != amount) ? 0.0L : amount;   // NaN guard: total ordering
+    if (exportPrecision) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.10g", static_cast<double>(k.amount));
+        k.amount = std::strtold(buf, nullptr);
+    }
     k.currency = tx.getCurrencyType();
     return k;
 }
 
 bool TransactionManager::hasAppendKey(bool isCard, const BaseTransaction &tx) const {
     const auto &keys = isCard ? appendCardKeys_ : appendCryptoKeys_;
-    return keys.count(appendKeyOf(tx)) > 0;
+    return keys.count(appendKeyOf(tx, restoredBase_)) > 0;
 }
 
 void TransactionManager::registerAppendKeys(bool isCard, const std::vector<BaseTransaction> &txs) {
     auto &keys = isCard ? appendCardKeys_ : appendCryptoKeys_;
-    for (const auto &tx: txs) keys.insert(appendKeyOf(tx));
+    for (const auto &tx: txs) keys.insert(appendKeyOf(tx, restoredBase_));
 }
 
 size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs, Mode mode, bool dedup) {
@@ -1488,6 +1650,7 @@ void TransactionManager::clearAll() {
     appendCryptoKeys_.clear();
     appendCardKeys_.clear();
     appendedDuplicateSkips_ = 0;
+    restoredBase_ = false;
     wallets.clear();
     outWallets.clear();
     cardWallets.clear();

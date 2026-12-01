@@ -221,3 +221,12 @@ bool Wallet::restoreLedger(std::vector<LedgerDelta> deltas) {
     ledger = std::move(deltas);
     return true;
 }
+
+void Wallet::restoreRow(BaseTransaction &transaction, const LedgerDelta &delta) {
+    transaction.setWalletId(walletId);
+    transactions.push_back(transaction);
+    balance += delta.balance;
+    moneySpent += delta.spent;
+    bonusBalance += delta.bonus;
+    ledger.push_back(delta);
+}
