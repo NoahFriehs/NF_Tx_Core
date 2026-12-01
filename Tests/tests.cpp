@@ -4452,6 +4452,47 @@ static void testReturnMetrics() {
                   "R;2023-02-20;160;50\n"
                   "R;2023-04-11;176;0") == "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100"));
 
+    // Public-market equivalent: the same series with a benchmark close
+    // per day (flat 10, then 12 at the end = +20 %). Hand: 10 units at
+    // inception, 5 more with the deposit, 15 x 12 = 180 at the end.
+    // BTWR = the benchmark's price return 12/10 - 1 = 0.20, annualized
+    // 1.2^(365/100) - 1 = 0.9454; BMWR roots 180 - 100x - 50*sqrt(x) = 0
+    // at x = 1.2426 (the later 50 EUR earned the same 20 % in half the time).
+    CHECK((computeReturns(
+                  "R;2023-01-01;100;0;10\n"
+                  "R;2023-02-10;110;0;10\n"
+                  "R;2023-02-20;160;50;10\n"
+                  "R;2023-04-11;176;0;12") ==
+           "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100\n"
+           "BTWR;0.2000;0.9454;3;0\nBMWR;0.2426;1.2098;100"));
+    // A missing close ("-") carries the last one; none on the first day
+    // = no benchmark lines at all.
+    CHECK((computeReturns(
+                  "R;2023-01-01;100;0;10\n"
+                  "R;2023-02-10;110;0;-\n"
+                  "R;2023-02-20;160;50;-\n"
+                  "R;2023-04-11;176;0;12") ==
+           "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100\n"
+           "BTWR;0.2000;0.9454;3;0\nBMWR;0.2426;1.2098;100"));
+    CHECK((computeReturns(
+                  "R;2023-01-01;100;0;-\n"
+                  "R;2023-04-11;121;0;12") == "TWR;0.2100;1.0052;1;0\nMWR;INSUFFICIENT;100"));
+    // Taking out more than the benchmark position holds: negative, marked.
+    CHECK((computeReturns(
+                  "R;2023-01-01;100;0;10\n"
+                  "R;2023-02-10;50;-60;5\n"
+                  "R;2023-04-01;55;0;5")
+                   .find("\nBTWR;INSUFFICIENT;1;1;VALUATION\nBMWR;INSUFFICIENT;90;VALUATION") != std::string::npos));
+    // A malformed close drops the line like any other malformed field
+    // (the window then starts on the 2nd: 99 days, no benchmark lines).
+    const std::string droppedClose = computeReturns(
+            "R;2023-01-01;100;100;abc\n"
+            "R;2023-01-02;100;0\n"
+            "R;2023-04-11;121;0");
+    CHECK(droppedClose.rfind("TWR;0.2100;", 0) == 0);
+    CHECK(droppedClose.find("\nMWR;INSUFFICIENT;99") != std::string::npos);
+    CHECK(droppedClose.find("BTWR") == std::string::npos);
+
     // Mid-hold withdrawal: +15 % price, a 15 EUR withdrawal, then a
     // smaller drift. Hand: TWR = 1.15 * 1.0 * (224.0601/215) - 1
     // = 0.1985 (four decimals); the MWR equation 224.0601 - 200x +

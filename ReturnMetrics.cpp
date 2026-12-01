@@ -84,7 +84,12 @@ struct DayLine {
     long long day;
     double value;
     double flow;
+    //! The benchmark's EUR close of the day; <= 0 = none given.
+    double benchmark;
 };
+
+std::string metricLines(const std::vector<DayLine> &days, const std::string &twrName,
+                        const std::string &mwrName);
 
 } // namespace
 
@@ -107,9 +112,10 @@ std::string ReturnMetrics::compute(const std::string &series) {
             f.push_back(raw.substr(start, pos - start));
             start = pos + 1;
         }
-        DayLine line{-1, 0.0, 0.0};
-        if (f.size() != 4 || f[0] != "R" || dayOf(f[1]) < 0 ||
-            !parseDouble(f[2], &line.value) || !parseDouble(f[3], &line.flow)) {
+        DayLine line{-1, 0.0, 0.0, 0.0};
+        if ((f.size() != 4 && f.size() != 5) || f[0] != "R" || dayOf(f[1]) < 0 ||
+            !parseDouble(f[2], &line.value) || !parseDouble(f[3], &line.flow) ||
+            (f.size() == 5 && f[4] != "-" && !parseDouble(f[4], &line.benchmark))) {
             FileLog::w(kTag, "Ignoring malformed return-series line: " + raw);
             continue;
         }
@@ -131,6 +137,35 @@ std::string ReturnMetrics::compute(const std::string &series) {
         if (days.empty() || lines[i].day != days.back().day)
             days.push_back(lines[i]);
 
+    std::string result = metricLines(days, "TWR", "MWR");
+
+    // The public-market equivalent: the same flows put into (or taken out
+    // of) the benchmark at its close of the day. Its TWR is the
+    // benchmark's own price return over the window; its MWR is what the
+    // portfolio's money would have earned there - the fair comparison
+    // for the portfolio's MWR. A day without a close carries the last
+    // one; a window whose first day has none gets no benchmark lines.
+    if (days.front().benchmark > 0.0) {
+        std::vector<DayLine> pme;
+        pme.reserve(days.size());
+        double units = 0.0;
+        double price = days.front().benchmark;
+        for (size_t i = 0; i < days.size(); i++) {
+            if (days[i].benchmark > 0.0) price = days[i].benchmark;
+            // The first line's value is the starting position, all of it
+            // money put in; later lines add their day's flow.
+            units += (i == 0 ? days[i].value : days[i].flow) / price;
+            pme.push_back({days[i].day, units * price, days[i].flow, price});
+        }
+        result += "\n" + metricLines(pme, "BTWR", "BMWR");
+    }
+    return result;
+}
+
+namespace {
+
+std::string metricLines(const std::vector<DayLine> &days, const std::string &twrName,
+                        const std::string &mwrName) {
     const long long spanDays = days.back().day - days.front().day;
     const size_t n = days.size();
 
@@ -161,9 +196,9 @@ std::string ReturnMetrics::compute(const std::string &series) {
 
     std::string twrLine;
     if (spanDays < kMinSpanDays || periods == 0) {
-        twrLine = "TWR;INSUFFICIENT;" + std::to_string(periods) + ";" + std::to_string(skipped);
+        twrLine = twrName + ";INSUFFICIENT;" + std::to_string(periods) + ";" + std::to_string(skipped);
     } else if (valuationGap) {
-        twrLine = "TWR;INSUFFICIENT;" + std::to_string(periods) + ";" + std::to_string(skipped) + ";VALUATION";
+        twrLine = twrName + ";INSUFFICIENT;" + std::to_string(periods) + ";" + std::to_string(skipped) + ";VALUATION";
     } else {
         const double absReturn = product - 1.0;
         std::string ann;
@@ -173,7 +208,7 @@ std::string ReturnMetrics::compute(const std::string &series) {
             ann = "-1.0000"; // total loss over the window - defined, not marked
         else
             ann = "-"; // base < 0: no real 365-geometric, the absolute stays
-        twrLine = "TWR;" + fmt4(absReturn) + ";" + ann + ";" +
+        twrLine = twrName + ";" + fmt4(absReturn) + ";" + ann + ";" +
                   std::to_string(periods) + ";" + std::to_string(skipped);
     }
 
@@ -194,9 +229,9 @@ std::string ReturnMetrics::compute(const std::string &series) {
             std::all_of(days.begin(), days.end(), [](const DayLine &d) { return d.flow == 0.0; });
     std::string mwrLine;
     if (n < 2 || spanDays < kMinSpanDays || allZeroFlows) {
-        mwrLine = "MWR;INSUFFICIENT;" + std::to_string(spanDays);
+        mwrLine = mwrName + ";INSUFFICIENT;" + std::to_string(spanDays);
     } else if (valuationGap) {
-        mwrLine = "MWR;INSUFFICIENT;" + std::to_string(spanDays) + ";VALUATION";
+        mwrLine = mwrName + ";INSUFFICIENT;" + std::to_string(spanDays) + ";VALUATION";
     } else {
         const long long dEnd = days.back().day;
         const double v0 = days.front().value;
@@ -228,13 +263,15 @@ std::string ReturnMetrics::compute(const std::string &series) {
         if (bracketed) {
             const double root = 0.5 * (lo + hi);
             const double x = 1.0 + root;
-            mwrLine = "MWR;" + fmt4(root) + ";" +
+            mwrLine = mwrName + ";" + fmt4(root) + ";" +
                       fmt4(std::pow(x, kYearDays / static_cast<double>(spanDays)) - 1.0) + ";" +
                       std::to_string(spanDays);
         } else {
-            mwrLine = "MWR;INSUFFICIENT;" + std::to_string(spanDays);
+            mwrLine = mwrName + ";INSUFFICIENT;" + std::to_string(spanDays);
         }
     }
 
     return twrLine + "\n" + mwrLine;
 }
+
+} // namespace

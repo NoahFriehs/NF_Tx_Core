@@ -8,9 +8,10 @@
 //! thread).
 //!
 //! Input ([series]): one line per calendar day,
-//! "R;<YYYY-MM-DD>;<V>;<CF>" with V = the end-of-day portfolio value in
-//! EUR and CF = the net EXTERNAL EUR inflow of that day (a deposit
-//! positive, a withdrawal negative, 0 allowed). The caller prices the
+//! "R;<YYYY-MM-DD>;<V>;<CF>[;<B>]" with V = the end-of-day portfolio
+//! value in EUR, CF = the net EXTERNAL EUR inflow of that day (a deposit
+//! positive, a withdrawal negative, 0 allowed) and the optional B = a
+//! benchmark's EUR close of the day ("-" = none that day). The caller prices the
 //! series (the metric values the same prices a chart would - agreement
 //! by construction); the core owns only the math and the honesty guards.
 //!
@@ -39,6 +40,14 @@
 //!   - a TWR product <= 0 has no real 365-geometric: the annualized
 //!     field carries the marker "-" (product == 0 -> "-1.0000"), the
 //!     absolute value is still reported.
+//! When the first day carries a benchmark close, two more lines follow
+//! in the same formats, "BTWR;..." and "BMWR;...": the public-market
+//! equivalent - the first day's value and every later flow bought into
+//! (sold out of) the benchmark at that day's close (a missing close
+//! carries the last one). BTWR is the benchmark's price return over the
+//! window, BMWR the money-weighted return the same money would have
+//! earned there; a withdrawal larger than the benchmark position drives
+//! it negative and marks both with VALUATION.
 class ReturnMetrics {
 public:
     //! Compute the two-line metric result of [series] (see the class
