@@ -5703,6 +5703,80 @@ static bool hasLine(const std::vector<std::string> &lines, const std::string &li
     return std::find(lines.begin(), lines.end(), line) != lines.end();
 }
 
+// Securities and the broker's income / tax rows: KESt 27.5 % on realized
+// gains (moving average per ISIN), dividends and interest; withheld from
+// 2025 on, owed before; the drill-down lists name the rows.
+static void testTaxSecurities() {
+    SECTION("tax: securities realized at the moving average, dividends, interest, withheld vs owed");
+    {
+        int nextId = 900000;
+        auto row = [&nextId](const char *when, const char *currency, double amount, double native,
+                             const char *kind, const std::string &to = "", double toAmount = 0,
+                             const std::string &hash = "", const std::string &notes = "EUR") {
+            TransactionStruct s;
+            s.transactionId = nextId++;
+            s.transactionDate = TimestampConverter::stringToTm(when);
+            s.currencyType = currency;
+            s.amount = amount;
+            s.nativeAmount = native;
+            s.transactionTypeString = kind;
+            s.transactionType = ttConverter(kind);
+            s.toCurrencyType = to;
+            s.toAmount = toAmount;
+            s.transactionHash = hash;
+            s.notes = notes;
+            BaseTransaction tx;
+            tx.setTransactionData(s);
+            return tx;
+        };
+        const std::vector<BaseTransaction> rows{
+                row("2024-02-01 10:00:00", "IE00B4L5Y983", 10, 1000, "crypto_purchase"),
+                row("2024-06-01 10:00:00", "IE00B4L5Y983", 10, 1200, "crypto_purchase"),
+                row("2024-09-01 10:00:00", "IE00B4L5Y983", -5, -650, "crypto_viban_exchange", "EUR", 650),
+                row("2024-10-01 10:00:00", "EUR", 20, 0, "Trade Republic Ertrag"),
+                // a manual sale: its note is no currency
+                row("2025-03-01 10:00:00", "IE00B4L5Y983", -5, -500, "crypto_purchase", "", 0, "manual:x", "Apple"),
+                row("2025-03-02 10:00:00", "EUR", -5.5, -5.5, "Trade Republic Steuern"),
+                row("2025-04-01 10:00:00", "EUR", 2, 0, "Trade Republic Zinsen"),
+        };
+        CHECK(Tax::needs(rows).empty());   // all EUR: nothing to price
+        const auto out = Tax::compute(rows, "");
+        auto has = [&out](const std::string &line) {
+            return std::find(out.begin(), out.end(), line) != out.end();
+        };
+        CHECK(has("TS;2024;100;0;20;0;120;33;0;OWED;1"));
+        CHECK(has("TS;2025;0;50;0;2;-48;0;5.5;WITHHELD;1"));
+        CHECK(has("TSD;2024-09-01;IE00B4L5Y983;5;650;550;100"));
+        CHECK(has("TSD;2025-03-01;IE00B4L5Y983;5;500;550;-50"));
+        CHECK(has("TW;DEEMED;2024;0"));            // a fund held over the end of 2024
+        CHECK(!has("TW;DEEMED;2025;0"));           // the broker withholds from 2025
+        CHECK(has("TI;SSELL:2024;900002"));
+        CHECK(has("TI;SSELL:2025;900004"));
+        CHECK(has("TI;DIV:2024;900003"));
+        CHECK(has("TI;TAXPAID:2025;900005"));
+        CHECK(has("TI;INT:2025;900006"));
+        for (const auto &l: out) CHECK(l.rfind("TY;", 0) != 0);   // no crypto year
+    }
+
+    SECTION("tax: crypto rows name their figures for the drill-down");
+    {
+        auto tm = buildTmFromCdcLines({
+                cdcLine("2023-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase"),
+                cdcLine("2023-02-01 10:00:00", "BTC", "0.1", "0", "crypto_earn_interest_paid"),
+                "2023-03-01 10:00:00,BTC -> EUR,BTC,-0.5,EUR,300,EUR,300,300,crypto_viban_exchange,",
+                cdcLine("2023-04-01 10:00:00", "BTC", "1", "1", "mystery_kind"),
+        });
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        size_t refs = 0;
+        for (const auto &l: out) {
+            if (l.rfind("TI;SELL:2023;", 0) == 0 || l.rfind("TI;REWARD:2023;", 0) == 0 ||
+                l.rfind("TI;SKIPPED:unknown;", 0) == 0)
+                ++refs;
+        }
+        CHECK(refs == 3);
+    }
+}
+
 static void testTaxOverview() {
     SECTION("tax: FIFO across Alt and Neu, moving-average Neu basis, rewards at 0 (hand fixture)");
     {
@@ -5876,10 +5950,18 @@ static void testTradeRepublicStatement() {
             CHECK(rows.size() == 3 && rows[0].getTransactionData().transactionDate.tm_mday == 3 &&
                   rows[1].getTransactionData().transactionDate.tm_mon == 2);
         }
-        // Securities are not crypto: the tax overview leaves them out.
-        bool etfInTax = false;
-        for (const auto &l: Tax::compute(tm.getTransactions(), "")) etfInTax |= l.find("LU1681043599") != std::string::npos;
-        CHECK(!etfInTax);
+        // Securities are not crypto: no crypto line carries the ETF; its
+        // sale is a security disposal against the moving average
+        // (1030 / 2.05 per share).
+        bool etfInCrypto = false;
+        std::string sale;
+        for (const auto &l: Tax::compute(tm.getTransactions(), "")) {
+            if (l.find("LU1681043599") == std::string::npos) continue;
+            if (l.rfind("TSD;", 0) == 0) sale = l;
+            else if (l.rfind("TI;", 0) != 0 && l.rfind("TW;", 0) != 0) etfInCrypto = true;
+        }
+        CHECK(!etfInCrypto);
+        CHECK(sale.rfind("TSD;", 0) == 0 && sale.find(";LU1681043599;1;500;") != std::string::npos);
         CHECK(tm.importTradeRepublic(lines) == 0);
         CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 92.92, 1e-9);
     }
@@ -6154,6 +6236,7 @@ int main() {
     testStateV6();
     testNativeFx();
     testTaxOverview();
+    testTaxSecurities();
     testTradeRepublicStatement();
     testFire();
 

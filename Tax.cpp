@@ -15,6 +15,8 @@ namespace {
 // Neuvermögen begins on this day (KryptowährungsVO).
 constexpr long kNeuFromDay = 18687;   // 2021-03-01
 constexpr double kRate = 0.275;
+// Trade Republic withholds the Austrian KESt from this year on.
+constexpr int kWithheldFromYear = 2025;
 
 long epochDay(const std::tm &t) {
     // days_from_civil (Howard Hinnant)
@@ -35,11 +37,16 @@ std::string dayOf(const std::tm &t) {
 
 std::string num(double v) { return SheetSerde::formatDecimalSigned(v); }
 
-enum class Kind { Buy, Sell, Reward, TransferIn, TransferOut, SwapOut, SwapIn, Ignore, Skip };
+enum class Kind {
+    Buy, Sell, Reward, TransferIn, TransferOut, SwapOut, SwapIn, Ignore, Skip,
+    // securities (an ISIN) and the broker's cash income / tax rows
+    SecBuy, SecSell, Dividend, Interest, TaxPaid
+};
 
 //! One tax event of a row. A BlockPit swap row yields two (out + in).
 struct Event {
     Kind kind = Kind::Skip;
+    int id = 0;   // the row's transaction id (the drill-down lists)
     std::tm date{};
     long day = 0;
     long long minute = 0;
@@ -51,18 +58,38 @@ struct Event {
     std::string skipped;   // the row kind, for Kind::Skip
 };
 
-//! Fiat, or a security wallet (an ISIN): neither is crypto, the overview
-//! leaves them out.
-bool isFiat(const std::string &c) {
+bool isIsin(const std::string &c) {
     static const std::regex isin("^[A-Z]{2}[A-Z0-9]{9}[0-9]$");
-    return c.empty() || BaseTransaction::isFiatCurrency(c) || std::regex_match(c, isin);
+    return std::regex_match(c, isin);
+}
+
+//! Fiat, or a security wallet (an ISIN): neither is crypto, the crypto
+//! rules leave them out.
+bool isFiat(const std::string &c) {
+    return c.empty() || BaseTransaction::isFiatCurrency(c) || isIsin(c);
+}
+
+//! A fund (ETF) ISIN: Irish or Luxembourg domicile.
+bool isFundIsin(const std::string &c) {
+    return isIsin(c) && (c.rfind("IE", 0) == 0 || c.rfind("LU", 0) == 0);
 }
 
 //! A CDC row's amounts are in its native currency (kept in notes; a row
-//! converted at import reads "EUR (USD -12.5)").
+//! converted at import reads "EUR (USD -12.5)"). Notes that are no
+//! currency code (a manual row's note, a Curve category) mean EUR.
 std::string nativeCurrencyOf(const BaseTransaction &tx, const TransactionData &d) {
     (void) tx;
-    return d.notes.empty() ? "EUR" : d.notes.substr(0, d.notes.find(' '));
+    const std::string code = d.notes.substr(0, d.notes.find(' '));
+    const bool isCode = code.size() == 3 &&
+                        std::all_of(code.begin(), code.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+    return isCode ? code : "EUR";
+}
+
+//! The Trade Republic cash row kind ("Trade Republic Ertrag" -> "Ertrag").
+std::string brokerKindOf(const TransactionData &d, const std::string &typeString) {
+    static const std::string prefix = "Trade Republic ";
+    if (d.currencyType != "EUR" || typeString.rfind(prefix, 0) != 0) return {};
+    return typeString.substr(prefix.size());
 }
 
 std::vector<Event> eventsOf(const BaseTransaction &tx) {
@@ -77,6 +104,7 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
     const double toAmount = static_cast<double>(d.toAmount);
     const double native = std::fabs(static_cast<double>(d.nativeAmount));
     const std::string nativeCur = nativeCurrencyOf(tx, d);
+    e.id = d.transactionId;
 
     auto make = [&](Kind k, const std::string &c, double q, double v, const std::string &vc) {
         Event x = e;
@@ -93,6 +121,26 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
         x.skipped = why;
         return std::vector<Event>{x};
     };
+
+    if (isIsin(coin)) {
+        // A security: bought (a positive purchase), sold (a negative manual
+        // purchase or the broker's sale with its EUR proceeds).
+        switch (tx.getTransactionType()) {
+            case crypto_purchase:
+                if (amount > 0) return {make(Kind::SecBuy, coin, amount, native, nativeCur)};
+                if (amount < 0) return {make(Kind::SecSell, coin, -amount, native, nativeCur)};
+                return {};
+            case crypto_viban_exchange:
+                return {make(Kind::SecSell, coin, std::fabs(amount), to == "EUR" ? toAmount : native,
+                             to == "EUR" ? "EUR" : nativeCur)};
+            default:
+                return {};
+        }
+    }
+    const std::string broker = brokerKindOf(d, tx.getTransactionTypeString());
+    if (broker == "Ertrag") return {make(Kind::Dividend, "EUR", 0, amount, "EUR")};
+    if (broker == "Zinsen") return {make(Kind::Interest, "EUR", 0, amount, "EUR")};
+    if (broker == "Steuern") return {make(Kind::TaxPaid, "EUR", 0, -amount, "EUR")};
 
     switch (tx.getTransactionType()) {
         case crypto_purchase:
@@ -233,6 +281,17 @@ struct Year {
     int disposals = 0, rewards = 0;
 };
 
+//! A security position: the moving-average pool.
+struct Position {
+    double qty = 0, cost = 0;
+};
+
+//! The securities side of a year (KESt 27.5 % on all of it).
+struct SecYear {
+    double gains = 0, losses = 0, dividends = 0, interest = 0, withheld = 0;
+    int disposals = 0;
+};
+
 std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
     std::vector<Event> events;
     for (const auto &tx: rows) {
@@ -254,7 +313,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows) {
     std::set<std::string> out;
     for (const auto &e: allEvents(rows)) {
         const std::string day = dayOf(e.date);
-        if (e.kind == Kind::Buy || e.kind == Kind::Sell || (e.kind == Kind::TransferIn && !e.valueCur.empty())) {
+        if (e.kind == Kind::Buy || e.kind == Kind::Sell || e.kind == Kind::SecBuy || e.kind == Kind::SecSell ||
+            (e.kind == Kind::TransferIn && !e.valueCur.empty())) {
             if (e.valueCur != "EUR") out.insert("FX;" + e.valueCur + ";" + day);
         } else if (e.kind == Kind::TransferIn) {
             out.insert("PX;" + e.coin + ";" + day);
@@ -293,6 +353,27 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     std::map<std::string, int> skipped;
     std::map<std::string, double> uncovered;
     std::vector<std::string> disposals;
+    std::map<std::string, Position> positions;
+    std::map<int, SecYear> secYears;
+    std::vector<std::string> secDisposals;
+    // Drill-down: the rows behind each figure ("SELL:2024" -> ids).
+    std::map<std::string, std::vector<int>> ids;
+    auto note = [&ids](const std::string &ref, int id) {
+        auto &list = ids[ref];
+        if (list.empty() || list.back() != id) list.push_back(id);
+    };
+    // Funds held at a year's end before the broker withholds: their deemed
+    // distributions are not in the statement.
+    std::set<int> deemedYears;
+    int lastYear = 0;
+    auto closeYearsBefore = [&](int year) {
+        if (lastYear == 0) lastYear = year;
+        for (; lastYear < year; ++lastYear) {
+            if (lastYear >= kWithheldFromYear) continue;
+            for (const auto &[isin, p]: positions)
+                if (isFundIsin(isin) && p.qty > 1e-9) deemedYears.insert(lastYear);
+        }
+    };
     // Basis carried from a swap's out legs to its in legs (same minute).
     long long swapMinute = -1;
     double carried = 0;
@@ -302,6 +383,51 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
         const Event &e = events[i];
         const std::string day = dayOf(e.date);
         const int year = e.date.tm_year + 1900;
+        const std::string y4 = std::to_string(year);
+        closeYearsBefore(year);
+        if (e.kind == Kind::SecBuy || e.kind == Kind::SecSell || e.kind == Kind::Dividend ||
+            e.kind == Kind::Interest || e.kind == Kind::TaxPaid) {
+            SecYear &sy = secYears[year];
+            Position &p = positions[e.coin];
+            switch (e.kind) {
+                case Kind::SecBuy:
+                    p.qty += e.qty;
+                    p.cost += eur(e.value, e.valueCur, day);
+                    break;
+                case Kind::SecSell: {
+                    const double proceeds = eur(e.value, e.valueCur, day);
+                    const double sold = std::min(e.qty, std::max(0.0, p.qty));
+                    const double basis = p.qty > 0 ? p.cost * sold / p.qty : 0;
+                    p.cost -= basis;
+                    p.qty -= sold;
+                    if (p.qty <= 1e-9) p = Position{};
+                    if (e.qty - sold > 1e-9) uncovered[e.coin] += e.qty - sold;
+                    const double gain = proceeds - basis;
+                    if (gain >= 0) sy.gains += gain; else sy.losses += -gain;
+                    ++sy.disposals;
+                    secDisposals.push_back("TSD;" + day + ";" + e.coin + ";" + num(e.qty) + ";" + num(proceeds) +
+                                           ";" + num(basis) + ";" + num(gain));
+                    note("SSELL:" + y4, e.id);
+                    if (e.qty - sold > 1e-9) note("UNCOVERED:" + e.coin, e.id);
+                    break;
+                }
+                case Kind::Dividend:
+                    sy.dividends += e.value;
+                    note("DIV:" + y4, e.id);
+                    break;
+                case Kind::Interest:
+                    sy.interest += e.value;
+                    note("INT:" + y4, e.id);
+                    break;
+                case Kind::TaxPaid:
+                    sy.withheld += e.value;
+                    note("TAXPAID:" + y4, e.id);
+                    break;
+                default:
+                    break;
+            }
+            continue;
+        }
         Holding &h = holdings[e.coin];
         switch (e.kind) {
             case Kind::Buy:
@@ -310,6 +436,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
             case Kind::Reward:
                 acquire(h, e.day, e.qty, 0, false);
                 ++years[year].rewards;
+                note("REWARD:" + y4, e.id);
                 break;
             case Kind::TransferIn: {
                 double value = 0;
@@ -319,6 +446,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     auto it = price.find("PX;" + e.coin + ";" + day);
                     if (it == price.end()) {
                         missing.insert(e.coin + ";" + day);
+                        note("NOPRICE", e.id);
                     } else {
                         value = e.qty * it->second;
                     }
@@ -339,7 +467,10 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 }
                 const Consumed c = consume(h, e.qty);
                 carried += c.altCost + c.neuBasis;
-                if (c.uncovered > 0) uncovered[e.coin] += c.uncovered;
+                if (c.uncovered > 0) {
+                    uncovered[e.coin] += c.uncovered;
+                    note("UNCOVERED:" + e.coin, e.id);
+                }
                 break;
             }
             case Kind::SwapIn: {
@@ -356,6 +487,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 const Consumed c = consume(h, e.qty);
                 Year &y = years[year];
                 ++y.disposals;
+                note("SELL:" + y4, e.id);
                 if (c.altQty > 0) {
                     const double share = proceeds * c.altQty / e.qty;
                     y.taxFreeAlt += share;
@@ -370,16 +502,22 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     disposals.push_back("TD;" + day + ";" + e.coin + ";" + num(neuQty) + ";" + num(share) + ";" +
                                         num(c.neuBasis) + ";" + num(gain) + ";NEU");
                 }
-                if (c.uncovered > 0) uncovered[e.coin] += c.uncovered;
+                if (c.uncovered > 0) {
+                    uncovered[e.coin] += c.uncovered;
+                    note("UNCOVERED:" + e.coin, e.id);
+                }
                 break;
             }
             case Kind::Skip:
                 ++skipped[e.skipped];
+                note("SKIPPED:" + e.skipped, e.id);
                 break;
-            case Kind::Ignore:
+            default:
                 break;
         }
     }
+    // Funds still held run up to the year before the broker withholds.
+    if (lastYear != 0) closeYearsBefore(std::max(lastYear + 1, kWithheldFromYear));
 
     std::vector<std::string> out;
     for (const auto &[year, y]: years) {
@@ -389,9 +527,23 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                       std::to_string(y.disposals) + ";" + std::to_string(y.rewards));
     }
     out.insert(out.end(), disposals.begin(), disposals.end());
+    for (const auto &[year, sy]: secYears) {
+        const double net = sy.gains - sy.losses + sy.dividends + sy.interest;
+        out.push_back("TS;" + std::to_string(year) + ";" + num(sy.gains) + ";" + num(sy.losses) + ";" +
+                      num(sy.dividends) + ";" + num(sy.interest) + ";" + num(net) + ";" +
+                      num(std::max(0.0, net) * kRate) + ";" + num(sy.withheld) + ";" +
+                      (year >= kWithheldFromYear ? "WITHHELD" : "OWED") + ";" + std::to_string(sy.disposals));
+    }
+    out.insert(out.end(), secDisposals.begin(), secDisposals.end());
+    for (const int year: deemedYears) out.push_back("TW;DEEMED;" + std::to_string(year) + ";0");
     for (const auto &[coin, qty]: uncovered) out.push_back("TW;UNCOVERED;" + coin + ";" + num(qty));
     for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);
     for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));
+    for (const auto &[ref, list]: ids) {
+        std::string line = "TI;" + ref + ";";
+        for (size_t i = 0; i < list.size(); ++i) line += (i ? "," : "") + std::to_string(list[i]);
+        out.push_back(line);
+    }
     return out;
 }
 
