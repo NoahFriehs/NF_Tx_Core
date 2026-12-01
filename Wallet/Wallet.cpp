@@ -5,6 +5,7 @@
 #include <utility>
 #include <memory>
 #include <algorithm>
+#include <cmath>
 
 
 Wallet::Wallet() {
@@ -197,4 +198,26 @@ void Wallet::removeTransaction(BaseTransaction &transaction) {
 
 std::vector<LedgerDelta> Wallet::getLedger() const {
     return ledger;
+}
+
+bool Wallet::restoreLedger(std::vector<LedgerDelta> deltas) {
+    if (deltas.size() != transactions.size()) return false;
+    LedgerDelta sum;
+    for (const auto &delta: deltas) {
+        sum.balance += delta.balance;
+        sum.spent += delta.spent;
+        sum.bonus += delta.bonus;
+    }
+    // The saved totals were accumulated (and edited) in another order than
+    // this sum, so they agree up to rounding, never exactly.
+    auto close = [](long double a, long double b) {
+        const long double scale = std::max({1.0L, std::fabs(a), std::fabs(b)});
+        return std::fabs(a - b) <= 1e-9L * scale;
+    };
+    if (!close(sum.balance, balance) || !close(sum.spent, moneySpent) ||
+        !close(sum.bonus, bonusBalance)) {
+        return false;
+    }
+    ledger = std::move(deltas);
+    return true;
 }

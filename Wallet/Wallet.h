@@ -79,6 +79,12 @@ public:
     //! The applied deltas, parallel to getTransactions() (same order).
     std::vector<LedgerDelta> getLedger() const;
 
+    //! Installs a ledger rebuilt for a wallet restored from a save (the save
+    //! carries no ledger). Accepted only when it is parallel to the
+    //! transactions and its deltas sum back to the restored totals;
+    //! otherwise the wallet keeps no ledger and false is returned.
+    bool restoreLedger(std::vector<LedgerDelta> deltas);
+
     //! Return WalletData
     std::unique_ptr<WalletData> getWalletData() const;
 

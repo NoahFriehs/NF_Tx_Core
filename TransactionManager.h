@@ -377,6 +377,13 @@ private:
     //! Add the transactions to the wallets
     void addTransactionsToWallets();
 
+    //! A save stores the wallets' rows and totals but not their ledgers:
+    //! rebuild each one from the apply path every stored row went through
+    //! (the wallet side, the row's kind and its copies in other wallets
+    //! decide). A wallet whose rebuilt deltas do not sum to its saved
+    //! totals is left without a ledger and logged.
+    void rebuildLedgers();
+
     //! Add a vibian purchase to the wallets (Crypto)
     void vibianPurchase(BaseTransaction &transaction);
 

@@ -448,6 +448,99 @@ void TransactionManager::vibianPurchase(BaseTransaction &tx) {
     wallet->addTransaction(tx);
 }
 
+void TransactionManager::rebuildLedgers() {
+    auto add = [](const BaseTransaction &tx) -> LedgerDelta {
+        if (tx.isExcludedFromTotals()) return {};
+        return {tx.getAmount(), tx.getNativeAmount(), tx.getAmountBonus()};
+    };
+    auto withdraw = [](const BaseTransaction &tx) -> LedgerDelta {
+        return {-tx.getAmount(), -tx.getNativeAmount(), 0.0L};
+    };
+    auto addTo = [](const BaseTransaction &tx) -> LedgerDelta {
+        return {tx.getToAmount(), tx.getNativeAmount(), tx.getAmountBonus()};
+    };
+
+    // The inner copies of every row id: a BlockPit trade's fiat side, a
+    // swap's debit and a fee settled in a third token are stored copies of
+    // ONE row, and the copy in the row's own wallet tells which one a copy is.
+    struct Copy {
+        std::string walletCurrency;
+        long double amount;
+    };
+    std::unordered_map<int, std::vector<Copy>> innerCopies;
+    for (const auto &[currency, wallet]: wallets) {
+        for (const auto &tx: wallet.getTransactions()) {
+            innerCopies[tx.getTransactionId()].push_back({currency, tx.getAmount()});
+        }
+    }
+    auto copyIn = [&](int id, const std::string &walletCurrency) -> const Copy * {
+        auto it = innerCopies.find(id);
+        if (it == innerCopies.end()) return nullptr;
+        for (const auto &copy: it->second) {
+            if (copy.walletCurrency == walletCurrency) return &copy;
+        }
+        return nullptr;
+    };
+
+    auto innerDelta = [&](const BaseTransaction &tx, const std::string &c) -> LedgerDelta {
+        const std::string &currency = tx.getCurrencyType();
+        switch (tx.getTransactionType()) {
+            case viban_purchase:
+                if (currency != c && tx.getToCurrencyType() == c) return addTo(tx);
+                return add(tx);
+            case crypto_viban_exchange:
+                return currency == c ? withdraw(tx) : add(tx);
+            case dust_conversion_debited:
+                return withdraw(tx);
+            case crypto_purchase:
+                if (currency != c) {
+                    // The fiat side of a BlockPit trade: a purchase (crypto
+                    // copy credited) spent the fiat, a sale received it.
+                    const Copy *crypto = copyIn(tx.getTransactionId(), currency);
+                    return crypto == nullptr || crypto->amount >= 0 ? withdraw(tx) : add(tx);
+                }
+                break;
+            default:
+                break;
+        }
+        // A fee settled in a third token: its copy is booked on that token's
+        // wallet with the token as its currency and no other leg (the save
+        // drops the fee asset, so the copy in another wallet identifies it).
+        if (currency == c && tx.getToAmount() == 0.0L &&
+            tx.getNativeAmount() == 0.0L && tx.getAmount() > 0.0L) {
+            auto it = innerCopies.find(tx.getTransactionId());
+            if (it != innerCopies.end()) {
+                for (const auto &copy: it->second) {
+                    if (copy.walletCurrency != c) return withdraw(tx);
+                }
+            }
+        }
+        return add(tx);
+    };
+
+    auto rebuild = [](std::map<std::string, Wallet> &target, const char *kind,
+                      const std::function<LedgerDelta(const BaseTransaction &,
+                                                      const std::string &)> &deltaOf) {
+        for (auto &[key, wallet]: target) {
+            const auto txs = wallet.getTransactions();
+            if (txs.empty()) continue;   // totals without rows: nothing to replay
+            std::vector<LedgerDelta> deltas;
+            deltas.reserve(txs.size());
+            for (const auto &tx: txs) deltas.push_back(deltaOf(tx, wallet.getCurrencyType()));
+            if (!wallet.restoreLedger(std::move(deltas))) {
+                FileLog::w("TransactionManager",
+                           std::string("Ledger rebuild does not match the saved totals of ") +
+                                   kind + " wallet " + key + "; its series stay empty");
+            }
+        }
+    };
+    rebuild(wallets, "inner", innerDelta);
+    rebuild(outWallets, "outside",
+            [&](const BaseTransaction &tx, const std::string &) { return withdraw(tx); });
+    rebuild(cardWallets, "card",
+            [&](const BaseTransaction &tx, const std::string &) { return add(tx); });
+}
+
 void TransactionManager::removeEmptyWallets() {
     // A wallet whose own transaction list is empty is only removable when
     // no stored transaction references its id - transactions may carry a
@@ -1325,6 +1418,8 @@ void TransactionManager::loadData(const std::string &dirPath) {
     registerAppendKeys(false, transactions);
     registerAppendKeys(true, cardTransactions);
 
+    rebuildLedgers();
+
     FileLog::i("TransactionManager", "Finished loading data");
 }
 
@@ -1420,6 +1515,7 @@ void TransactionManager::setWalletData(const std::vector<WalletData> &_wallets) 
         auto txs = wallet.getTransactions();
         transactions.insert(transactions.end(), txs.begin(), txs.end());
     }
+    rebuildLedgers();
 }
 
 void TransactionManager::setCardWalletData(const std::vector<WalletData> &_cardWallets) {
@@ -1432,6 +1528,7 @@ void TransactionManager::setCardWalletData(const std::vector<WalletData> &_cardW
         auto txs = wallet.getTransactions();
         cardTransactions.insert(cardTransactions.end(), txs.begin(), txs.end());
     }
+    rebuildLedgers();
 }
 
 void TransactionManager::setTransactionData(const std::vector<TransactionData> &txData) {

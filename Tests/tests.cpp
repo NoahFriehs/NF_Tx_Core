@@ -5080,6 +5080,93 @@ static void testManualEntry() {
     }
 }
 
+// A save carries no wallet ledgers: the load rebuilds them from each stored
+// row's apply path, and the rebuilt ledgers must equal what the live import
+// booked (else every per-wallet series is empty after a plain load).
+static void checkLedgersSurviveLoad(TransactionManager &tm, const char *name) {
+    const std::string dir = (std::filesystem::temp_directory_path() /
+                             "nf_tx_core_ledger_rebuild" / name).string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(tm.saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+
+    auto compare = [](const std::map<std::string, Wallet> &live,
+                      const std::map<std::string, Wallet> &restored) {
+        CHECK(live.size() == restored.size());
+        for (const auto &[key, wallet]: live) {
+            auto it = restored.find(key);
+            CHECK(it != restored.end());
+            if (it == restored.end()) continue;
+            const auto want = wallet.getLedger();
+            const auto got = it->second.getLedger();
+            CHECK(want.size() == wallet.getTransactions().size());
+            CHECK(got.size() == want.size());
+            if (got.size() != want.size()) continue;
+            size_t differing = 0;   // one check per wallet, not per row
+            for (size_t i = 0; i < want.size(); ++i) {
+                if (std::fabs(got[i].balance - want[i].balance) > 1e-12L ||
+                    std::fabs(got[i].spent - want[i].spent) > 1e-9L ||
+                    std::fabs(got[i].bonus - want[i].bonus) > 1e-12L) {
+                    ++differing;
+                }
+            }
+            CHECK(differing == 0);
+        }
+    };
+    compare(tm.getWallets(), loaded.getWallets());
+    compare(tm.getOutWallets(), loaded.getOutWallets());
+    compare(tm.getCardWallets(), loaded.getCardWallets());
+    CHECK(!loaded.getDailyWalletSeries().empty() || tm.getDailyWalletSeries().empty());
+    CHECK(loaded.getDailyWalletSeries() == tm.getDailyWalletSeries());
+    std::filesystem::remove_all(dir);
+}
+
+static void testLedgerRebuildOnLoad() {
+    SECTION("load: wallet ledgers are rebuilt from the saved rows (CDC)");
+    {
+        auto lines = loadFixture("cdc_crypto.csv");
+        lines.push_back("2023-07-01 10:00:00,BTC -> EUR,BTC,-0.1,EUR,300,USD,320,320,crypto_viban_exchange,");
+        lines.push_back(cdcLine("2023-07-02 10:00:00", "DOGE", "-5", "1", "dust_conversion_debited"));
+        lines.push_back(cdcLine("2023-07-02 10:00:01", "CRO", "3", "1", "dust_conversion_credited"));
+        lines.push_back(cdcLine("2023-07-03 10:00:00", "ETH", "0.5", "900", "crypto_deposit"));
+        auto tm = buildTmFromCdcLines(lines);
+        CHECK(tm->getWallets().count("EUR") == 1);
+        checkLedgersSurviveLoad(*tm, "cdc");
+    }
+
+    SECTION("load: wallet ledgers are rebuilt from the saved rows (BlockPit)");
+    {
+        auto lines = loadFixture("blockpit_export.csv");
+        lines.push_back(bpLine("01.11.2026 10:00:00", "Bitpanda", "Trade", "BTC", "0.002", "EUR", "120"));
+        lines.push_back(bpLine("02.11.2026 10:00:00", "Kraken", "Trade", "EUR", "50", "ETH", "0.02",
+                               "KFEE", "300"));
+        lines.push_back(bpLine("03.11.2026 10:00:00", "Kraken", "Trade", "ETH", "0.01", "SOL", "0.3",
+                               "SOL", "0.001"));
+        auto tm = buildTmFromBlockPitLines(lines);
+        checkLedgersSurviveLoad(*tm, "blockpit");
+    }
+
+    SECTION("load: wallet ledgers are rebuilt from the saved rows (10k CDC rows)");
+    {
+        auto tm = buildTmFromCdcLines(loadFixture("blockpit_10k.csv"));
+        checkLedgersSurviveLoad(*tm, "cdc10k");
+    }
+
+    SECTION("load: wallet ledgers are rebuilt from the saved rows (card)");
+    {
+        auto lines = loadFixture("curve_card.csv");
+        TransactionParser parser(lines);
+        parser.parseFromCsv(Mode::CurveCard);
+        TransactionManager tm;
+        tm.setTransactions(parser.getTransactions(), Mode::CurveCard);
+        tm.processTransactions();
+        CHECK(!tm.getCardWallets().empty());
+        checkLedgersSurviveLoad(tm, "card");
+    }
+}
+
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
 
@@ -5144,6 +5231,7 @@ int main() {
     testWatchlist();
     testWrapUpCrypto();
     testCurveTwelveColumns();
+    testLedgerRebuildOnLoad();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");
