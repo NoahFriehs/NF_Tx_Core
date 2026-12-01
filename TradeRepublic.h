@@ -33,6 +33,9 @@ struct Trade {
     double quantity = 0;
 };
 
+//! True when [description] carries an ISIN (a trade the parser may have missed).
+bool mentionsIsin(const std::string &description);
+
 //! True when [lines] start like a Trade Republic statement.
 bool looksLikeStatement(const std::vector<std::string> &lines);
 

@@ -5526,6 +5526,15 @@ static void testTradeRepublicStatement() {
         CHECK(t.buy && t.isin == "LU1681043599" && t.quantity == 2.0);
         CHECK(t.name == "Amundi Index Solutions - Amundi MSCI World UCITS ETF - EUR (C)");
         CHECK(!TrStatement::parseTrade("Private Markets Kauforder", t));
+        // German grouping: the dot is the thousands separator.
+        CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 1.234,5", t));
+        CHECK(t.quantity == 1234.5);
+        CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 0,25", t));
+        CHECK(t.quantity == 0.25);
+        CHECK(TrStatement::parseTrade("Buy trade IE00B4L5Y983 iShares Core MSCI World, quantity: 1,234.5", t));
+        CHECK(t.quantity == 1234.5);
+        CHECK(TrStatement::mentionsIsin("Saveback IE00B4L5Y983 iShares Core MSCI World"));
+        CHECK(!TrStatement::mentionsIsin("Private Markets Kauforder"));
         CHECK(TrStatement::cryptoSymbolOf("XF000BTC0017") == "BTC");
         CHECK(TrStatement::cryptoSymbolOf("LU1681043599").empty());
     }

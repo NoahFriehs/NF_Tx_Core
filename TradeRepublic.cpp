@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <map>
+#include <algorithm>
 #include <regex>
 
 namespace {
@@ -153,13 +154,26 @@ bool parseTrade(const std::string &description, Trade &out) {
     out.isin = m[2];
     out.name = m[3];
     std::string q = m[5];
-    if (q.find(',') != std::string::npos && q.find('.') == std::string::npos) q[q.find(',')] = '.';
+    // The separator that comes last is the decimal point ("1.234,5" German,
+    // "1,234.5" English); the other one only groups thousands.
+    const size_t comma = q.rfind(','), dot = q.rfind('.');
+    if (comma != std::string::npos && (dot == std::string::npos || comma > dot)) {
+        q.erase(std::remove(q.begin(), q.end(), '.'), q.end());
+        q[q.find(',')] = '.';
+    } else if (comma != std::string::npos) {
+        q.erase(std::remove(q.begin(), q.end(), ','), q.end());
+    }
     try {
         out.quantity = std::stod(q);
     } catch (...) {
         return false;
     }
     return out.quantity > 0;
+}
+
+bool mentionsIsin(const std::string &description) {
+    static const std::regex isin("(^| )[A-Z]{2}[A-Z0-9]{9}[0-9]( |,|$)");
+    return std::regex_search(description, isin);
 }
 
 std::string cryptoSymbolOf(const std::string &isin) {

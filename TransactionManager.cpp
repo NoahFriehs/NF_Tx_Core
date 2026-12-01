@@ -763,7 +763,14 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         }
 
         TrStatement::Trade trade;
-        if (row.type != "Handel" || !TrStatement::parseTrade(row.description, trade)) continue;
+        if (row.type != "Handel" || !TrStatement::parseTrade(row.description, trade)) {
+            // Only the cash leg was booked: name the row, so a missing
+            // position can be traced to the statement line that carried it.
+            if (row.type != "Ertrag" && row.type != "Steuern" && TrStatement::mentionsIsin(row.description))
+                FileLog::w("TransactionManager", "Trade Republic row with an ISIN booked as cash only: " +
+                                                 row.type + " | " + row.description.substr(0, 120));
+            continue;
+        }
         const double value = std::fabs(row.amount);
         // A coin books into its coin wallet, a security into a wallet of its
         // ISIN: every trade keeps its own date (the charts and returns read
