@@ -98,7 +98,8 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
 //! payments suffice) or any other interval of 10-120 days (DAYS) - with
 //! every gap inside that window except one per four payments. Three
 //! payments must also agree on the amount (within 25 % of the median);
-//! from four on a varying amount is flagged, not rejected. Still active =
+//! from four on a varying amount is flagged, not rejected, and its
+//! typicalEur is the average (a steady one shows the median). Still active =
 //! the next payment at most one interval overdue, judged as of the earlier
 //! of [todayEpochDay] and the last payment in [rows]. Largest monthly cost
 //! first:

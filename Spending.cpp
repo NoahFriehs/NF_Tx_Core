@@ -501,6 +501,14 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             verdict(std::to_string(offAmounts) + " amount(s) more than 25 % off " + money(typical));
             continue;
         }
+        // A steady payment shows its regular charge; a varying one the
+        // average, which is what it costs over time.
+        double shown = typical;
+        if (variable) {
+            double sum = 0;
+            for (double a: amounts) sum += a;
+            shown = sum / static_cast<double>(amounts.size());
+        }
         const long long last = list.back()->epochDay;
         long long next = last + static_cast<long long>(std::llround(cadence->nominal));
         if (cadence != &custom && cadence->nominal > 8) {
@@ -525,9 +533,9 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         }
         verdict(std::string("RECURRING ") + cadence->name + (variable ? ", variable amount" : ""));
         const SpendRow &first = *list.front();
-        hits.push_back({typical * cadence->perMonth,
+        hits.push_back({shown * cadence->perMonth,
                         "REC;" + SheetSerde::escapeField(displayMerchant(first.merchant)) + ";" +
-                                spendCategoryToken(categoryOf(first, overrides)) + ";" + money(typical) +
+                                spendCategoryToken(categoryOf(first, overrides)) + ";" + money(shown) +
                                 ";" + cadence->name + ";" + isoDate(last) + ";" + isoDate(next) + ";" +
                                 std::to_string(list.size()) + ";" +
                                 std::to_string(std::llround(cadence->nominal)) + ";" + (variable ? "1" : "0")});

@@ -4753,6 +4753,8 @@ static void testSpending() {
         CHECK(deliveries.size() == 1);
         CHECK(deliveries.size() == 1 && deliveries[0].find(";DAYS;") != std::string::npos &&
               deliveries[0].substr(deliveries[0].size() - 5) == ";42;1");
+        // The varying basket shows its average (787 / 11), not the median 64.2.
+        CHECK(deliveries.size() == 1 && deliveries[0].find(";71.55;DAYS;") != std::string::npos);
         CHECK(rec.size() == 4);
         CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4;30;0");
         CHECK(rec[1] == "REC;Gym Club;ENTERTAINMENT;9.9;WEEKLY;2026-05-22;2026-05-29;4;7;0");
