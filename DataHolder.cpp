@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <set>
+#include <sstream>
 
 #include "ExportCsv.h"
 #include "Fire.h"
@@ -275,6 +276,26 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         std::vector<std::string> out;
         for (SpendCategory c: allSpendCategories()) out.emplace_back(spendCategoryToken(c));
         return out;
+    }
+    if (head == "SPENTBY" || head == "SPENTBYSUB") {
+        // "SPENTBY;<cur|cur>" daily, "SPENTBYSUB;<windowSeconds>;<cur|cur>" per slot.
+        int window = 0;
+        std::string list = arg;
+        if (head == "SPENTBYSUB") {
+            const size_t cut = arg.find(';');
+            if (cut == std::string::npos) return {};
+            try {
+                window = std::stoi(arg.substr(0, cut));
+            } catch (...) {
+                return {};
+            }
+            if (window <= 0) return {};
+            list = arg.substr(cut + 1);
+        }
+        std::set<std::string> currencies;
+        std::stringstream ss(list);
+        for (std::string c; std::getline(ss, c, '|');) if (!c.empty()) currencies.insert(c);
+        return transactionManager->getSpentSeriesOf(currencies, window);
     }
     if (head == "TAXNEEDS") return Tax::needs(transactionManager->getTransactions());
     if (head == "TAX") return Tax::compute(transactionManager->getTransactions(), arg);

@@ -237,6 +237,14 @@ public:
             int windowSeconds, long long fromEpoch = 0) const;
 
     //!
+    //! Money spent of only the wallets of [currencies] (a part of the
+    //! portfolio: crypto, securities): "YYYY-MM-DD;v" per day with a flow
+    //! ([windowSeconds] = 0), else "YYYY-MM-DD HH:MM;v" per fixed slot -
+    //! the same accounting as the two total series above.
+    std::vector<std::string> getSpentSeriesOf(const std::set<std::string> &currencies,
+                                              int windowSeconds = 0) const;
+
+    //!
     //! Per-wallet series in UNPRICED token amounts (the windowed sibling of
     //! getDailyWalletSeries - buffer-inclusive scope, EUR line included):
     //! one line per (wallet, changed slot), oldest first:

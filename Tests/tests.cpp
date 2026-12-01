@@ -5596,6 +5596,38 @@ static void testTradeRepublicStatement() {
         CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 92.92, 1e-9);
     }
 
+    SECTION("spent by part: a currency subset's own spent, daily and per slot");
+    {
+        const auto lines = loadFixture("tr_statement.txt");
+        auto tm = std::make_unique<TransactionManager>();
+        CHECK(tm->importTradeRepublic(lines) == 12);
+        auto sumOf = [](const std::vector<std::string> &rows) {
+            double sum = 0;
+            for (const auto &r: rows) sum += std::stod(r.substr(r.rfind(';') + 1));
+            return sum;
+        };
+        const auto crypto = tm->getSpentSeriesOf({"BTC"});
+        CHECK(crypto.size() == 1 && crypto[0] == "2025-02-06;90.000000");
+        // The ETF: 1000 + 30 bought, 500 sold -> 530, one line per trade day.
+        const auto etf = tm->getSpentSeriesOf({"LU1681043599"});
+        CHECK(etf.size() == 3);
+        CHECK_NEAR(sumOf(etf), 530.0, 1e-9);
+        // The parts add up to the wallets' own spent (the EUR buffer is never a part).
+        CHECK_NEAR(sumOf(tm->getSpentSeriesOf({"BTC", "LU1681043599"})), 620.0, 1e-9);
+        CHECK(tm->getSpentSeriesOf({"DOGE"}).empty());
+        const auto slots = tm->getSpentSeriesOf({"BTC"}, 3600);
+        CHECK(slots.size() == 1 && slots[0].rfind("2025-02-06 ", 0) == 0);
+
+        auto &dh = DataHolder::GetInstance();
+        dh.SetTransactionManager(std::move(tm));
+        CHECK(dh.query("SPENTBY;BTC") == crypto);
+        CHECK(dh.query("SPENTBY;BTC|LU1681043599").size() == 4);
+        CHECK(dh.query("SPENTBYSUB;3600;BTC") == slots);
+        CHECK(dh.query("SPENTBYSUB;x;BTC").empty());
+        CHECK(dh.query("SPENTBYSUB;BTC").empty());
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+    }
+
     SECTION("trade republic: private-market orders become the buy of the asset sold later");
     {
         const auto lines = loadFixture("tr_private_markets.txt");

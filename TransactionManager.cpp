@@ -1032,9 +1032,10 @@ std::string windowKey(const std::tm &date, int windowSeconds) {
 std::map<std::string, DayState> buildWindowState(
         const std::map<std::string, Wallet> &wallets,
         const std::function<std::string(const std::tm &)> &keyFn,
-        bool includeEur = false) {
+        bool includeEur = false, const std::set<std::string> *only = nullptr) {
     std::map<std::string, DayState> days;
     for (const auto &entry: wallets) {
+        if (only && only->count(entry.first) == 0) continue;
         // The default keeps the pinned inner-wallet scope (the fiat buffer
         // excluded); only the per-wallet family opts the buffer in.
         if (entry.first == "EUR" && !includeEur) continue;
@@ -1069,16 +1070,17 @@ std::map<std::string, DayState> buildWindowState(
 }
 
 std::map<std::string, DayState> buildDailyState(
-        const std::map<std::string, Wallet> &wallets, bool includeEur = false) {
-    return buildWindowState(wallets, &dayKey, includeEur);
+        const std::map<std::string, Wallet> &wallets, bool includeEur = false,
+        const std::set<std::string> *only = nullptr) {
+    return buildWindowState(wallets, &dayKey, includeEur, only);
 }
 
 std::map<std::string, DayState> buildWindowState(
         const std::map<std::string, Wallet> &wallets, int windowSeconds,
-        bool includeEur = false) {
+        bool includeEur = false, const std::set<std::string> *only = nullptr) {
     return buildWindowState(wallets,
                             [windowSeconds](const std::tm &d) { return windowKey(d, windowSeconds); },
-                            includeEur);
+                            includeEur, only);
 }
 
 //! Epoch seconds of a "YYYY-MM-DD HH:MM" window key (UTC parts).
@@ -1150,6 +1152,19 @@ std::vector<std::string> TransactionManager::getDailyWalletSeries() const {
                             + dailyValue(static_cast<double>(runningBalance[cur])) + ";"
                             + dailyValue(static_cast<double>(runningBonus[cur])));
         }
+    }
+    return rows;
+}
+
+std::vector<std::string> TransactionManager::getSpentSeriesOf(
+        const std::set<std::string> &currencies, int windowSeconds) const {
+    if (windowSeconds < 0) return {};
+    const auto keys = windowSeconds == 0 ? buildDailyState(wallets, false, &currencies)
+                                         : buildWindowState(wallets, windowSeconds, false, &currencies);
+    std::vector<std::string> rows;
+    for (const auto &pair: keys) {
+        if (pair.second.spentFlow == 0.0L) continue; // no change
+        rows.push_back(pair.first + ";" + dailyValue(static_cast<double>(pair.second.spentFlow)));
     }
     return rows;
 }
