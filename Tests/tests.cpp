@@ -4854,6 +4854,26 @@ static void testSpending() {
     }
 }
 
+static void testWatchlist() {
+    SECTION("watchlist: the W kind (validated upsert, delete, saved with the sheet)");
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("W;w1;BTC;2026-01-15"));
+    CHECK(sheet.setLine("W;w2;EUNL.DE;2026-02-01"));
+    CHECK(!sheet.setLine("W;w3;btc;2026-01-15"));         // lower case
+    CHECK(!sheet.setLine("W;w3;BTC;2026-02-30"));         // no such day
+    CHECK(!sheet.setLine("W;w3;BTC"));                    // short
+    CHECK(!sheet.setLine("W;w3;TOOLONGSYMBOL12345;2026-01-01"));
+    CHECK(sheet.setLine("W;w1;ETH;2026-03-01"));          // upsert by id
+    const std::tm now = SheetSerde::todayWallClock();
+    CHECK((sheet.listLines("W", now) == std::vector<std::string>{"W;w1;ETH;2026-03-01", "W;w2;EUNL.DE;2026-02-01"}));
+    BalanceSheet copy;
+    CHECK(copy.parse(sheet.serialize(now)) == 0);
+    CHECK(copy.getWatchlist().size() == 2 && copy.getWatchlist()[1].symbol == "EUNL.DE");
+    CHECK(sheet.deleteEntry("Ww1"));
+    CHECK(!sheet.deleteEntry("Ww1"));
+    CHECK(sheet.getWatchlist().size() == 1);
+}
+
 static void testLoadKeepsEachRowOnce() {
     SECTION("load: a row stored in two wallets is listed once, as parsed");
     const std::string dir =
@@ -5070,6 +5090,7 @@ int main() {
     testManualEntry();
     testLoadKeepsEachRowOnce();
     testSpending();
+    testWatchlist();
     testCurveTwelveColumns();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,

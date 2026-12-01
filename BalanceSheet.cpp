@@ -469,6 +469,25 @@ std::string BalanceSheet::overrideLine(const CategoryOverride &o) {
            spendCategoryToken(o.category);
 }
 
+bool BalanceSheet::parseWatchLine(const std::string &line, std::string &outId, WatchItem &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "W") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    if (!validStockSymbol(f[2])) return false;
+    int y, m, d;
+    if (!SheetSerde::parseDate(f[3], y, m, d)) return false;
+    out = WatchItem();
+    out.id = outId;
+    out.symbol = f[2];
+    out.added = f[3];
+    return true;
+}
+
+std::string BalanceSheet::watchLine(const WatchItem &w) {
+    return "W;" + w.id + ";" + w.symbol + ";" + w.added;
+}
+
 std::string BalanceSheet::budgetLine(const Budget &b) {
     return "BG;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
            SheetSerde::formatDecimal(b.limitEur);
@@ -762,6 +781,22 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
+    if (kind == "W") {
+        std::string id;
+        WatchItem w;
+        if (!parseWatchLine(line, id, w)) {
+            FileLog::w("BalanceSheet", "setLine rejected a watchlist line");
+            return false;
+        }
+        auto it = std::find_if(watchlist_.begin(), watchlist_.end(),
+                               [&](const WatchItem &x) { return x.id == id; });
+        if (it != watchlist_.end()) {
+            *it = w;
+        } else {
+            watchlist_.push_back(w);
+        }
+        return true;
+    }
     if (kind == "T") {
         std::string id;
         ManualTx tx;
@@ -851,6 +886,13 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const ManualTx &t) { return t.id == id; });
         if (it == manualTxs_.end()) return false;
         manualTxs_.erase(it);
+        return true;
+    }
+    if (kindId[0] == 'W') {
+        auto it = std::find_if(watchlist_.begin(), watchlist_.end(),
+                               [&](const WatchItem &w) { return w.id == id; });
+        if (it == watchlist_.end()) return false;
+        watchlist_.erase(it);
         return true;
     }
     return false;
@@ -1035,6 +1077,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &o: overrides_) lines.push_back(overrideLine(o));
     } else if (kind == "BG") {
         for (const auto &b: budgets_) lines.push_back(budgetLine(b));
+    } else if (kind == "W") {
+        for (const auto &w: watchlist_) lines.push_back(watchLine(w));
     } else if (kind == "T") {
         lines.reserve(manualTxs_.size());
         for (const auto &t: manualTxs_) lines.push_back(lineOf(t));
@@ -1079,6 +1123,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
         if (!text.empty()) text += '\n';
         text += budgetLine(b);
     }
+    for (const auto &w: watchlist_) {
+        if (!text.empty()) text += '\n';
+        text += watchLine(w);
+    }
     for (const auto &[key, level]: budgetLatches_) {
         if (!text.empty()) text += '\n';
         text += "BX;" + key + ";" + std::to_string(level);
@@ -1121,6 +1169,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::vector<CategoryOverride> nextOverrides;
     std::vector<Budget> nextBudgets;
     std::map<std::string, int> nextBudgetLatches;
+    std::vector<WatchItem> nextWatchlist;
     if (!text.empty()) {
         std::size_t start = 0;
         while (start <= text.size()) {
@@ -1196,6 +1245,16 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "W") {
+                std::string id;
+                WatchItem w;
+                if (parseWatchLine(line, id, w)) {
+                    nextWatchlist.push_back(w);
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "T") {
                 std::string id;
                 ManualTx tx;
@@ -1236,6 +1295,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     overrides_ = std::move(nextOverrides);
     budgets_ = std::move(nextBudgets);
     budgetLatches_ = std::move(nextBudgetLatches);
+    watchlist_ = std::move(nextWatchlist);
     return rejected;
 }
 

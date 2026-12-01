@@ -123,6 +123,17 @@ struct CategoryOverride {
     SpendCategory category = SpendCategory::Other;
 };
 
+//! One watched coin or ticker (the watchlist collection): followed, not held.
+struct WatchItem {
+    //! App-generated id (a UUID), the upsert/delete key.
+    std::string id;
+    //! A crypto symbol ("BTC") or a market ticker ("EUNL.DE"): 1..16 chars
+    //! of [A-Z0-9.^=-] (the stock-symbol rule).
+    std::string symbol;
+    //! The day it was added (YYYY-MM-DD) - the "since added" reference.
+    std::string added;
+};
+
 //! A monthly spending limit for one category (the budget collection).
 struct Budget {
     //! App-generated id (a UUID), the upsert/delete key.
@@ -315,6 +326,9 @@ public:
     const std::vector<CategoryOverride> &getCategoryOverrides() const { return overrides_; }
     std::map<std::string, SpendCategory> overrideMap() const;
 
+    //! The watchlist (active; input order).
+    const std::vector<WatchItem> &getWatchlist() const { return watchlist_; }
+
     //! The budget collection (active; input order).
     const std::vector<Budget> &getBudgets() const { return budgets_; }
 
@@ -461,8 +475,10 @@ public:
     //!   category one of the Spending tokens)
     //! The budget line (kind "BG"):
     //!   BG;<id>;<category>;<limitEur>   (limit decimal > 0)
+    //! The watchlist line (kind "W"):
+    //!   W;<id>;<symbol>;<added YYYY-MM-DD>
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S", "T", "CM" and "BG" ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
+    //! "L", "A", "G", "AL", "S", "T", "CM", "BG" and "W" ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
     //! returns false.
@@ -548,9 +564,11 @@ private:
     static bool parseOverrideLine(const std::string &line, std::string &outId,
                                   CategoryOverride &out);
     static bool parseBudgetLine(const std::string &line, std::string &outId, Budget &out);
+    static bool parseWatchLine(const std::string &line, std::string &outId, WatchItem &out);
     static bool parseBudgetLatchLine(const std::string &line, std::string &outKey, int &outLevel);
     static std::string overrideLine(const CategoryOverride &o);
     static std::string budgetLine(const Budget &b);
+    static std::string watchLine(const WatchItem &w);
     //! Parse + validate one manual transaction (the "T" kind).
     static bool parseManualLine(const std::string &line, std::string &outId,
                                 ManualTx &out);
@@ -572,6 +590,7 @@ private:
     std::vector<ManualTx> manualTxs_;
     std::vector<CategoryOverride> overrides_;
     std::vector<Budget> budgets_;
+    std::vector<WatchItem> watchlist_;
     std::map<std::string, int> budgetLatches_;
     std::map<std::string, double> stockPrices_;
 };
