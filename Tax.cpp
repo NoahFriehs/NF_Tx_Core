@@ -1,0 +1,391 @@
+#include "Tax.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <deque>
+#include <map>
+#include <set>
+
+#include "BalanceSheet.h"
+
+namespace {
+
+// Neuvermögen begins on this day (KryptowährungsVO).
+constexpr long kNeuFromDay = 18687;   // 2021-03-01
+constexpr double kRate = 0.275;
+
+long epochDay(const std::tm &t) {
+    // days_from_civil (Howard Hinnant)
+    int y = t.tm_year + 1900;
+    const unsigned m = static_cast<unsigned>(t.tm_mon + 1);
+    const unsigned d = static_cast<unsigned>(t.tm_mday);
+    y -= m <= 2;
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return static_cast<long>(era) * 146097 + static_cast<long>(doe) - 719468;
+}
+
+std::string dayOf(const std::tm &t) {
+    return SheetSerde::formatDate(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+}
+
+std::string num(double v) { return SheetSerde::formatDecimalSigned(v); }
+
+enum class Kind { Buy, Sell, Reward, TransferIn, TransferOut, SwapOut, SwapIn, Ignore, Skip };
+
+//! One tax event of a row. A BlockPit swap row yields two (out + in).
+struct Event {
+    Kind kind = Kind::Skip;
+    std::tm date{};
+    long day = 0;
+    long long minute = 0;
+    std::string coin;
+    double qty = 0;
+    //! The value side: EUR after pricing; [valueCur] empty = none carried.
+    double value = 0;
+    std::string valueCur;
+    std::string skipped;   // the row kind, for Kind::Skip
+};
+
+bool isFiat(const std::string &c) { return c.empty() || BaseTransaction::isFiatCurrency(c); }
+
+//! A CDC row's amounts are in its native currency (kept in notes).
+std::string nativeCurrencyOf(const BaseTransaction &tx, const TransactionData &d) {
+    (void) tx;
+    return d.notes.empty() ? "EUR" : d.notes;
+}
+
+std::vector<Event> eventsOf(const BaseTransaction &tx) {
+    const TransactionData d = tx.getTransactionData();
+    Event e;
+    e.date = d.transactionDate;
+    e.day = epochDay(d.transactionDate);
+    e.minute = static_cast<long long>(e.day) * 1440 + d.transactionDate.tm_hour * 60 + d.transactionDate.tm_min;
+    const std::string coin = d.currencyType;
+    const std::string to = d.toCurrencyType;
+    const double amount = static_cast<double>(d.amount);
+    const double toAmount = static_cast<double>(d.toAmount);
+    const double native = std::fabs(static_cast<double>(d.nativeAmount));
+    const std::string nativeCur = nativeCurrencyOf(tx, d);
+
+    auto make = [&](Kind k, const std::string &c, double q, double v, const std::string &vc) {
+        Event x = e;
+        x.kind = k;
+        x.coin = c;
+        x.qty = q;
+        x.value = v;
+        x.valueCur = vc;
+        return x;
+    };
+    auto skip = [&](const std::string &why) {
+        Event x = e;
+        x.kind = Kind::Skip;
+        x.skipped = why;
+        return std::vector<Event>{x};
+    };
+
+    switch (tx.getTransactionType()) {
+        case crypto_purchase:
+            if (isFiat(coin)) return {};
+            if (!to.empty() && isFiat(to) && toAmount > 0) {
+                // BlockPit trade against fiat: signed amount, fiat to-side.
+                if (amount >= 0) return {make(Kind::Buy, coin, amount, toAmount, to)};
+                return {make(Kind::Sell, coin, -amount, toAmount, to)};
+            }
+            if (amount <= 0) return skip("crypto_purchase");
+            return {make(Kind::Buy, coin, amount, native, nativeCur)};
+        case viban_purchase:
+            if (to.empty() || isFiat(to) || toAmount <= 0) return skip("viban_purchase");
+            return {make(Kind::Buy, to, toAmount, coin == "EUR" ? std::fabs(amount) : native,
+                         coin == "EUR" ? "EUR" : nativeCur)};
+        case crypto_viban_exchange:
+            if (isFiat(coin)) return {};
+            return {make(Kind::Sell, coin, std::fabs(amount), to == "EUR" ? toAmount : native,
+                         to == "EUR" ? "EUR" : nativeCur)};
+        case crypto_withdrawal:
+            if (isFiat(coin)) return {};
+            return {make(Kind::TransferOut, coin, std::fabs(amount), 0, "")};
+        case crypto_deposit:
+            if (isFiat(coin)) return {};
+            // CDC carries the arrival value; BlockPit does not.
+            return {make(Kind::TransferIn, coin, std::fabs(amount), native, native > 0 ? nativeCur : "")};
+        case crypto_transfer:
+            if (isFiat(coin)) return {};
+            if (amount >= 0) return {make(Kind::TransferIn, coin, amount, 0, "")};
+            return {make(Kind::TransferOut, coin, -amount, 0, "")};
+        case supercharger_reward_to_app_credited:
+        case crypto_earn_interest_paid:
+        case referral_card_cashback:
+        case reimbursement:
+        case admin_wallet_credited:
+        case crypto_airdrop_credited:
+        case crypto_bounty_credited:
+        case crypto_gift_received:
+            if (isFiat(coin)) return {};
+            if (amount < 0) return {make(Kind::TransferOut, coin, -amount, 0, "")};
+            return {make(Kind::Reward, coin, amount, 0, "")};
+        case card_cashback_reverted:
+            if (isFiat(coin)) return {};
+            return {make(Kind::TransferOut, coin, std::fabs(amount), 0, "")};
+        case crypto_wallet_swap_debited:
+        case dust_conversion_debited:
+            if (isFiat(coin)) return {};
+            return {make(Kind::SwapOut, coin, std::fabs(amount), 0, "")};
+        case crypto_wallet_swap_credited:
+        case dust_conversion_credited:
+            if (isFiat(coin)) return {};
+            return {make(Kind::SwapIn, coin, std::fabs(amount), 0, "")};
+        case supercharger_deposit:
+        case supercharger_withdrawal:
+        case crypto_earn_program_created:
+        case crypto_earn_program_withdrawn:
+        case lockup_lock:
+        case rewards_platform_deposit_credited:
+            return {};   // moves inside the exchange
+        case STRING:
+            if (!to.empty() && toAmount > 0 && !coin.empty()) {
+                if (isFiat(to)) {
+                    if (isFiat(coin)) return {};
+                    return {make(Kind::Buy, coin, std::fabs(amount), toAmount, to)};
+                }
+                if (isFiat(coin)) return {make(Kind::Sell, to, toAmount, std::fabs(amount), coin)};
+                // BlockPit crypto -> crypto: the out leg first.
+                return {make(Kind::SwapOut, to, toAmount, 0, ""), make(Kind::SwapIn, coin, std::fabs(amount), 0, "")};
+            }
+            if (isFiat(coin)) return {};
+            return skip(d.transactionTypeString.empty() ? "unknown" : d.transactionTypeString);
+        default:
+            if (isFiat(coin)) return {};
+            return skip(d.transactionTypeString.empty() ? "unknown" : d.transactionTypeString);
+    }
+}
+
+struct Lot {
+    long day;
+    double qty;
+    bool alt;
+    double altCost;   // the Alt lot's acquisition cost (carried by a swap)
+};
+
+struct Holding {
+    std::deque<Lot> lots;   // acquisition order = date order
+    double neuQty = 0;
+    double neuCost = 0;     // the moving-average pool of the Neu lots
+};
+
+struct Consumed {
+    double altQty = 0, altCost = 0, neuQty = 0, neuBasis = 0, uncovered = 0;
+    long oldestAltDay = 0;
+};
+
+Consumed consume(Holding &h, double qty) {
+    Consumed c;
+    double left = qty;
+    while (left > 1e-12 && !h.lots.empty()) {
+        Lot &lot = h.lots.front();
+        const double part = std::min(left, lot.qty);
+        if (lot.alt) {
+            if (c.altQty == 0) c.oldestAltDay = lot.day;
+            c.altCost += lot.qty > 0 ? lot.altCost * part / lot.qty : 0;
+            lot.altCost -= lot.qty > 0 ? lot.altCost * part / lot.qty : 0;
+            c.altQty += part;
+        } else {
+            const double basis = h.neuQty > 0 ? h.neuCost * part / h.neuQty : 0;
+            c.neuBasis += basis;
+            c.neuQty += part;
+            h.neuCost -= basis;
+            h.neuQty -= part;
+        }
+        lot.qty -= part;
+        left -= part;
+        if (lot.qty <= 1e-12) h.lots.pop_front();
+    }
+    if (h.lots.empty()) {
+        h.neuQty = 0;   // rounding dust
+        h.neuCost = 0;
+    }
+    c.uncovered = std::max(0.0, left);
+    return c;
+}
+
+void acquire(Holding &h, long day, double qty, double cost, bool forceNeu) {
+    if (qty <= 0) return;
+    const bool alt = !forceNeu && day < kNeuFromDay;
+    h.lots.push_back({day, qty, alt, alt ? cost : 0});
+    if (!alt) {
+        h.neuQty += qty;
+        h.neuCost += cost;
+    }
+}
+
+struct Year {
+    double gains = 0, losses = 0, taxFreeAlt = 0;
+    int disposals = 0, rewards = 0;
+};
+
+std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
+    std::vector<Event> events;
+    for (const auto &tx: rows) {
+        for (auto &e: eventsOf(tx)) events.push_back(std::move(e));
+    }
+    // Chronological; within one minute the out legs of a swap come first.
+    std::stable_sort(events.begin(), events.end(), [](const Event &a, const Event &b) {
+        if (a.minute != b.minute) return a.minute < b.minute;
+        return (a.kind == Kind::SwapIn) < (b.kind == Kind::SwapIn);
+    });
+    return events;
+}
+
+} // namespace
+
+namespace Tax {
+
+std::vector<std::string> needs(const std::vector<BaseTransaction> &rows) {
+    std::set<std::string> out;
+    for (const auto &e: allEvents(rows)) {
+        const std::string day = dayOf(e.date);
+        if (e.kind == Kind::Buy || e.kind == Kind::Sell || (e.kind == Kind::TransferIn && !e.valueCur.empty())) {
+            if (e.valueCur != "EUR") out.insert("FX;" + e.valueCur + ";" + day);
+        } else if (e.kind == Kind::TransferIn) {
+            out.insert("PX;" + e.coin + ";" + day);
+        }
+    }
+    return {out.begin(), out.end()};
+}
+
+std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices) {
+    std::map<std::string, double> price;   // "FX;USD;2024-03-01" -> value
+    size_t start = 0;
+    while (start <= prices.size()) {
+        const size_t end = std::min(prices.find('|', start), prices.size());
+        const std::string line = prices.substr(start, end - start);
+        const size_t semi = line.rfind(';');
+        double v = 0;
+        if (semi != std::string::npos && SheetSerde::parseDecimal(line.substr(semi + 1), v) && v > 0)
+            price[line.substr(0, semi)] = v;
+        start = end + 1;
+    }
+
+    std::vector<std::string> warnings;
+    std::set<std::string> missing;
+    auto eur = [&](double amount, const std::string &cur, const std::string &day) {
+        if (cur == "EUR") return amount;
+        auto it = price.find("FX;" + cur + ";" + day);
+        if (it == price.end()) {
+            missing.insert(cur + ";" + day);
+            return 0.0;
+        }
+        return amount * it->second;
+    };
+
+    std::map<std::string, Holding> holdings;
+    std::map<int, Year> years;
+    std::map<std::string, int> skipped;
+    std::map<std::string, double> uncovered;
+    std::vector<std::string> disposals;
+    // Basis carried from a swap's out legs to its in legs (same minute).
+    long long swapMinute = -1;
+    double carried = 0;
+    int pendingIns = 0;
+    std::vector<Event> events = allEvents(rows);
+    for (size_t i = 0; i < events.size(); ++i) {
+        const Event &e = events[i];
+        const std::string day = dayOf(e.date);
+        const int year = e.date.tm_year + 1900;
+        Holding &h = holdings[e.coin];
+        switch (e.kind) {
+            case Kind::Buy:
+                acquire(h, e.day, e.qty, eur(e.value, e.valueCur, day), false);
+                break;
+            case Kind::Reward:
+                acquire(h, e.day, e.qty, 0, false);
+                ++years[year].rewards;
+                break;
+            case Kind::TransferIn: {
+                double value = 0;
+                if (!e.valueCur.empty()) {
+                    value = eur(e.value, e.valueCur, day);
+                } else {
+                    auto it = price.find("PX;" + e.coin + ";" + day);
+                    if (it == price.end()) {
+                        missing.insert(e.coin + ";" + day);
+                    } else {
+                        value = e.qty * it->second;
+                    }
+                }
+                acquire(h, e.day, e.qty, value, false);
+                break;
+            }
+            case Kind::TransferOut:
+                consume(h, e.qty);
+                break;
+            case Kind::SwapOut: {
+                if (swapMinute != e.minute) {
+                    swapMinute = e.minute;
+                    carried = 0;
+                    pendingIns = 0;
+                    for (size_t j = i + 1; j < events.size() && events[j].minute == e.minute; ++j)
+                        if (events[j].kind == Kind::SwapIn) ++pendingIns;
+                }
+                const Consumed c = consume(h, e.qty);
+                carried += c.altCost + c.neuBasis;
+                if (c.uncovered > 0) uncovered[e.coin] += c.uncovered;
+                break;
+            }
+            case Kind::SwapIn: {
+                // An unpaired credit (no out leg in its minute) carries nothing.
+                double cost = 0;
+                if (swapMinute == e.minute && pendingIns > 0) {
+                    cost = carried / pendingIns;
+                }
+                acquire(h, e.day, e.qty, cost, true);
+                break;
+            }
+            case Kind::Sell: {
+                const double proceeds = eur(e.value, e.valueCur, day);
+                const Consumed c = consume(h, e.qty);
+                Year &y = years[year];
+                ++y.disposals;
+                if (c.altQty > 0) {
+                    const double share = proceeds * c.altQty / e.qty;
+                    y.taxFreeAlt += share;
+                    disposals.push_back("TD;" + day + ";" + e.coin + ";" + num(c.altQty) + ";" + num(share) + ";" +
+                                        num(c.altCost) + ";" + num(share - c.altCost) + ";ALT");
+                }
+                const double neuQty = c.neuQty + c.uncovered;
+                if (neuQty > 0) {
+                    const double share = proceeds * neuQty / e.qty;
+                    const double gain = share - c.neuBasis;
+                    if (gain >= 0) y.gains += gain; else y.losses += -gain;
+                    disposals.push_back("TD;" + day + ";" + e.coin + ";" + num(neuQty) + ";" + num(share) + ";" +
+                                        num(c.neuBasis) + ";" + num(gain) + ";NEU");
+                }
+                if (c.uncovered > 0) uncovered[e.coin] += c.uncovered;
+                break;
+            }
+            case Kind::Skip:
+                ++skipped[e.skipped];
+                break;
+            case Kind::Ignore:
+                break;
+        }
+    }
+
+    std::vector<std::string> out;
+    for (const auto &[year, y]: years) {
+        const double net = y.gains - y.losses;
+        out.push_back("TY;" + std::to_string(year) + ";" + num(y.gains) + ";" + num(y.losses) + ";" +
+                      num(y.taxFreeAlt) + ";" + num(net) + ";" + num(std::max(0.0, net) * kRate) + ";" +
+                      std::to_string(y.disposals) + ";" + std::to_string(y.rewards));
+    }
+    out.insert(out.end(), disposals.begin(), disposals.end());
+    for (const auto &[coin, qty]: uncovered) out.push_back("TW;UNCOVERED;" + coin + ";" + num(qty));
+    for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);
+    for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));
+    return out;
+}
+
+} // namespace Tax

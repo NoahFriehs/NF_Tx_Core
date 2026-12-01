@@ -163,6 +163,8 @@ public:
     //!       "WCR;<invested>;<rewardsEur>;<rewards>" (crypto: purchase money,
     //!       rewards at today's price), "WMV;<currency>;<balanceChange>" per
     //!       coin that moved
+    //!   "TAXNEEDS"             -> Tax::needs (the prices the overview needs)
+    //!   "TAX;<prices>"         -> Tax::compute (prices '|'-joined)
     //! The overrides of the sheet apply to every view.
     std::vector<std::string> query(const std::string &q);
 

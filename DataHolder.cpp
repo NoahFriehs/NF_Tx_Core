@@ -8,6 +8,7 @@
 #include <set>
 
 #include "ExportCsv.h"
+#include "Tax.h"
 #include "Util/Util.h"
 #include "FileLog.h"
 
@@ -274,6 +275,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (SpendCategory c: allSpendCategories()) out.emplace_back(spendCategoryToken(c));
         return out;
     }
+    if (head == "TAXNEEDS") return Tax::needs(transactionManager->getTransactions());
+    if (head == "TAX") return Tax::compute(transactionManager->getTransactions(), arg);
     const auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
     const auto overrides = sheet_.overrideMap();
     if (head == "MONTHS") {

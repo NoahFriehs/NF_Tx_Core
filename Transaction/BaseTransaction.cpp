@@ -26,6 +26,9 @@ void BaseTransaction::parseCDC(const std::string &txString) {
     nativeAmount = std::stold(tx[7]);
     transactionTypeString = tx[9];
     transactionType = ttConverter(transactionTypeString);
+    // The native amount's currency (the tax overview converts non-EUR
+    // natives); CDC crypto rows carry no other notes.
+    notes = tx[6];
 
     if (tx.size() == 11) transactionHash = tx[10];
     if (transactionType == viban_purchase) {

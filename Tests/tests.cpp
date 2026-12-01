@@ -39,6 +39,7 @@
 #include "../Util/Utf16.h"
 #include "../DataHolder.h"
 #include "../Spending.h"
+#include "../Tax.h"
 #include "../ExportCsv.h"
 #include "../Wallet/Wallet.h"
 
@@ -5399,6 +5400,103 @@ static void testOwnExportRestore() {
     }
 }
 
+static std::unique_ptr<TransactionManager> tmFromLines(const std::vector<std::string> &lines, Mode mode) {
+    auto tm = std::make_unique<TransactionManager>();
+    TransactionParser parser(lines);
+    parser.parseFromCsv(mode);
+    tm->setTransactions(parser.getTransactions(), mode);
+    tm->processTransactions();
+    return tm;
+}
+
+static bool hasLine(const std::vector<std::string> &lines, const std::string &line) {
+    return std::find(lines.begin(), lines.end(), line) != lines.end();
+}
+
+static void testTaxOverview() {
+    SECTION("tax: FIFO across Alt and Neu, moving-average Neu basis, rewards at 0 (hand fixture)");
+    {
+        // CDC with EUR natives: no prices needed.
+        auto tm = tmFromLines({
+                CDC_HEADER,
+                "2020-06-01 10:00:00,Buy,BTC,1,,,EUR,8000,8800,crypto_purchase,",
+                "2021-06-01 10:00:00,Buy,BTC,1,,,EUR,30000,33000,crypto_purchase,",
+                "2022-01-01 10:00:00,Buy,BTC,1,,,EUR,40000,44000,crypto_purchase,",
+                "2023-03-01 10:00:00,BTC -> EUR,BTC,-1.5,EUR,30000,EUR,30000,32000,crypto_viban_exchange,",
+                "2023-05-01 10:00:00,Earn,ETH,0.1,,,EUR,150,160,crypto_earn_interest_paid,",
+                "2024-02-01 10:00:00,BTC -> EUR,BTC,-1.5,EUR,60000,EUR,60000,64000,crypto_viban_exchange,",
+                "2024-03-01 10:00:00,ETH -> EUR,ETH,-0.1,EUR,300,EUR,300,320,crypto_viban_exchange,",
+        }, Mode::CDC);
+        CHECK(Tax::needs(tm->getTransactions()).empty());
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        // 2023: 1 Alt (tax-free, 20000 of the proceeds) + 0.5 Neu at the
+        // 35000 average (basis 17500, proceeds 10000 -> loss 7500).
+        CHECK(hasLine(out, "TY;2023;0;7500;20000;-7500;0;1;1"));
+        CHECK(hasLine(out, "TD;2023-03-01;BTC;1;20000;8000;12000;ALT"));
+        CHECK(hasLine(out, "TD;2023-03-01;BTC;0.5;10000;17500;-7500;NEU"));
+        // 2024: the 1.5 Neu left (basis 52500) for 60000 -> +7500; the
+        // reward ETH (basis 0) for 300 -> +300; 27.5 % of 7800 = 2145.
+        CHECK(hasLine(out, "TY;2024;7800;0;0;7800;2145;2;0"));
+        CHECK(hasLine(out, "TD;2024-02-01;BTC;1.5;60000;52500;7500;NEU"));
+        CHECK(hasLine(out, "TD;2024-03-01;ETH;0.1;300;0;300;NEU"));
+    }
+
+    SECTION("tax: USD natives convert at the day's rate; a sale beyond the lots is flagged");
+    {
+        auto tm = tmFromLines({
+                CDC_HEADER,
+                "2022-01-10 10:00:00,Buy,ETH,1,,,USD,3000,3000,crypto_purchase,",
+                "2022-06-10 10:00:00,ETH -> EUR,ETH,-1.5,EUR,3000,USD,3150,3150,crypto_viban_exchange,",
+        }, Mode::CDC);
+        const auto needs = Tax::needs(tm->getTransactions());
+        // The CDC row keeps no to-side: the sale's proceeds are its native
+        // (USD) amount too.
+        CHECK(needs == std::vector<std::string>({"FX;USD;2022-01-10", "FX;USD;2022-06-10"}));
+        const auto out = Tax::compute(tm->getTransactions(), "FX;USD;2022-01-10;0.9|FX;USD;2022-06-10;0.95");
+        // Cost 3000 USD * 0.9 = 2700; 1.5 sold of 1 held: the 0.5 beyond the
+        // lots has basis 0. Proceeds 3150 USD * 0.95 = 2992.5 -> gain 292.5.
+        CHECK(hasLine(out, "TD;2022-06-10;ETH;1.5;2992.5;2700;292.5;NEU"));
+        CHECK(hasLine(out, "TW;UNCOVERED;ETH;0.5"));
+        const auto noRate = Tax::compute(tm->getTransactions(), "FX;USD;2022-06-10;0.95");
+        CHECK(hasLine(noRate, "TW;NOPRICE;USD;2022-01-10"));
+        CHECK(!hasLine(noRate, "TW;NOPRICE;USD;2022-06-10"));
+    }
+
+    SECTION("tax: transfer in at market value, a swap turns Alt into Neu with its cost (BlockPit)");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.01.2020 10:00:00", "Kraken", "Deposit", "", "", "BTC", "1"),
+                bpLine("01.01.2023 10:00:00", "Kraken", "Trade", "BTC", "1", "ETH", "20"),
+                bpLine("01.01.2024 10:00:00", "Kraken", "Trade", "ETH", "20", "EUR", "30000"),
+        }, Mode::BlockPit);
+        const auto needs = Tax::needs(tm->getTransactions());
+        CHECK(hasLine(needs, "PX;BTC;2020-01-01"));
+        const auto out = Tax::compute(tm->getTransactions(), "PX;BTC;2020-01-01;6000");
+        // The Alt BTC (cost 6000 at arrival) became Neu ETH carrying 6000;
+        // sold for 30000 -> a taxable 24000 (no tax-free Alt left).
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;6000;24000;NEU"));
+        CHECK(hasLine(out, "TY;2024;24000;0;0;24000;6600;1;0"));
+    }
+
+    SECTION("tax: the query surface over the fixture exports");
+    {
+        auto &dh = DataHolder::GetInstance();
+        CHECK(initWithData(loadFixture("cdc_crypto.csv"), Mode::CDC, "tests.log", 0));
+        const auto needs = dh.query("TAXNEEDS");
+        CHECK(!needs.empty());   // the fixture's natives are USD
+        std::string prices;
+        for (const auto &n: needs) prices += (prices.empty() ? "" : "|") + n + ";0.9";
+        const auto out = dh.query("TAX;" + prices);
+        bool noprice = false;
+        for (const auto &l: out) noprice |= l.rfind("TW;NOPRICE;", 0) == 0;
+        CHECK(!noprice);
+        CHECK(initWithData(loadFixture("blockpit_export.csv"), Mode::BlockPit, "tests.log", 0));
+        CHECK(!dh.query("TAX;").empty());
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+    }
+}
+
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
 
@@ -5465,6 +5563,7 @@ int main() {
     testCurveTwelveColumns();
     testLedgerRebuildOnLoad();
     testOwnExportRestore();
+    testTaxOverview();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");
