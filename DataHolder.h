@@ -7,7 +7,9 @@
 #include <stdexcept>
 #include <utility>
 #include <memory>
+#include <functional>
 #include "BalanceSheet.h"
+#include "Spending.h"
 #include "TransactionManager.h"
 
 class DataHolder {
@@ -149,8 +151,21 @@ public:
     //!   "BUDGETS;YYYY-MM"      -> "BUD;<id>;<category>;<limit>;<spent>;<percent>"
     //!   "HISTORY;<category>|ALL" -> Spending::history lines, then
     //!                             "LIM;<limit>" when the category has a budget
+    //!   "WRAPUP;YYYY-MM"       -> the month in one go:
+    //!       "WSP;<spent>;<payments>;<spentPreviousMonth>" (card spending),
+    //!       the month's CAT lines, its BUD lines,
+    //!       "WCR;<invested>;<rewardsEur>;<rewards>" (crypto: purchase money,
+    //!       rewards at today's price), "WMV;<currency>;<balanceChange>" per
+    //!       coin that moved
     //! The overrides of the sheet apply to every view.
     std::vector<std::string> query(const std::string &q);
+
+private:
+    std::vector<std::string> wrapUpLocked(
+            const std::vector<SpendRow> &rows, const std::map<std::string, SpendCategory> &overrides,
+            int year, int month, const std::function<void(std::vector<std::string> &)> &budgetLines);
+
+public:
 
     //! The ledger rows of one manual entry (crypto bucket or card
     //! bucket, see syncManual); public for the tests.

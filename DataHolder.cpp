@@ -291,17 +291,79 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     if (!Spending::parseMonth(arg, y, m)) return {};
     if (head == "SPEND") return Spending::byCategory(rows, overrides, y, m);
     if (head == "MERCHANTS") return Spending::merchants(rows, overrides, y, m);
-    if (head == "BUDGETS") {
-        std::vector<std::string> out;
+    auto budgetLines = [&](std::vector<std::string> &out) {
         for (const auto &b: sheet_.getBudgets()) {
             const double spent = Spending::spentIn(rows, overrides, b.category, y, m);
             out.push_back("BUD;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
                           SheetSerde::formatDecimal(b.limitEur) + ";" + money2(spent) + ";" +
                           money2(spent / b.limitEur * 100.0));
         }
+    };
+    if (head == "BUDGETS") {
+        std::vector<std::string> out;
+        budgetLines(out);
         return out;
     }
+    if (head == "WRAPUP") return wrapUpLocked(rows, overrides, y, m, budgetLines);
     return {};
+}
+
+std::vector<std::string> DataHolder::wrapUpLocked(
+        const std::vector<SpendRow> &rows, const std::map<std::string, SpendCategory> &overrides,
+        int year, int month, const std::function<void(std::vector<std::string> &)> &budgetLines) {
+    std::vector<std::string> out;
+    const int prevYear = month == 1 ? year - 1 : year;
+    const int prevMonth = month == 1 ? 12 : month - 1;
+    double spent = 0.0;
+    double prevSpent = 0.0;
+    int payments = 0;
+    for (const auto &r: rows) {
+        if (r.year == year && r.month == month) {
+            spent += r.eur;
+            if (r.eur > 0.0) ++payments;
+        } else if (r.year == prevYear && r.month == prevMonth) {
+            prevSpent += r.eur;
+        }
+    }
+    out.push_back("WSP;" + money2(spent) + ";" + std::to_string(payments) + ";" + money2(prevSpent));
+    for (auto &line: Spending::byCategory(rows, overrides, year, month)) out.push_back(std::move(line));
+    budgetLines(out);
+
+    // The crypto side of the month from the wallet ledgers: money put into
+    // purchases, rewards (valued at today's price, like the rewards card)
+    // and each coin's net balance change.
+    long double invested = 0.0L;
+    double rewardsEur = 0.0;
+    int rewards = 0;
+    std::map<std::string, long double> moved;
+    for (const auto &[name, wallet]: transactionManager->getWallets()) {
+        if (BaseTransaction::isFiatCurrency(name)) continue;
+        const auto ledger = wallet.getLedger();
+        const auto txs = wallet.getTransactions();
+        if (ledger.size() != txs.size()) continue;
+        double price = 0.0;
+        const bool priced = transactionManager->currentPrice(name, price);
+        for (size_t i = 0; i < txs.size(); i++) {
+            const std::tm &date = txs[i].getTransactionData().transactionDate;
+            if (date.tm_year + 1900 != year || date.tm_mon + 1 != month) continue;
+            moved[name] += ledger[i].balance;
+            if (ledger[i].bonus != 0.0L) {
+                // A reward books its native value as "spent" too; it is
+                // not money put in.
+                ++rewards;
+                if (priced) rewardsEur += static_cast<double>(ledger[i].bonus) * price;
+            } else {
+                invested += ledger[i].spent;
+            }
+        }
+    }
+    out.push_back("WCR;" + money2(static_cast<double>(invested)) + ";" + money2(rewardsEur) + ";" +
+                  std::to_string(rewards));
+    for (const auto &[currency, delta]: moved) {
+        if (delta == 0.0L) continue;
+        out.push_back("WMV;" + currency + ";" + SheetSerde::formatDecimalSigned(static_cast<double>(delta)));
+    }
+    return out;
 }
 
 std::vector<std::string> DataHolder::budgetCheckLocked(const std::tm &today, bool &changed) {

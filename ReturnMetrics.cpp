@@ -139,6 +139,15 @@ std::string ReturnMetrics::compute(const std::string &series) {
 
     std::string result = metricLines(days, "TWR", "MWR");
 
+    // The window's profit in EUR: the end value minus the start value and
+    // every later flow - plain arithmetic, no guard (a short window still
+    // has a well-defined money result).
+    double pnl = days.back().value - days.front().value;
+    for (size_t i = 1; i < days.size(); i++) pnl -= days[i].flow;
+    char pnlBuf[48];
+    std::snprintf(pnlBuf, sizeof(pnlBuf), "%.2f", std::fabs(pnl) < 0.005 ? 0.0 : pnl);
+    result += std::string("\nPNL;") + pnlBuf;
+
     // The public-market equivalent: the same flows put into (or taken out
     // of) the benchmark at its close of the day. Its TWR is the
     // benchmark's own price return over the window; its MWR is what the

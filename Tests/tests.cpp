@@ -4438,6 +4438,21 @@ static void testCsvExport() {
 // post-start flows), the 365-geometric annualization, and the honesty
 // markers (<30-day span, all-zero CF stream, non-computable periods).
 
+//! The TWR / MWR (and benchmark) lines without the PNL line - the
+//! fixtures below pin the rates; PNL has its own checks.
+static std::string rates(const std::string &result) {
+    std::string out;
+    size_t start = 0;
+    while (start <= result.size()) {
+        const size_t nl = result.find('\n', start);
+        const std::string line = result.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        if (line.rfind("PNL;", 0) != 0) out += (out.empty() ? "" : "\n") + line;
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+    }
+    return out;
+}
+
 static void testReturnMetrics() {
     SECTION("portfolio-return metric: hand-computed TWR + MWR/IRR fixtures");
 
@@ -4446,11 +4461,11 @@ static void testReturnMetrics() {
     // MWR root of 176 - 100x - 50*sqrt(x) = 0 is x = 1.21 exactly (the
     // quadratic in y = sqrt(x): 50y^2 - 25y - 88 = 0), so both metrics
     // agree here by construction.
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;100;0\n"
                   "R;2023-02-10;110;0\n"
                   "R;2023-02-20;160;50\n"
-                  "R;2023-04-11;176;0") == "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100"));
+                  "R;2023-04-11;176;0")) == "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100"));
 
     // Public-market equivalent: the same series with a benchmark close
     // per day (flat 10, then 12 at the end = +20 %). Hand: 10 units at
@@ -4458,37 +4473,37 @@ static void testReturnMetrics() {
     // BTWR = the benchmark's price return 12/10 - 1 = 0.20, annualized
     // 1.2^(365/100) - 1 = 0.9454; BMWR roots 180 - 100x - 50*sqrt(x) = 0
     // at x = 1.2426 (the later 50 EUR earned the same 20 % in half the time).
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;100;0;10\n"
                   "R;2023-02-10;110;0;10\n"
                   "R;2023-02-20;160;50;10\n"
-                  "R;2023-04-11;176;0;12") ==
+                  "R;2023-04-11;176;0;12")) ==
            "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100\n"
            "BTWR;0.2000;0.9454;3;0\nBMWR;0.2426;1.2098;100"));
     // A missing close ("-") carries the last one; none on the first day
     // = no benchmark lines at all.
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;100;0;10\n"
                   "R;2023-02-10;110;0;-\n"
                   "R;2023-02-20;160;50;-\n"
-                  "R;2023-04-11;176;0;12") ==
+                  "R;2023-04-11;176;0;12")) ==
            "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100\n"
            "BTWR;0.2000;0.9454;3;0\nBMWR;0.2426;1.2098;100"));
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;100;0;-\n"
-                  "R;2023-04-11;121;0;12") == "TWR;0.2100;1.0052;1;0\nMWR;INSUFFICIENT;100"));
+                  "R;2023-04-11;121;0;12")) == "TWR;0.2100;1.0052;1;0\nMWR;INSUFFICIENT;100"));
     // Taking out more than the benchmark position holds: negative, marked.
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;100;0;10\n"
                   "R;2023-02-10;50;-60;5\n"
-                  "R;2023-04-01;55;0;5")
+                  "R;2023-04-01;55;0;5"))
                    .find("\nBTWR;INSUFFICIENT;1;1;VALUATION\nBMWR;INSUFFICIENT;90;VALUATION") != std::string::npos));
     // A malformed close drops the line like any other malformed field
     // (the window then starts on the 2nd: 99 days, no benchmark lines).
-    const std::string droppedClose = computeReturns(
+    const std::string droppedClose = rates(computeReturns(
             "R;2023-01-01;100;100;abc\n"
             "R;2023-01-02;100;0\n"
-            "R;2023-04-11;121;0");
+            "R;2023-04-11;121;0"));
     CHECK(droppedClose.rfind("TWR;0.2100;", 0) == 0);
     CHECK(droppedClose.find("\nMWR;INSUFFICIENT;99") != std::string::npos);
     CHECK(droppedClose.find("BTWR") == std::string::npos);
@@ -4499,87 +4514,87 @@ static void testReturnMetrics() {
     // 15*x^(1/3) = 0 was built to root at x ~= 1.2 (r ~= 0.2), which a
     // withdrawal must pull ABOVE the TWR - the metrics diverge and each
     // pins its own figure.
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;200;0\n"
                   "R;2023-01-31;230;0\n"
                   "R;2023-03-02;215;-15\n"
-                  "R;2023-04-01;224.0601;0") == "TWR;0.1985;1.0838;3;0\nMWR;0.2000;1.0947;90"));
+                  "R;2023-04-01;224.0601;0")) == "TWR;0.1985;1.0838;3;0\nMWR;0.2000;1.0947;90"));
 
     // Zero-CF drift: the all-zero flow stream -> the MWR line carries the
     // marker (the IRR carries nothing beyond the TWR), while the TWR
     // degrades to the price return: 54/50 - 1 = 0.08 exactly.
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;50;0\n"
                   "R;2023-02-10;60;0\n"
-                  "R;2023-04-01;54;0") == "TWR;0.0800;0.3663;2;0\nMWR;INSUFFICIENT;90"));
+                  "R;2023-04-01;54;0")) == "TWR;0.0800;0.3663;2;0\nMWR;INSUFFICIENT;90"));
 
     // Single deposit at inception (the deposit rides the inception
     // value; V_0 already values it, so the post-start CF stream is
     // empty): the MWR reduces to x = V_end/V_0 and MUST equal the TWR
     // (121/100 - 1 = 0.21, the convergence the metric must show).
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;100;100\n"
-                  "R;2023-04-11;121;0") == "TWR;0.2100;1.0052;1;0\nMWR;0.2100;1.0052;100"));
+                  "R;2023-04-11;121;0")) == "TWR;0.2100;1.0052;1;0\nMWR;0.2100;1.0052;100"));
 
     // Two-year annualization: +20 % per 365 days over exactly 730 days.
     // Hand: absolute = 1.44 - 1 = 0.44, annualized = sqrt(1.44) - 1
     // = 0.20 EXACTLY (the 365-geometric over 730 days is a square
     // root); the all-zero CF stream keeps the MWR marked.
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2022-01-01;100;0\n"
                   "R;2023-01-01;120;0\n"
-                  "R;2024-01-01;144;0") == "TWR;0.4400;0.2000;2;0\nMWR;INSUFFICIENT;730"));
+                  "R;2024-01-01;144;0")) == "TWR;0.4400;0.2000;2;0\nMWR;INSUFFICIENT;730"));
 
     // Valuation guard, negative value: a day valued below zero is the
     // partial-export signal (negative balances) - neither metric is
     // backed, both carry the VALUATION reason; the counts stay honest
     // (one computable period, two skipped).
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;-5;0\n"
                   "R;2023-01-11;-2;0\n"
                   "R;2023-01-31;30;37\n"
-                  "R;2023-03-22;45;0") ==
+                  "R;2023-03-22;45;0")) ==
            "TWR;INSUFFICIENT;1;2;VALUATION\nMWR;INSUFFICIENT;80;VALUATION"));
 
     // Valuation guard, unvalued share: no negative day, but two of the
     // three periods start at V = 0 (> 25 %) - marked the same way.
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;0;0\n"
                   "R;2023-01-11;0;0\n"
                   "R;2023-01-21;100;100\n"
-                  "R;2023-03-22;110;0") ==
+                  "R;2023-03-22;110;0")) ==
            "TWR;INSUFFICIENT;1;2;VALUATION\nMWR;INSUFFICIENT;80;VALUATION"));
 
     // Exactly 25 % unvalued (one of four periods) is still numbered:
     // TWR = 1.1 * 1.1 * 1.0 - 1 = 0.21 over 60 days; with V_0 = 0 the
     // MWR solves 121 = 100 * x^(50/60), x = 1.21^1.2.
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;0;0\n"
                   "R;2023-01-11;100;100\n"
                   "R;2023-01-21;110;0\n"
                   "R;2023-02-10;121;0\n"
-                  "R;2023-03-02;121;0") == "TWR;0.2100;2.1887;3;1\nMWR;0.2570;3.0210;60"));
+                  "R;2023-03-02;121;0")) == "TWR;0.2100;2.1887;3;1\nMWR;0.2570;3.0210;60"));
 
     // Sub-30-day window: neither metric may emit a percentage (no
     // silent, no unqualified figures) - both lines carry the marker,
     // the counts stay honest (two computable periods, 20-day span).
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;100;0\n"
                   "R;2023-01-11;110;10\n"
-                  "R;2023-01-21;130;0") == "TWR;INSUFFICIENT;2;0\nMWR;INSUFFICIENT;20"));
+                  "R;2023-01-21;130;0")) == "TWR;INSUFFICIENT;2;0\nMWR;INSUFFICIENT;20"));
 
     // Malformed lines (foreign prefix, impossible calendar day 2023-02-
     // 30, a short line, a non-numeric value) are skipped, not fatal: the
     // metric runs over the three valid lines (span 96, TWR = 1.3 - 1
     // = 0.30 exactly).
-    CHECK((computeReturns(
+    CHECK((rates(computeReturns(
                   "R;2023-01-01;100;0\n"
                   "not-a-metrics-line\n"
                   "R;2023-02-30;105;0\n"
                   "R;2023-01-05\n"
                   "R;2023-01-06;abc;0\n"
                   "R;2023-01-07;110;10\n"
-                  "R;2023-04-07;143;0") == "TWR;0.3000;1.7116;2;0\nMWR;0.3019;1.7270;96"));
+                  "R;2023-04-07;143;0")) == "TWR;0.3000;1.7116;2;0\nMWR;0.3019;1.7270;96"));
 
     // Empty input has no honest number: the result is empty (the caller
     // shows its own not-ready state), not a marker pair.
@@ -4587,8 +4602,20 @@ static void testReturnMetrics() {
 
     // One line is a zero-day window: the metrics are INSUFFICIENT with
     // the honest zero counts (no period, no span).
-    CHECK((computeReturns("R;2023-01-01;100;0") ==
+    CHECK((rates(computeReturns("R;2023-01-01;100;0")) ==
             "TWR;INSUFFICIENT;0;0\nMWR;INSUFFICIENT;0"));
+
+    SECTION("portfolio-return metric: the window's profit in EUR (PNL)");
+    // Two-deposit drift: 176 - 100 - 50 = 26 EUR earned.
+    CHECK(computeReturns("R;2023-01-01;100;0\nR;2023-02-10;110;0\nR;2023-02-20;160;50\nR;2023-04-11;176;0")
+                  .find("\nPNL;26.00") != std::string::npos);
+    // Withdrawal: 224.0601 - 200 + 15 = 39.06; a short window still has one.
+    CHECK(computeReturns("R;2023-01-01;200;0\nR;2023-01-31;230;0\nR;2023-03-02;215;-15\nR;2023-04-01;224.0601;0")
+                  .find("\nPNL;39.06") != std::string::npos);
+    CHECK(computeReturns("R;2023-01-01;100;0\nR;2023-01-05;90;0").find("\nPNL;-10.00") != std::string::npos);
+    // The PNL sits between the portfolio's and the benchmark's lines.
+    CHECK(computeReturns("R;2023-01-01;100;0;10\nR;2023-04-11;121;0;12")
+                  .find("MWR;INSUFFICIENT;100\nPNL;21.00\nBTWR;") != std::string::npos);
 }
 
 static void testUtf16Boundary() {
@@ -4827,6 +4854,15 @@ static void testSpending() {
         CHECK((coreQuery(std::string("BUDGETS;") + month) ==
                std::vector<std::string>{"BUD;b1;GROCERIES;100;85;85"}));
         CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;GROCERIES;80;85;100"}));
+        // The month in one go: spending vs the previous month, its
+        // categories, its budgets, and the crypto side.
+        const auto wrap = coreQuery(std::string("WRAPUP;") + month);
+        CHECK(!wrap.empty() && wrap[0].rfind("WSP;85;1;", 0) == 0);
+        CHECK(std::find(wrap.begin(), wrap.end(), "CAT;GROCERIES;85;1") != wrap.end());
+        CHECK(std::find(wrap.begin(), wrap.end(), "BUD;b1;GROCERIES;100;85;85") != wrap.end());
+        CHECK(std::find_if(wrap.begin(), wrap.end(),
+                           [](const std::string &l) { return l.rfind("WCR;", 0) == 0; }) != wrap.end());
+        CHECK(coreQuery("WRAPUP;2026-13").empty());
         // The history ends with the category's budget; ALL carries none.
         const auto groceries = coreQuery("HISTORY;GROCERIES");
         CHECK(!groceries.empty() && groceries.back() == "LIM;100");
@@ -4872,6 +4908,21 @@ static void testWatchlist() {
     CHECK(sheet.deleteEntry("Ww1"));
     CHECK(!sheet.deleteEntry("Ww1"));
     CHECK(sheet.getWatchlist().size() == 1);
+}
+
+static void testWrapUpCrypto() {
+    SECTION("wrap-up: the crypto side of a month from the wallet ledgers");
+    CHECK(initWithData(loadFixture("cdc_crypto.csv"), static_cast<int>(Mode::CDC), "tests.log", 0));
+    const auto wrap = coreQuery("WRAPUP;2024-01");
+    // No card rows: zero spending. Purchases 231.03 + 12.37 + 99.41 (the
+    // three rewards are not money put in); BTC 0.0001 + 0.0003, CRO 420 +
+    // 3.51 + 282.30 - 38.90, ETH the reward.
+    CHECK(!wrap.empty() && wrap[0] == "WSP;0;0;0");
+    CHECK(wrap.size() == 5);
+    CHECK(wrap.size() == 5 && wrap[1].rfind("WCR;342.81;", 0) == 0 && wrap[1].substr(wrap[1].size() - 2) == ";3");
+    CHECK(wrap.size() == 5 && wrap[2] == "WMV;BTC;0.0004");
+    CHECK(wrap.size() == 5 && wrap[3] == "WMV;CRO;666.91");
+    CHECK(wrap.size() == 5 && wrap[4] == "WMV;ETH;0.0005");
 }
 
 static void testLoadKeepsEachRowOnce() {
@@ -5091,6 +5142,7 @@ int main() {
     testLoadKeepsEachRowOnce();
     testSpending();
     testWatchlist();
+    testWrapUpCrypto();
     testCurveTwelveColumns();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,

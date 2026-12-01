@@ -15,8 +15,8 @@
 //! series (the metric values the same prices a chart would - agreement
 //! by construction); the core owns only the math and the honesty guards.
 //!
-//! Output: two lines separated by a single '\n' (empty result for an
-//! empty input):
+//! Output: lines separated by a single '\n' (empty result for an empty
+//! input):
 //!   "TWR;<absolute>;<annualized>;<periods>;<skipped>"
 //!   "MWR;<absolute>;<annualized>;<spandays>"
 //! The values are signed fractions with four decimals (0.2100 = +21 %):
@@ -40,6 +40,9 @@
 //!   - a TWR product <= 0 has no real 365-geometric: the annualized
 //!     field carries the marker "-" (product == 0 -> "-1.0000"), the
 //!     absolute value is still reported.
+//! A third line always follows: "PNL;<eur>" - the window's profit in EUR
+//! (V_end - V_0 - the post-start flows, two decimals), defined for any
+//! window length (no marker).
 //! When the first day carries a benchmark close, two more lines follow
 //! in the same formats, "BTWR;..." and "BMWR;...": the public-market
 //! equivalent - the first day's value and every later flow bought into
