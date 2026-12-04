@@ -266,6 +266,18 @@ bool validTicker(const std::string &symbol) {
     return true;
 }
 
+//! 2 letters, 9 letters/digits, a check digit (the shape only).
+bool validIsin(const std::string &s) {
+    if (s.size() != 12) return false;
+    for (size_t i = 0; i < 12; ++i) {
+        const char c = s[i];
+        const bool letter = c >= 'A' && c <= 'Z';
+        const bool digit = c >= '0' && c <= '9';
+        if (i < 2 ? !letter : i == 11 ? !digit : !(letter || digit)) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool BalanceSheet::parseAssetLine(const std::string &line, std::string &outId,
@@ -447,6 +459,35 @@ bool BalanceSheet::parseWatchLine(const std::string &line, std::string &outId, W
     out.symbol = f[2];
     out.added = f[3];
     return true;
+}
+
+bool BalanceSheet::parseDeemedLine(const std::string &line, std::string &outId, DeemedDistribution &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 5 || f[0] != "DD") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    int year = 0;
+    try {
+        size_t used = 0;
+        year = std::stoi(f[2], &used);
+        if (used != f[2].size()) return false;
+    } catch (const std::exception &) {
+        return false;
+    }
+    if (year < 1900 || year > 2100) return false;
+    if (!validIsin(f[3])) return false;
+    double eur = 0.0;
+    if (!SheetSerde::parseDecimal(f[4], eur) || eur < 0.0) return false;
+    out = DeemedDistribution();
+    out.id = outId;
+    out.year = year;
+    out.isin = f[3];
+    out.eur = eur;
+    return true;
+}
+
+std::string BalanceSheet::deemedLine(const DeemedDistribution &d) {
+    return "DD;" + d.id + ";" + std::to_string(d.year) + ";" + d.isin + ";" + SheetSerde::formatDecimal(d.eur);
 }
 
 std::string BalanceSheet::watchLine(const WatchItem &w) {
@@ -730,6 +771,22 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
+    if (kind == "DD") {
+        std::string id;
+        DeemedDistribution d;
+        if (!parseDeemedLine(line, id, d)) {
+            FileLog::w("BalanceSheet", "setLine rejected a deemed distribution line");
+            return false;
+        }
+        auto it = std::find_if(deemed_.begin(), deemed_.end(),
+                               [&](const DeemedDistribution &x) { return x.id == id; });
+        if (it != deemed_.end()) {
+            *it = d;
+        } else {
+            deemed_.push_back(d);
+        }
+        return true;
+    }
     if (kind == "W") {
         std::string id;
         WatchItem w;
@@ -788,8 +845,16 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
         fireSet_ = false;
         return true;
     }
-    // The two-char kinds first ("CM", "BG"); no single-char kind starts
-    // with 'C' or 'B'.
+    // The two-char kinds first ("CM", "BG", "DD"); no single-char kind
+    // starts with 'C', 'B' or 'D'.
+    if (kindId.size() > 2 && kindId.compare(0, 2, "DD") == 0) {
+        const std::string did = kindId.substr(2);
+        auto it = std::find_if(deemed_.begin(), deemed_.end(),
+                               [&](const DeemedDistribution &x) { return x.id == did; });
+        if (it == deemed_.end()) return false;
+        deemed_.erase(it);
+        return true;
+    }
     if (kindId.size() > 2 && kindId.compare(0, 2, "CM") == 0) {
         const std::string oid = kindId.substr(2);
         auto it = std::find_if(overrides_.begin(), overrides_.end(),
@@ -977,6 +1042,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &b: budgets_) lines.push_back(budgetLine(b));
     } else if (kind == "W") {
         for (const auto &w: watchlist_) lines.push_back(watchLine(w));
+    } else if (kind == "DD") {
+        for (const auto &d: deemed_) lines.push_back(deemedLine(d));
     } else if (kind == "T") {
         lines.reserve(manualTxs_.size());
         for (const auto &t: manualTxs_) lines.push_back(lineOf(t));
@@ -1022,6 +1089,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
     for (const auto &w: watchlist_) {
         if (!text.empty()) text += '\n';
         text += watchLine(w);
+    }
+    for (const auto &d: deemed_) {
+        if (!text.empty()) text += '\n';
+        text += deemedLine(d);
     }
     if (fireSet_) {
         if (!text.empty()) text += '\n';
@@ -1069,6 +1140,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::vector<Budget> nextBudgets;
     std::map<std::string, int> nextBudgetLatches;
     std::vector<WatchItem> nextWatchlist;
+    std::vector<DeemedDistribution> nextDeemed;
     FireSettings nextFire;
     bool nextFireSet = false;
     if (!text.empty()) {
@@ -1140,6 +1212,16 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "DD") {
+                std::string id;
+                DeemedDistribution d;
+                if (parseDeemedLine(line, id, d)) {
+                    nextDeemed.push_back(d);
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "W") {
                 std::string id;
                 WatchItem w;
@@ -1200,6 +1282,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     budgets_ = std::move(nextBudgets);
     budgetLatches_ = std::move(nextBudgetLatches);
     watchlist_ = std::move(nextWatchlist);
+    deemed_ = std::move(nextDeemed);
     fire_ = nextFire;
     fireSet_ = nextFireSet;
     return rejected;

@@ -1706,6 +1706,34 @@ static void testBalanceSheet() {
 // semantic (the internal EUR cash buffer counts toward the tracked
 // value, unlike every card/donut aggregate) is asserted BY CONSTRUCTION
 // - the same priced state the card totals show, plus the buffer.
+static void testDeemedLines() {
+    std::tm asof{};
+    asof.tm_year = 2026 - 1900;
+    asof.tm_mon = 0;
+    asof.tm_mday = 15;
+
+    SECTION("deemed distributions: serde (the DD line) + validation");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("DD;d1;2023;IE00B4L5Y983;12.5"));
+        CHECK(sheet.setLine("DD;d2;2024;LU1681043599;0"));
+        CHECK(!sheet.setLine("DD;b1;23;IE00B4L5Y983;1"));
+        CHECK(!sheet.setLine("DD;b2;2023;IE00B4L5Y98X;1"));
+        CHECK(!sheet.setLine("DD;b3;2023;IE00B4L5Y983;-1"));
+        CHECK(!sheet.setLine("DD;b4;2023x;IE00B4L5Y983;1"));
+        CHECK(!sheet.setLine("DD;b5;2023;IE00B4L5Y983"));
+        CHECK(sheet.setLine("DD;d1;2023;IE00B4L5Y983;14"));   // upsert
+        const std::vector<std::string> want{"DD;d1;2023;IE00B4L5Y983;14", "DD;d2;2024;LU1681043599;0"};
+        CHECK(sheet.listLines("DD", asof) == want);
+        BalanceSheet loaded;
+        CHECK(loaded.parse(sheet.serialize(asof)) == 0);
+        CHECK(loaded.getDeemed().size() == 2 && loaded.getDeemed()[0].eur == 14.0);
+        CHECK(sheet.deleteEntry("DDd2"));
+        CHECK(!sheet.deleteEntry("DDd2"));
+        CHECK(sheet.getDeemed().size() == 1);
+    }
+}
+
 static void testRetiredStockLines() {
     std::tm asof{};
     asof.tm_year = 2026 - 1900;
@@ -5557,7 +5585,7 @@ static void testOwnExportRestore() {
         auto &dh = DataHolder::GetInstance();
         dh.SetTransactionManager(std::make_unique<TransactionManager>());
         auto clearSheet = [&dh]() {
-            for (const std::string &kind: {"L", "A", "G", "AL", "T", "CM", "BG", "W"}) {
+            for (const std::string &kind: {"L", "A", "G", "AL", "T", "CM", "BG", "W", "DD"}) {
                 for (std::string line: dh.sheetList(kind)) {
                     if (line.rfind(kind + ";", 0) == 0) line.erase(0, kind.size() + 1);
                     dh.sheetDelete(kind + line.substr(0, line.find(';')));
@@ -5646,8 +5674,9 @@ static void testTaxSecurities() {
         auto has = [&out](const std::string &line) {
             return std::find(out.begin(), out.end(), line) != out.end();
         };
-        CHECK(has("TS;2024;100;0;20;0;120;33;0;OWED;1"));
-        CHECK(has("TS;2025;0;50;0;2;-48;0;5.5;WITHHELD;1"));
+        CHECK(has("TS;2024;100;0;20;0;120;33;0;OWED;1;0"));
+        CHECK(has("TS;2025;0;50;0;2;-48;0;5.5;WITHHELD;1;0"));
+        CHECK(has("TDF;2024;IE00B4L5Y983;-"));     // held at the end of 2024, nothing entered
         CHECK(has("TSD;2024-09-01;IE00B4L5Y983;5;650;550;100"));
         CHECK(has("TSD;2025-03-01;IE00B4L5Y983;5;500;550;-50"));
         CHECK(has("TW;DEEMED;2024;0"));            // a fund held over the end of 2024
@@ -5658,6 +5687,23 @@ static void testTaxSecurities() {
         CHECK(has("TI;TAXPAID:2025;900005"));
         CHECK(has("TI;INT:2025;900006"));
         for (const auto &l: out) CHECK(l.rfind("TY;", 0) != 0);   // no crypto year
+
+        // The fund's deemed distribution for 2024 entered: taxed in 2024,
+        // the flag goes, and the basis of the 15 shares held rises by it
+        // (1650 + 30), so the 2025 sale is not taxed on it again.
+        const std::map<std::pair<int, std::string>, double> deemed2024{{{2024, "IE00B4L5Y983"}, 30.0}};
+        const std::map<std::pair<int, std::string>, double> deemed2023{{{2023, "IE00B4L5Y983"}, 99.0}};
+        const auto withDeemed = Tax::compute(rows, "", deemed2024);
+        auto hasD = [&withDeemed](const std::string &line) {
+            return std::find(withDeemed.begin(), withDeemed.end(), line) != withDeemed.end();
+        };
+        CHECK(hasD("TS;2024;100;0;20;0;150;41.25;0;OWED;1;30"));
+        CHECK(hasD("TDF;2024;IE00B4L5Y983;30"));
+        CHECK(!hasD("TW;DEEMED;2024;0"));
+        CHECK(hasD("TSD;2025-03-01;IE00B4L5Y983;5;500;560;-60"));
+        CHECK(hasD("TS;2025;0;60;0;2;-58;0;5.5;WITHHELD;1;0"));
+        // An entry for a fund not held at that year's end changes nothing.
+        CHECK(Tax::compute(rows, "", deemed2023) == out);
     }
 
     SECTION("tax: crypto rows name their figures for the drill-down");
@@ -6099,6 +6145,7 @@ int main() {
     testBalanceSheet();
     testNetWorthSnapshot();
     testRetiredStockLines();
+    testDeemedLines();
     testPriceCache();
     testPriceHierarchyReorder();
     testXmlSerialization();

@@ -288,7 +288,7 @@ struct Position {
 
 //! The securities side of a year (KESt 27.5 % on all of it).
 struct SecYear {
-    double gains = 0, losses = 0, dividends = 0, interest = 0, withheld = 0;
+    double gains = 0, losses = 0, dividends = 0, interest = 0, withheld = 0, deemed = 0;
     int disposals = 0;
 };
 
@@ -323,7 +323,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows) {
     return {out.begin(), out.end()};
 }
 
-std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices) {
+std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
+                                 const std::map<std::pair<int, std::string>, double> &deemed) {
     std::map<std::string, double> price;   // "FX;USD;2024-03-01" -> value
     size_t start = 0;
     while (start <= prices.size()) {
@@ -363,15 +364,29 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
         if (list.empty() || list.back() != id) list.push_back(id);
     };
     // Funds held at a year's end before the broker withholds: their deemed
-    // distributions are not in the statement.
+    // distributions are not in the statement. An entered one is taxed in
+    // that year and raises the fund's basis, so a later sale does not tax
+    // it again; a fund without one flags the year.
     std::set<int> deemedYears;
+    std::vector<std::string> deemedFunds;
     int lastYear = 0;
     auto closeYearsBefore = [&](int year) {
         if (lastYear == 0) lastYear = year;
         for (; lastYear < year; ++lastYear) {
             if (lastYear >= kWithheldFromYear) continue;
-            for (const auto &[isin, p]: positions)
-                if (isFundIsin(isin) && p.qty > 1e-9) deemedYears.insert(lastYear);
+            for (auto &[isin, p]: positions) {
+                if (!isFundIsin(isin) || p.qty <= 1e-9) continue;
+                const std::string head = "TDF;" + std::to_string(lastYear) + ";" + isin + ";";
+                auto it = deemed.find({lastYear, isin});
+                if (it == deemed.end()) {
+                    deemedYears.insert(lastYear);
+                    deemedFunds.push_back(head + "-");
+                    continue;
+                }
+                p.cost += it->second;
+                secYears[lastYear].deemed += it->second;
+                deemedFunds.push_back(head + num(it->second));
+            }
         }
     };
     // Basis carried from a swap's out legs to its in legs (same minute).
@@ -528,13 +543,15 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     }
     out.insert(out.end(), disposals.begin(), disposals.end());
     for (const auto &[year, sy]: secYears) {
-        const double net = sy.gains - sy.losses + sy.dividends + sy.interest;
+        const double net = sy.gains - sy.losses + sy.dividends + sy.interest + sy.deemed;
         out.push_back("TS;" + std::to_string(year) + ";" + num(sy.gains) + ";" + num(sy.losses) + ";" +
                       num(sy.dividends) + ";" + num(sy.interest) + ";" + num(net) + ";" +
                       num(std::max(0.0, net) * kRate) + ";" + num(sy.withheld) + ";" +
-                      (year >= kWithheldFromYear ? "WITHHELD" : "OWED") + ";" + std::to_string(sy.disposals));
+                      (year >= kWithheldFromYear ? "WITHHELD" : "OWED") + ";" + std::to_string(sy.disposals) + ";" +
+                      num(sy.deemed));
     }
     out.insert(out.end(), secDisposals.begin(), secDisposals.end());
+    out.insert(out.end(), deemedFunds.begin(), deemedFunds.end());
     for (const int year: deemedYears) out.push_back("TW;DEEMED;" + std::to_string(year) + ";0");
     for (const auto &[coin, qty]: uncovered) out.push_back("TW;UNCOVERED;" + coin + ";" + num(qty));
     for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);

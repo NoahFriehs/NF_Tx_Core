@@ -314,7 +314,11 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         return transactionManager->getSpentSeriesOf(currencies, window);
     }
     if (head == "TAXNEEDS") return Tax::needs(transactionManager->getTransactions());
-    if (head == "TAX") return Tax::compute(transactionManager->getTransactions(), arg);
+    if (head == "TAX") {
+        std::map<std::pair<int, std::string>, double> deemed;
+        for (const auto &d: sheet_.getDeemed()) deemed[{d.year, d.isin}] = d.eur;
+        return Tax::compute(transactionManager->getTransactions(), arg, deemed);
+    }
     const auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
     const auto overrides = sheet_.overrideMap();
     if (head == "FIRE") {

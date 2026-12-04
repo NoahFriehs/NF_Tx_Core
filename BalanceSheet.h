@@ -124,6 +124,18 @@ struct CategoryOverride {
     SpendCategory category = SpendCategory::Other;
 };
 
+//! One fund's deemed distribution for a year (ausschüttungsgleiche Erträge,
+//! from the OeKB fund report), entered by the user: the broker statement
+//! does not carry it. The tax overview taxes it and raises the fund's basis.
+struct DeemedDistribution {
+    //! App-generated id, the upsert/delete key.
+    std::string id;
+    int year = 0;
+    std::string isin;
+    //! EUR, >= 0.
+    double eur = 0.0;
+};
+
 //! One watched coin or ticker (the watchlist collection): followed, not held.
 struct WatchItem {
     //! App-generated id (a UUID), the upsert/delete key.
@@ -300,6 +312,9 @@ public:
 
     //! The watchlist (active; input order).
     const std::vector<WatchItem> &getWatchlist() const { return watchlist_; }
+
+    //! The deemed distributions (active; input order).
+    const std::vector<DeemedDistribution> &getDeemed() const { return deemed_; }
 
     //! The budget collection (active; input order).
     const std::vector<Budget> &getBudgets() const { return budgets_; }
@@ -513,10 +528,13 @@ private:
                                   CategoryOverride &out);
     static bool parseBudgetLine(const std::string &line, std::string &outId, Budget &out);
     static bool parseWatchLine(const std::string &line, std::string &outId, WatchItem &out);
+    //! "DD;<id>;<year>;<isin>;<eur>" - year 1900..2100, a well-formed ISIN, eur >= 0.
+    static bool parseDeemedLine(const std::string &line, std::string &outId, DeemedDistribution &out);
     static bool parseBudgetLatchLine(const std::string &line, std::string &outKey, int &outLevel);
     static std::string overrideLine(const CategoryOverride &o);
     static std::string budgetLine(const Budget &b);
     static std::string watchLine(const WatchItem &w);
+    static std::string deemedLine(const DeemedDistribution &d);
     //! Parse + validate one manual transaction (the "T" kind).
     static bool parseManualLine(const std::string &line, std::string &outId,
                                 ManualTx &out);
@@ -538,6 +556,7 @@ private:
     std::vector<CategoryOverride> overrides_;
     std::vector<Budget> budgets_;
     std::vector<WatchItem> watchlist_;
+    std::vector<DeemedDistribution> deemed_;
     FireSettings fire_;
     bool fireSet_ = false;
     std::map<std::string, int> budgetLatches_;

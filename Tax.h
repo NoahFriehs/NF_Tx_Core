@@ -8,8 +8,10 @@
 // dividends ("Ertrag") and interest ("Zinsen"), all at 27.5 % KESt; the
 // broker's tax rows ("Steuern") are what it withheld. From 2025 on Trade
 // Republic withholds the KESt for Austrians; earlier years are owed through
-// the E1kv. A fund's deemed distributions are not in the statement: years
-// before 2025 with a fund held at the year's end are flagged.
+// the E1kv. A fund's deemed distributions are not in the statement: the
+// user enters them per fund and year (the OeKB report); each is taxed in its
+// year and raises the fund's basis at the year's end. Years before 2025 with
+// a fund held at the year's end and no entry for it are flagged.
 // Amounts in another currency than EUR and transfer-in values the rows do
 // not carry come from the caller (the app's price caches): needs() lists
 // them, compute() takes them.
@@ -17,7 +19,9 @@
 #ifndef NF_TX_CORE_TAX_H
 #define NF_TX_CORE_TAX_H
 
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Transaction/BaseTransaction.h"
@@ -36,21 +40,26 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 //!       Alt disposals; estimate = 27.5 % of a positive net)
 //!   "TD;<YYYY-MM-DD>;<coin>;<qty>;<proceeds>;<basis>;<gain>;<ALT|NEU>" per
 //!       disposal portion, chronological
-//!   "TS;<year>;<gains>;<losses>;<dividends>;<interest>;<net>;<kest>;<withheld>;<WITHHELD|OWED>;<disposals>"
-//!       per year with a security sale, dividend, interest or tax row
-//!       (net = gains - losses + dividends + interest; kest = 27.5 % of a
-//!       positive net; withheld = the broker's tax rows)
+//!   "TS;<year>;<gains>;<losses>;<dividends>;<interest>;<net>;<kest>;<withheld>;<WITHHELD|OWED>;<disposals>;<deemed>"
+//!       per year with a security sale, dividend, interest, tax row or
+//!       deemed distribution (net = gains - losses + dividends + interest +
+//!       deemed; kest = 27.5 % of a positive net; withheld = the broker's
+//!       tax rows)
+//!   "TDF;<year>;<isin>;<eur|->" per fund held at the end of a year before
+//!       the broker withheld: its entered deemed distribution, "-" = none
 //!   "TSD;<YYYY-MM-DD>;<isin>;<qty>;<proceeds>;<basis>;<gain>" per security sale
 //!   "TW;<code>;<subject>;<value>" warnings: UNCOVERED (coin or ISIN, qty sold
 //!       beyond the known lots - basis 0), NOPRICE (cur or coin, day - valued
 //!       0), SKIPPED (row kind, count - rows the rules do not cover), DEEMED
 //!       (year, 0 - a fund held at the end of a year before the broker
-//!       withheld: its deemed distributions are missing)
+//!       withheld has no deemed distribution entered)
 //!   "TI;<ref>;<id,id,...>" the rows behind a figure, for the drill-down:
 //!       SELL:<year>, REWARD:<year> (crypto), SSELL:<year>, DIV:<year>,
 //!       INT:<year>, TAXPAID:<year> (securities / broker), SKIPPED:<kind>,
 //!       UNCOVERED:<coin>, NOPRICE
-std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices);
+//! [deemed] = (year, ISIN) -> the entered deemed distribution in EUR.
+std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
+                                 const std::map<std::pair<int, std::string>, double> &deemed = {});
 
 } // namespace Tax
 
