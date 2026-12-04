@@ -498,7 +498,11 @@ void TransactionManager::rebuildLedgers() {
                 if (currency != c && tx.getToCurrencyType() == c) return addTo(tx);
                 return add(tx);
             case crypto_viban_exchange:
-                return currency == c ? withdraw(tx) : add(tx);
+                // A Trade Republic sale is booked as a signed row (quantity
+                // and EUR both negative); a CDC sale keeps the export's
+                // positive native and went through withdraw.
+                if (currency == c) return tx.getNativeAmount() < 0.0L ? add(tx) : withdraw(tx);
+                return add(tx);
             case dust_conversion_debited:
                 return withdraw(tx);
             case crypto_purchase:

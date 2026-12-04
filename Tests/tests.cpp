@@ -5827,6 +5827,9 @@ static void testTradeRepublicStatement() {
         const auto lines = loadFixture("tr_statement.txt");
         TransactionManager tm;
         CHECK(tm.importTradeRepublic(lines) == 12);   // 11 rows + the opening balance
+        // A restart rebuilds the ledgers from the saved rows: the sale must
+        // replay as booked, or the ETF drops out of the daily series.
+        checkLedgersSurviveLoad(tm, "tr");
         const auto &eur = tm.getWallets().at("EUR");
         CHECK_NEAR(static_cast<double>(eur.getBalance()), 92.92, 1e-9);
         // Money in and out (deposits, trades, card, payout) moves "spent";
