@@ -5489,6 +5489,21 @@ static void testNativeFx() {
     }
 }
 
+static void testOpenPositions() {
+    SECTION("query OPEN: a position moved out to 0 keeps its wallet but is not open");
+    {
+        auto &dh = DataHolder::GetInstance();
+        dh.query("FXSET;");
+        CHECK(initWithData({CDC_HEADER, cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
+                            cdcLine("2024-03-02 10:00:00", "ETH", "0.3", "300", "crypto_purchase"),
+                            cdcLine("2024-03-03 10:00:00", "ETH", "-0.1", "100", "crypto_withdrawal"),
+                            cdcLine("2024-03-04 10:00:00", "ETH", "-0.2", "200", "crypto_withdrawal")},
+                           Mode::CDC, "tests.log", 0));
+        CHECK(dh.GetTransactionManager()->getWallets().count("ETH") == 1);
+        CHECK(dh.query("OPEN") == std::vector<std::string>{"BTC"});
+    }
+}
+
 static void testOwnExportRestore() {
     SECTION("own export: rows parse back with escaped text and empty fields");
     {
@@ -6232,6 +6247,7 @@ int main() {
     testWrapUpCrypto();
     testCurveTwelveColumns();
     testLedgerRebuildOnLoad();
+    testOpenPositions();
     testOwnExportRestore();
     testStateV6();
     testNativeFx();

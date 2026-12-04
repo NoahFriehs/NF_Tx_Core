@@ -296,6 +296,15 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &[currency, n]: rows) out.push_back(currency + ";" + std::to_string(n));
         return out;
     }
+    if (head == "OPEN") {
+        // The wallets still holding something: a position sold to 0 keeps
+        // its wallet (and ledger) but needs no price any more. A sale of the
+        // whole position can leave a float residue, hence the tolerance.
+        std::vector<std::string> out;
+        for (const auto &[currency, wallet]: transactionManager->getWallets())
+            if (std::fabs(static_cast<double>(wallet.getBalance())) > 1e-9) out.push_back(currency);
+        return out;
+    }
     if (head == "CATEGORIES") {
         std::vector<std::string> out;
         for (SpendCategory c: allSpendCategories()) out.emplace_back(spendCategoryToken(c));
