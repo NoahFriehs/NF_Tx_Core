@@ -129,7 +129,7 @@ struct WatchItem {
     //! App-generated id (a UUID), the upsert/delete key.
     std::string id;
     //! A crypto symbol ("BTC") or a market ticker ("EUNL.DE"): 1..16 chars
-    //! of [A-Z0-9.^=-] (the stock-symbol rule).
+    //! of [A-Z0-9.^=-] (the ticker rule).
     std::string symbol;
     //! The day it was added (YYYY-MM-DD) - the "since added" reference.
     std::string added;
@@ -270,32 +270,6 @@ struct Asset {
     std::string note;
 };
 
-//! One user-maintained stock / ETF holding (the stock collection). The
-//! user declares the quantity; the VALUE is core-computed from the
-//! current EUR price the app pushes (setStockPrices) - a holding with no
-//! pushed price is "unpriced" and counts as 0 (the snapshot reports how
-//! many, the UI flags them).
-struct StockHolding {
-    //! App-generated id (a UUID), the upsert/delete key. Same rules as
-    //! Liability::id.
-    std::string id;
-    //! The market ticker as the price provider knows it ("VWCE.DE",
-    //! "AAPL"): 1..16 chars of [A-Z0-9.^=-].
-    std::string symbol;
-    //! Optional free user text (escaped; empty = none, "-" in the line).
-    std::string label;
-    //! Units held (> 0, finite; fractional shares allowed).
-    double quantity = 0.0;
-    //! Optional total purchase cost, EUR (>= 0) - a reference value the
-    //! display shows, never consumed by the core's math.
-    bool hasCost = false;
-    double costEur = 0.0;
-    //! Optional held-since date ("YYYY-MM-DD", stored verbatim) - the
-    //! start of the holding's point-in-time history (app-side charts).
-    bool hasSince = false;
-    std::string since;
-};
-
 class BalanceSheet {
 public:
     //! The liability collection (active; input order, which the line list
@@ -314,9 +288,6 @@ public:
     //! The price alert collection (active; input order).
     const std::vector<PriceAlert> &getPriceAlerts() const { return priceAlerts_; }
     std::vector<PriceAlert> &mutablePriceAlerts() { return priceAlerts_; }
-
-    //! The stock holding collection (active; input order).
-    const std::vector<StockHolding> &getStockHoldings() const { return stockHoldings_; }
 
     //! The manual transaction collection (active; input order).
     const std::vector<ManualTx> &getManualTxs() const { return manualTxs_; }
@@ -340,18 +311,6 @@ public:
     void setBudgetLatch(const std::string &budgetId, const std::string &month, int level);
     //! Drops latches of other months and of deleted budgets; true = any dropped.
     bool pruneBudgetLatches(const std::string &month);
-
-    //! Replace the current EUR stock prices (symbol -> price, finite and
-    //! > 0; anything else is ignored). Runtime state, NOT persisted: the
-    //! app pushes its cached prices at core start and after each pass.
-    void setStockPrices(const std::map<std::string, double> &prices);
-
-    //! The current EUR price of [symbol]; false = none pushed.
-    bool stockPrice(const std::string &symbol, double &out) const;
-
-    //! The sum of the priced holdings' values (qty x current price);
-    //! [unpricedOut] = the number of holdings with no price (counted as 0).
-    double stocksTotal(size_t &unpricedOut) const;
 
     //! The core-owned goal-achieved latches (goal id -> latch). A latch
     //! EXISTS only while its goal is latched as reached (the fired state
@@ -377,7 +336,7 @@ public:
     //! The net-worth snapshot - the read-only contract the net-worth
     //! screen shows. Consumers dispatch on the KIND PREFIX, never the
     //! position (each collection appends its lines after the NW line):
-    //!   NW;<trackedAssets>;<nonFinancial>;<liabilities>;<net>;<stocks>;<unpriced>
+    //!   NW;<trackedAssets>;<nonFinancial>;<liabilities>;<net>
     //! followed by one GP line per goal, in stored goal order:
     //!   GP;<id>;<current>;<target>;<progress|->;<reached|->>
     //! [trackedAssetsEur] = the core's own current EUR wallet value, the
@@ -387,9 +346,7 @@ public:
     //! never drift from it). SIGNED: a negative buffer or a negative
     //! wallet can make it negative; [nonFinancial] = assetsTotal();
     //! [liabilities] = the sum of the closed-form current balances at
-    //! [asOf]; [stocks] = stocksTotal() (the priced holdings);
-    //! [unpriced] = the number of holdings without a price (an integer);
-    //! [net] = tracked + nonFinancial + stocks - liabilities (SIGNED -
+    //! [asOf]; [net] = tracked + nonFinancial - liabilities (SIGNED -
     //! debts above assets stay negative, never clamped).
     //! GP line fields: [current] = the goal's METRIC value (NET_WORTH =
     //! the net field, ASSETS = the tracked value - both SIGNED); [target]
@@ -462,15 +419,6 @@ public:
     //!     targetDate - YYYY-MM-DD (validated) or "-" for none
     //!     metric     - "NET_WORTH" or "ASSETS" (case-sensitive; anything
     //!                  else is rejected)
-    //! The stock holding line (kind "S"), optionally followed by the
-    //! core-computed trailer ;val;<valueEur|-> (recomputed on emit,
-    //! ignored on set, like the liability balance):
-    //!   S;<id>;<symbol>;<label|->;<quantity>;<costEur|->;<since|->
-    //!     symbol   - 1..16 chars of [A-Z0-9.^=-]
-    //!     label    - escaped text, max 512 chars, "-" for none
-    //!     quantity - decimal > 0 (finite)
-    //!     costEur  - decimal >= 0 or "-"
-    //!     since    - YYYY-MM-DD (validated) or "-"
     //! The manual transaction line (kind "T", no trailer):
     //!   T;<id>;<timeISO>;<type>;<symbol>;<amount>;<eur>;<note|->
     //!     timeISO - YYYY-MM-DDTHH:MM:SS (validated)
@@ -530,23 +478,13 @@ public:
     //! in the snapshot, not the line).
     static std::string lineOf(const Goal &g);
 
-    //! The line of one stock holding (the set form, no value trailer).
-    static std::string lineOf(const StockHolding &h);
-
     //! The line of one manual transaction.
     static std::string lineOf(const ManualTx &t);
 
 private:
-    //! net = tracked + nonFinancial + stocks - liabilities at [asOf]: the
+    //! net = tracked + nonFinancial - liabilities at [asOf]: the
     //! ONE net-worth formula the snapshot and the goal pass share.
     double netWorth(double trackedAssetsEur, const std::tm &asOf) const;
-    //! The stock holding as a line, with the value trailer when
-    //! [withValue] (the list/save form) - see setLine for the shape.
-    std::string stockLine(const StockHolding &h, bool withValue) const;
-    //! Parse + validate one stock holding (same contract for the "S"
-    //! kind; a trailing ;val;<..> is accepted and ignored).
-    static bool parseStockLine(const std::string &line, std::string &outId,
-                               StockHolding &out);
     //! The current liability as a line (the public single-entry form).
     static std::string liabilityLine(const Liability &l, const std::tm &asOf);
     //! The current asset as a line (the single-entry form).
@@ -596,7 +534,6 @@ private:
     std::vector<Goal> goals_;
     std::vector<PriceAlert> priceAlerts_;
     std::map<std::string, GoalLatch> goalLatches_;
-    std::vector<StockHolding> stockHoldings_;
     std::vector<ManualTx> manualTxs_;
     std::vector<CategoryOverride> overrides_;
     std::vector<Budget> budgets_;
@@ -604,7 +541,6 @@ private:
     FireSettings fire_;
     bool fireSet_ = false;
     std::map<std::string, int> budgetLatches_;
-    std::map<std::string, double> stockPrices_;
 };
 
 // The line-format text helpers (the single escape rule, both directions).

@@ -256,7 +256,7 @@ bool validLabel(const std::string &label) {
 
 //! A market ticker: 1..16 chars of [A-Z0-9.^=-] (Yahoo's vocabulary:
 //! "VWCE.DE", "^GSPC", "EURUSD=X", "BRK-B").
-bool validStockSymbol(const std::string &symbol) {
+bool validTicker(const std::string &symbol) {
     if (symbol.empty() || symbol.size() > kMaxSymbolLength) return false;
     for (char c: symbol) {
         const bool ok = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
@@ -294,41 +294,6 @@ bool BalanceSheet::parseAssetLine(const std::string &line, std::string &outId,
     out.valueEur = value;
     out.updated = f[5];   // the validated form, stored verbatim
     out.note = std::move(note);
-    return true;
-}
-
-bool BalanceSheet::parseStockLine(const std::string &line, std::string &outId,
-                                  StockHolding &out) {
-    const std::vector<std::string> f = SheetSerde::splitLine(line);
-    // Set form: kind + 6 fields; the list form appends ;val;<value|->
-    // (core-computed, ignored here so a list line round-trips).
-    if (f.size() != 7 && !(f.size() == 9 && f[7] == "val")) return false;
-    if (f[0] != "S") return false;
-    outId = f[1];
-    if (!validId(outId)) return false;
-    if (!validStockSymbol(f[2])) return false;
-    const std::string label = f[3] == "-" ? std::string() : f[3];
-    if (label.size() > kMaxLabelLength) return false;
-    double quantity = 0.0;
-    if (!SheetSerde::parseDecimal(f[4], quantity) || quantity <= 0.0) return false;
-
-    out = StockHolding();
-    out.id = outId;
-    out.symbol = f[2];
-    out.label = label;
-    out.quantity = quantity;
-    if (f[5] != "-") {
-        double cost = 0.0;
-        if (!SheetSerde::parseDecimal(f[5], cost) || cost < 0.0) return false;
-        out.hasCost = true;
-        out.costEur = cost;
-    }
-    if (f[6] != "-") {
-        int y, m, d;
-        if (!SheetSerde::parseDate(f[6], y, m, d)) return false;
-        out.hasSince = true;
-        out.since = f[6];   // the validated form, stored verbatim
-    }
     return true;
 }
 
@@ -474,7 +439,7 @@ bool BalanceSheet::parseWatchLine(const std::string &line, std::string &outId, W
     if (f.size() != 4 || f[0] != "W") return false;
     outId = f[1];
     if (!validId(outId)) return false;
-    if (!validStockSymbol(f[2])) return false;
+    if (!validTicker(f[2])) return false;
     int y, m, d;
     if (!SheetSerde::parseDate(f[3], y, m, d)) return false;
     out = WatchItem();
@@ -725,22 +690,6 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
-    if (kind == "S") {
-        std::string id;
-        StockHolding holding;
-        if (!parseStockLine(line, id, holding)) {
-            FileLog::w("BalanceSheet", "setLine rejected a stock line (shape/fields failed validation)");
-            return false;
-        }
-        auto it = std::find_if(stockHoldings_.begin(), stockHoldings_.end(),
-                               [&](const StockHolding &h) { return h.id == id; });
-        if (it != stockHoldings_.end()) {
-            *it = std::move(holding);   // upsert: replace in place, keep the position
-        } else {
-            stockHoldings_.push_back(std::move(holding));
-        }
-        return true;
-    }
     if (kind == "CM") {
         std::string id;
         CategoryOverride o;
@@ -891,13 +840,6 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
         goalLatches_.erase(id);   // the goal is gone: its latch is too
         return true;
     }
-    if (kindId[0] == 'S') {
-        auto it = std::find_if(stockHoldings_.begin(), stockHoldings_.end(),
-                               [&](const StockHolding &h) { return h.id == id; });
-        if (it == stockHoldings_.end()) return false;
-        stockHoldings_.erase(it);
-        return true;
-    }
     if (kindId[0] == 'T') {
         auto it = std::find_if(manualTxs_.begin(), manualTxs_.end(),
                                [&](const ManualTx &t) { return t.id == id; });
@@ -1009,68 +951,10 @@ std::string BalanceSheet::lineOf(const Goal &g) {
     return goalLine(g);
 }
 
-std::string BalanceSheet::stockLine(const StockHolding &h, bool withValue) const {
-    std::string line = "S;";
-    line += h.id;
-    line += ';';
-    line += h.symbol;
-    line += ';';
-    line += h.label.empty() ? std::string("-") : SheetSerde::escapeField(h.label);
-    line += ';';
-    line += SheetSerde::formatDecimal(h.quantity);
-    line += ';';
-    line += h.hasCost ? SheetSerde::formatDecimal(h.costEur) : std::string("-");
-    line += ';';
-    line += h.hasSince ? h.since : std::string("-");
-    if (withValue) {
-        double price;
-        line += ";val;";
-        line += stockPrice(h.symbol, price)
-                ? SheetSerde::formatDecimal(h.quantity * price)
-                : std::string("-");
-    }
-    return line;
-}
-
-std::string BalanceSheet::lineOf(const StockHolding &h) {
-    return BalanceSheet().stockLine(h, false);
-}
-
-void BalanceSheet::setStockPrices(const std::map<std::string, double> &prices) {
-    stockPrices_.clear();
-    for (const auto &entry: prices) {
-        if (std::isfinite(entry.second) && entry.second > 0.0) {
-            stockPrices_.emplace(entry.first, entry.second);
-        }
-    }
-}
-
-bool BalanceSheet::stockPrice(const std::string &symbol, double &out) const {
-    auto it = stockPrices_.find(symbol);
-    if (it == stockPrices_.end()) return false;
-    out = it->second;
-    return true;
-}
-
-double BalanceSheet::stocksTotal(size_t &unpricedOut) const {
-    unpricedOut = 0;
-    double total = 0.0;
-    for (const auto &h: stockHoldings_) {
-        double price;
-        if (stockPrice(h.symbol, price)) {
-            total += h.quantity * price;
-        } else {
-            ++unpricedOut;
-        }
-    }
-    return total;
-}
-
 double BalanceSheet::netWorth(double trackedAssetsEur, const std::tm &asOf) const {
     double liabilities = 0.0;
     for (const auto &l: liabilities_) liabilities += l.balanceAsOf(asOf);
-    size_t unpriced = 0;
-    return trackedAssetsEur + assetsTotal() + stocksTotal(unpriced) - liabilities;
+    return trackedAssetsEur + assetsTotal() - liabilities;
 }
 
 std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const std::tm &asOf) const {
@@ -1087,9 +971,6 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
     } else if (kind == "AL") {
         lines.reserve(priceAlerts_.size());
         for (const auto &a: priceAlerts_) lines.push_back(alertLine(a));
-    } else if (kind == "S") {
-        lines.reserve(stockHoldings_.size());
-        for (const auto &h: stockHoldings_) lines.push_back(stockLine(h, true));
     } else if (kind == "CM") {
         for (const auto &o: overrides_) lines.push_back(overrideLine(o));
     } else if (kind == "BG") {
@@ -1125,10 +1006,6 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
     for (const auto &a: priceAlerts_) {
         if (!text.empty()) text += '\n';
         text += alertLine(a);
-    }
-    for (const auto &h: stockHoldings_) {
-        if (!text.empty()) text += '\n';
-        text += stockLine(h, true);
     }
     for (const auto &t: manualTxs_) {
         if (!text.empty()) text += '\n';
@@ -1187,7 +1064,6 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::vector<Goal> nextGoals;
     std::vector<PriceAlert> nextAlerts;
     std::map<std::string, GoalLatch> nextLatches;
-    std::vector<StockHolding> nextStocks;
     std::vector<ManualTx> nextManual;
     std::vector<CategoryOverride> nextOverrides;
     std::vector<Budget> nextBudgets;
@@ -1245,15 +1121,9 @@ size_t BalanceSheet::parse(const std::string &text) {
                                "Sheet section line rejected on load (skipped): " + line);
                 }
             } else if (kind == "S") {
-                std::string id;
-                StockHolding holding;
-                if (parseStockLine(line, id, holding)) {
-                    nextStocks.push_back(std::move(holding));
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
+                // The retired stock holdings: positions are ISIN wallets
+                // now. The line is logged whole, the next save drops it.
+                FileLog::w("BalanceSheet", "Retired stock line dropped on load: " + line);
             } else if (kind == "CM" || kind == "BG" || kind == "BX") {
                 std::string id;
                 CategoryOverride o;
@@ -1325,7 +1195,6 @@ size_t BalanceSheet::parse(const std::string &text) {
     goals_ = std::move(nextGoals);
     priceAlerts_ = std::move(nextAlerts);
     goalLatches_ = std::move(nextLatches);
-    stockHoldings_ = std::move(nextStocks);
     manualTxs_ = std::move(nextManual);
     overrides_ = std::move(nextOverrides);
     budgets_ = std::move(nextBudgets);
@@ -1454,8 +1323,6 @@ std::vector<std::string> BalanceSheet::snapshot(double trackedAssetsEur,
     // negative wallet can make it negative) and the NET (debts above
     // assets). Never clamped, unlike the non-negative line fields (the
     // asset sum and the liability sum are sums of non-negative values).
-    size_t unpricedStocks = 0;
-    const double stocks = stocksTotal(unpricedStocks);
     const double net = netWorth(trackedAssetsEur, asOf);
     std::string line = "NW;";
     line += SheetSerde::formatDecimalSigned(trackedAssetsEur);
@@ -1465,10 +1332,6 @@ std::vector<std::string> BalanceSheet::snapshot(double trackedAssetsEur,
     line += SheetSerde::formatDecimal(liabilities);
     line += ';';
     line += SheetSerde::formatDecimalSigned(net);
-    line += ';';
-    line += SheetSerde::formatDecimal(stocks);
-    line += ';';
-    line += std::to_string(unpricedStocks);
     std::vector<std::string> lines;
     lines.push_back(line);
     // One GP line per goal, AFTER the NW line (kinds dispatch, positions
