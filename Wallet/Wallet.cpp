@@ -69,6 +69,14 @@ bool Wallet::withdraw(BaseTransaction &transaction) {
     return true;
 }
 
+void Wallet::book(BaseTransaction &transaction, const LedgerDelta &delta) {
+    transactions.push_back(transaction);
+    balance += delta.balance;
+    moneySpent += delta.spent;
+    bonusBalance += delta.bonus;
+    ledger.push_back(delta);
+}
+
 std::vector<BaseTransaction> Wallet::getTransactions() const {
     return transactions;
 }

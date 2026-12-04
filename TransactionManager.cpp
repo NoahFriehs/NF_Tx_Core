@@ -185,6 +185,19 @@ void TransactionManager::addCardTransactionsToWallets(size_t begin, size_t count
     }
 }
 
+// A disposal row: the coin and its cost leave, whatever sign the source
+// gives them (a CDC sale: amount negative, native positive; a Trade
+// Republic sale: both negative).
+static LedgerDelta sellDelta(const BaseTransaction &tx) {
+    return {-std::fabs(tx.getAmount()), -std::fabs(tx.getNativeAmount()), 0.0L};
+}
+
+// The cash side of a CDC sale: the EUR proceeds arrive; "spent" keeps the
+// native as the cash wallet always booked it.
+static LedgerDelta proceedsDelta(const BaseTransaction &tx) {
+    return {std::fabs(tx.getNativeAmount()), tx.getNativeAmount(), 0.0L};
+}
+
 void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count) {
     if (parseBudgetExceeded()) {
         FileLog::e("TransactionManager", "Parse budget exceeded: aborting wallet build");
@@ -255,12 +268,18 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                 getOrCreateWallet(outWallets, tx.getCurrencyType()).withdraw(tx);
                 break;
             }
-            case crypto_viban_exchange:
-                wallet->withdraw(tx);
-                getOrCreateWallet(wallets, "EUR").addTransaction(tx, false);
+            case crypto_viban_exchange: {
+                // The export's coin amount is negative, its native positive:
+                // the coin leaves, the EUR proceeds (the native, EUR after
+                // the import conversion) arrive in the cash wallet.
+                wallet->book(tx, sellDelta(tx));
+                auto &eur = getOrCreateWallet(wallets, "EUR");
+                tx.setWalletId(eur.getWalletId());
+                eur.book(tx, proceedsDelta(tx));
                 break;
+            }
             case dust_conversion_debited:
-                wallet->withdraw(tx);
+                wallet->book(tx, sellDelta(tx));
                 break;
             case STRING:
                 FileLog::w("TransactionManager",
@@ -498,13 +517,9 @@ void TransactionManager::rebuildLedgers() {
                 if (currency != c && tx.getToCurrencyType() == c) return addTo(tx);
                 return add(tx);
             case crypto_viban_exchange:
-                // A Trade Republic sale is booked as a signed row (quantity
-                // and EUR both negative); a CDC sale keeps the export's
-                // positive native and went through withdraw.
-                if (currency == c) return tx.getNativeAmount() < 0.0L ? add(tx) : withdraw(tx);
-                return add(tx);
+                return currency == c ? sellDelta(tx) : proceedsDelta(tx);
             case dust_conversion_debited:
-                return withdraw(tx);
+                return sellDelta(tx);
             case crypto_purchase:
                 if (currency != c) {
                     // The fiat side of a BlockPit trade: a purchase (crypto
@@ -1050,6 +1065,9 @@ bool tmBefore(const std::tm &a, const std::tm &b) {
 }
 
 std::string dailyValue(double v) {
+    // A sale of the whole position leaves a float residue whose sign
+    // depends on the summation order: below the printed precision it is 0.
+    if (std::fabs(v) < 5e-7) v = 0.0;
     return std::to_string(v);
 }
 

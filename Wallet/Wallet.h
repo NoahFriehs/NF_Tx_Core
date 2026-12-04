@@ -41,6 +41,10 @@ public:
     //! Add a transaction to the wallet to withdraw
     bool withdraw(BaseTransaction &transaction);
 
+    //! Add a transaction with an explicit effect (a row whose sign the
+    //! export does not carry the way add/withdraw read it).
+    void book(BaseTransaction &transaction, const LedgerDelta &delta);
+
     //void addBonus(BaseTransaction &transaction);
 
     void updateTransaction(BaseTransaction &transaction);

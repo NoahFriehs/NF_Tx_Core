@@ -5419,6 +5419,27 @@ static void testOpenPositions() {
     }
 }
 
+static void testCdcSellBalances() {
+    SECTION("cdc: a sale lowers the coin, the proceeds reach the cash wallet; a dust debit lowers the coin");
+    {
+        DataHolder::GetInstance().query("FXSET;");
+        auto tm = buildTmFromCdcLines({
+                "2024-03-02 10:00:00,Buy ETH,ETH,0.3,,,EUR,300,320,crypto_purchase,",
+                "2024-03-03 10:00:00,ETH -> EUR,ETH,-0.1,EUR,100,EUR,100,107,crypto_viban_exchange,",
+                "2024-03-04 10:00:00,ETH -> EUR,ETH,-0.2,EUR,250,EUR,250,267,crypto_viban_exchange,",
+                "2024-03-05 10:00:00,Buy DOGE,DOGE,10,,,EUR,1,1,crypto_purchase,",
+                "2024-03-06 10:00:00,Convert,DOGE,-4,,,EUR,0.4,0.4,dust_conversion_debited,",
+        });
+        const auto &w = tm->getWallets();
+        CHECK_NEAR(static_cast<double>(w.at("ETH").getBalance()), 0.0, 1e-12);
+        CHECK_NEAR(static_cast<double>(w.at("ETH").getMoneySpent()), 300.0 - 100.0 - 250.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(w.at("EUR").getBalance()), 350.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(w.at("DOGE").getBalance()), 6.0, 1e-12);
+        CHECK_NEAR(static_cast<double>(w.at("DOGE").getMoneySpent()), 0.6, 1e-9);
+        checkLedgersSurviveLoad(*tm, "cdcsell");
+    }
+}
+
 static void testOwnExportRestore() {
     SECTION("own export: rows parse back with escaped text and empty fields");
     {
@@ -6185,6 +6206,7 @@ int main() {
     testCurveTwelveColumns();
     testLedgerRebuildOnLoad();
     testOpenPositions();
+    testCdcSellBalances();
     testOwnExportRestore();
     testStateV6();
     testNativeFx();
