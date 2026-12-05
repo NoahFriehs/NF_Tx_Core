@@ -4658,6 +4658,15 @@ static void testSpending() {
     CHECK(Spending::merchantKey("A1 Telekom") == "a1 telekom");
     CHECK(Spending::merchantKey("123456") == "123456");   // nothing left: the text stays
     CHECK(Spending::displayMerchant("Crv*PAYPAL *Spotify AB 1111111111") == "PAYPAL Spotify AB");
+    // Card-text shapes with synthetic ids: reference suffixes, order ids, prefixes.
+    CHECK(Spending::displayMerchant("Spotify P4X7Q1Z8") == "Spotify");
+    CHECK(Spending::displayMerchant("Interspar dankt 1234567") == "Interspar dankt");
+    CHECK(Spending::displayMerchant("Ebay O*1-1234567-8") == "Ebay O");
+    CHECK(Spending::displayMerchant("Example Foods At Example_foods_") == "Example Foods At Example_foods_");
+    CHECK(Spending::displayMerchant("Sp Sample Foods Gmbh") == "Sample Foods Gmbh");
+    CHECK(Spending::merchantKey("Spotify P4X7Q1Z8") == Spending::merchantKey("Spotify P9K2M5R3"));
+    CHECK(Spending::categorize("Sp Fitnessland", "") == SpendCategory::Health);
+    CHECK(Spending::categorize("Interspar dankt 1234567", "") == SpendCategory::Groceries);
     CHECK(Spending::categorize("Crv*SPOTIFY AB", "") == SpendCategory::Subscriptions);
     CHECK(Spending::categorize("BP Tankstelle Wien", "") == SpendCategory::Transport);
     CHECK(Spending::categorize("BPOST shop", "") == SpendCategory::Shopping);   // "bp" is a whole word only

@@ -209,6 +209,10 @@ namespace Spending {
 
 namespace {
 
+//! Lower-case text prefixes that are not part of the merchant: refunds,
+//! Curve's "Crv*", and payment processors (Shopify "SP ", Square "SQ *").
+const char *const kMerchantPrefixes[] = {"refund reversal: ", "refund: ", "crv*", "sp ", "sq *"};
+
 //! [text] without its per-payment reference tokens (see merchantKey);
 //! case kept, tokens re-joined by one space. Nothing left = [text].
 std::string withoutReferences(const std::string &text) {
@@ -245,7 +249,7 @@ std::string withoutReferences(const std::string &text) {
 std::string displayMerchant(const std::string &merchant) {
     std::string s = merchant;
     const std::string low = lower(s);
-    for (const char *prefix: {"refund reversal: ", "refund: ", "crv*"}) {
+    for (const char *prefix: kMerchantPrefixes) {
         const std::string p(prefix);
         if (low.compare(0, p.size(), p) == 0) {
             s = s.substr(p.size());
@@ -267,7 +271,7 @@ std::string merchantKey(const std::string &merchant) {
         space = false;
         out += c;
     }
-    for (const char *prefix: {"refund reversal: ", "refund: ", "crv*"}) {
+    for (const char *prefix: kMerchantPrefixes) {
         const std::string p(prefix);
         if (out.compare(0, p.size(), p) == 0) out = out.substr(p.size());
     }
