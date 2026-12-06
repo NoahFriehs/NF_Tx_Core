@@ -1119,6 +1119,7 @@ static void testSaveFormatV3LegacyRead() {
 // semantics on the C surface (the init/restore sequence must not wipe
 // the sheet).
 static void testBalanceSheet() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("serde: escape round trip, upsert, delete, validation");
     {
         BalanceSheet sheet;
@@ -1543,8 +1544,7 @@ static void testBalanceSheet() {
         CHECK(sheetList("L").empty());
         CHECK(dh.getSheet().getLiabilities().empty());
 
-        // Cold DataHolder again: the next test (testImportStateSemantics)
-        // starts from a never-ready manager.
+        // A never-ready manager again.
         dh.SetTransactionManager(std::make_unique<TransactionManager>());
         CHECK(!dh.isInitialized());
 
@@ -1844,11 +1844,8 @@ static void testNetWorthSnapshot() {
 // no longer held, the goal swing (auto re-arm), the degenerate target,
 // the serde round trip, and the C surface with the auto-save latch
 // surviving an incarnation.
-//
-// The test lives at the END of main on purpose: it drives the
-// DataHolder singleton (the C surface) and leaves it in alert state -
-// no later test may depend on a particular sheet state.
 static void testAlerts() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("alerts: serde (the AL line) + the GA latch line");
     {
         BalanceSheet sheet;
@@ -3828,9 +3825,10 @@ static void testBlockPitFixture() {
 // order: clearAll() goes through DataHolder::GetTransactionManager(),
 // which throws without a TM, so it is only safe AFTER init() has created
 // the TM (a reversed order would carry the exception across the C
-// boundary = terminate). Runs before testDlsymSurfaceLinkage on purpose:
-// it starts from the process's cold (never initialized) DataHolder.
+// boundary = terminate). It starts from a cold (never initialized)
+// DataHolder.
 static void testImportStateSemantics() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("import state: init/clearAll/set*Data contract on the C surface");
 
     // Cold core: init creates the TM even when there is no saved data to
@@ -3931,6 +3929,7 @@ static void testImportStateSemantics() {
 // undefined plain symbol — the same failure the tester's plain-name dlsym
 // would hit at runtime.
 static void testDlsymSurfaceLinkage() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("dlsym surface: series accessors export plain C names");
     using DailyFn = std::vector<std::string> (*)();
     using SubDailyFn = std::vector<std::string> (*)(int, long long);
@@ -4049,6 +4048,7 @@ static double referenceCardSpent() {
 }
 
 static void testMultiFileAppend() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("multi-file append: union, exact-tuple dedup, mixed modes, budget, 10k overlap");
     const std::string log = "tests.log";
     const int cdc = static_cast<int>(Mode::CDC);
@@ -4200,6 +4200,7 @@ static void testMultiFileAppend() {
 // ------------------------------------------------------------------ main ---
 
 static void testCsvExport() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("csv export: the byte-frozen contract (header, rows, sheet, stamp)");
     {
         // The full fixture state: rows in ALL THREE wallet maps (the
@@ -4612,6 +4613,7 @@ static SpendRow spendRow(const std::string &merchant, int y, int m, int d, doubl
 }
 
 static void testCurveTwelveColumns() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("curve: the current export layout (Export Format .. Fees, header mapped by name)");
     // The header exactly as a 2026 Curve export carries it (14 columns).
     const std::vector<std::string> data = {
@@ -4640,6 +4642,7 @@ static void testCurveTwelveColumns() {
 }
 
 static void testSpending() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("spending: merchant keys and the category table");
     CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify ab");
     CHECK(Spending::merchantKey("Refund: Billa 12") == "billa 12");
@@ -4835,6 +4838,7 @@ static void testWatchlist() {
 }
 
 static void testWrapUpCrypto() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("wrap-up: the crypto side of a month from the wallet ledgers");
     CHECK(initWithData(loadFixture("cdc_crypto.csv"), static_cast<int>(Mode::CDC), "tests.log", 0));
     const auto wrap = coreQuery("WRAPUP;2024-01");
@@ -4850,6 +4854,7 @@ static void testWrapUpCrypto() {
 }
 
 static void testLoadKeepsEachRowOnce() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("load: a row stored in two wallets is listed once, as parsed");
     const std::string dir =
             (std::filesystem::temp_directory_path() / "nf_tx_core_tests_once").string() + "/";
@@ -4879,6 +4884,7 @@ static const Wallet &liveWallet(const std::string &currency) {
 }
 
 static void testManualEntry() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("manual: serde (the T line) + validation");
     {
         BalanceSheet sheet;
@@ -5327,6 +5333,7 @@ static void testStateV6() {
 // rate once the app has handed the rates; without them the rows stay in
 // their native currency and FXNEEDS names it.
 static void testNativeFx() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("fx: rate lookup reaches a week back, then a week ahead");
     {
         CHECK(TransactionParser::setFxRates({"USD;2024-03-01;0.92", "USD;2024-03-04;0.90",
@@ -5405,6 +5412,7 @@ static void testNativeFx() {
 }
 
 static void testOpenPositions() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("query OPEN: a position moved out to 0 keeps its wallet but is not open");
     {
         auto &dh = DataHolder::GetInstance();
@@ -5420,6 +5428,7 @@ static void testOpenPositions() {
 }
 
 static void testCdcSellBalances() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("cdc: a sale lowers the coin, the proceeds reach the cash wallet; a dust debit lowers the coin");
     {
         DataHolder::GetInstance().query("FXSET;");
@@ -5441,6 +5450,7 @@ static void testCdcSellBalances() {
 }
 
 static void testOwnExportRestore() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("own export: rows parse back with escaped text and empty fields");
     {
         CsvExport::Row row;
@@ -5747,6 +5757,7 @@ static void testTaxSecurities() {
 }
 
 static void testTaxOverview() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("tax: FIFO across Alt and Neu, moving-average Neu basis, rewards at 0 (hand fixture)");
     {
         // CDC with EUR natives: no prices needed.
@@ -5831,6 +5842,7 @@ static void testTaxOverview() {
 }
 
 static void testTradeRepublicStatement() {
+    DataHolder::GetInstance().resetForTests();
     SECTION("trade republic: statement rows, signs from the running balance (synthetic fixture)");
     {
         const auto lines = loadFixture("tr_statement.txt");
@@ -6139,6 +6151,36 @@ static void testFire() {
     }
 }
 
+// DataHolder instances are independent cores: neither the manager nor
+// the sheet is shared, and a reset returns one to the never-initialized
+// state the process singleton starts in.
+static void testDataHolderInstances() {
+    SECTION("DataHolder: instances do not share the manager or the sheet");
+    {
+        DataHolder a;
+        DataHolder b;
+        CHECK(!a.isInitialized());
+        bool threw = false;
+        try { a.GetTransactionManager(); } catch (const std::runtime_error &) { threw = true; }
+        CHECK(threw);                       // cold: no manager yet
+
+        a.SetTransactionManager(std::make_unique<TransactionManager>());
+        b.SetTransactionManager(std::make_unique<TransactionManager>());
+        CHECK(a.GetTransactionManager() != b.GetTransactionManager());
+        CHECK(a.GetTransactionManager() != DataHolder::GetInstance().GetTransactionManager());
+
+        CHECK(a.sheetSet("L;loan-a;Car;12000;4.5;2024-01-01;2029-01-01;223.71"));
+        CHECK(a.sheetList("L").size() == 1);
+        CHECK(b.sheetList("L").empty());
+        CHECK(b.getSheet().getLiabilities().empty());
+
+        a.resetForTests();
+        CHECK(!a.isInitialized());
+        CHECK(a.getSheet().getLiabilities().empty());
+        CHECK(a.sheetList("L").empty());    // no live core: empty, no throw
+    }
+}
+
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
 
@@ -6164,6 +6206,7 @@ int main() {
     testLegacyV2Migration();
     testSaveFormatV3LegacyRead();
     testBalanceSheet();
+    testDataHolderInstances();
     testNetWorthSnapshot();
     testRetiredStockLines();
     testDeemedLines();

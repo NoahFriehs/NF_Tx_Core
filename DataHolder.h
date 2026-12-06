@@ -12,6 +12,13 @@
 #include "Spending.h"
 #include "TransactionManager.h"
 
+//! One core: the live TransactionManager plus the user-owned sheet.
+//! The app runs exactly one per process - the C surface (JNI, the
+//! tester's dlsym) reaches it through GetInstance(). Further instances
+//! are independent cores (the tests use them for isolation). State that
+//! stays per process and is shared by every instance: the wallet id
+//! counter (Wallet::walletIdCounter), the FX rate table
+//! (TransactionParser::setFxRates) and FileLog.
 class DataHolder {
 
 public:
@@ -19,6 +26,8 @@ public:
         static DataHolder instance;
         return instance;
     }
+
+    DataHolder() = default;
 
     // Delete copy constructor and assignment operation to ensure uniqueness
     DataHolder(DataHolder const &) = delete;
@@ -52,6 +61,16 @@ public:
     bool isInitialized() {
         std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
         return initialized_;
+    }
+
+    //! Back to the never-initialized state of a fresh process: no
+    //! manager, empty sheet. Lets a test of the C surface start cold
+    //! whatever ran before it.
+    void resetForTests() {
+        std::lock_guard<std::mutex> lock(mutexData);
+        transactionManager.reset();
+        sheet_ = BalanceSheet();
+        initialized_ = false;
     }
 
     //! Save the data to a directory (created if it does not exist yet).
@@ -208,8 +227,6 @@ private:
 
     std::unique_ptr<TransactionManager> transactionManager;
     BalanceSheet sheet_;
-
-    DataHolder() = default;
 
 };
 
