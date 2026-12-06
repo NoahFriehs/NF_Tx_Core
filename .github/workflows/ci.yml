@@ -10,7 +10,7 @@ jobs:
     name: Build + unit tests (with ASan/UBSan)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Build and run unit tests
         run: |
@@ -33,7 +33,7 @@ jobs:
       # library above (no sanitizer noise; the sanitized build/ stays for
       # the core's own suite). This catches #44-class core regressions
       # (parse OK, wrong series) in CI instead of on-device.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: NoahFriehs/NF_Tx_Core_Tester
           ref: main
