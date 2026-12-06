@@ -11,6 +11,8 @@
 namespace {
 
 constexpr int kMaxMonths = 1200;
+// Fewer months of card spending extrapolate one quiet or busy month to a year.
+constexpr int kMinExpenseMonths = 3;
 constexpr int kPaths = 1000;
 constexpr int kMaxYears = 50;
 
@@ -139,7 +141,8 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
                                  const std::tm &today) {
     std::vector<std::string> out{lineOf(settings)};
 
-    // -- Expenses: the override, else the latest 12 months of spending.
+    // -- Expenses: the override, else the latest 12 months of spending
+    //    (at least kMinExpenseMonths; below that NONE with the month count).
     double expensesYear = -1.0;
     std::string expenseSource = "NONE";
     int expenseMonths = 0;
@@ -160,7 +163,7 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
             if (idx >= from && idx <= last) sum += r.eur;
         }
         expenseMonths = last - from + 1;
-        if (sum > 0.0) {
+        if (sum > 0.0 && expenseMonths >= kMinExpenseMonths) {
             expensesYear = sum / expenseMonths * 12.0;
             expenseSource = "AUTO";
         }

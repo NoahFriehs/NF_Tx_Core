@@ -48,7 +48,8 @@ std::string lineOf(const FireSettings &s);
 //!    <fireNumber|->;<progress|->;<savingsMonth|->;<AUTO|MANUAL|NONE>;
 //!    <months|->;<fireMonth YYYY-MM|->"
 //!       expenses AUTO = the net spend of the 12 months up to the latest month
-//!       with a row, annualized when fewer months have data; no FIRE number
+//!       with a row, annualized when fewer months have data (at least 3 -
+//!       below that NONE, <expenseMonths> still the span); no FIRE number
 //!       without positive expenses. savings AUTO = the series' inflow of its
 //!       last 365 days per month (scaled to a shorter span). months = until
 //!       the FIRE number at the real return, "-" beyond 100 years.

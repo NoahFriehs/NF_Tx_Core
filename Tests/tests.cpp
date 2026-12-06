@@ -6140,7 +6140,7 @@ static void testFire() {
         CHECK(!back.deleteEntry("FI"));
     }
 
-    SECTION("fire: automatic expenses = the latest 12 months, annualized when shorter");
+    SECTION("fire: automatic expenses = the latest 12 months, annualized when shorter, at least 3");
     {
         std::vector<SpendRow> rows{fireRow(2023, 1, 999)};
         for (int i = 0; i < 12; ++i) rows.push_back(fireRow(2023 + (i + 1) / 12, (i + 1) % 12 + 1, 200));
@@ -6155,6 +6155,13 @@ static void testFire() {
         const std::vector<SpendRow> partial{fireRow(2024, 1, 300), fireRow(2024, 3, 300)};
         out = Fire::compute(s, 30000, partial, "", today);
         CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;2400;AUTO;3;60000;", 0) == 0);
+
+        // Under three months of card spending: no automatic figure (one
+        // month annualized is not a year), the month count stays.
+        out = Fire::compute(s, 30000, {fireRow(2024, 1, 300), fireRow(2024, 2, 300)}, "", today);
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;-;NONE;2;-;", 0) == 0);
+        out = Fire::compute(s, 30000, {fireRow(2024, 3, 7)}, "", today);
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;-;NONE;1;-;", 0) == 0);
 
         // Refunds only: no expenses, no FIRE number (never a 0 target).
         out = Fire::compute(s, 30000, {fireRow(2024, 1, -50)}, "", today);
