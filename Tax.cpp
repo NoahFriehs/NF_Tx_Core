@@ -138,6 +138,10 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
         }
     }
     const std::string broker = brokerKindOf(d, tx.getTransactionTypeString());
+    // A debit typed "Ertrag" (TR's "Dividend equivalent") is the KESt the
+    // broker withholds on a fund's deemed distribution - tax paid, not a
+    // negative dividend.
+    if (broker == "Ertrag" && amount < 0) return {make(Kind::TaxPaid, "EUR", 0, -amount, "EUR")};
     if (broker == "Ertrag") return {make(Kind::Dividend, "EUR", 0, amount, "EUR")};
     if (broker == "Zinsen") return {make(Kind::Interest, "EUR", 0, amount, "EUR")};
     if (broker == "Steuern") return {make(Kind::TaxPaid, "EUR", 0, -amount, "EUR")};
@@ -431,7 +435,17 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     note("DIV:" + y4, e.id);
                     break;
                 case Kind::Interest:
-                    sy.interest += e.value;
+                    if (year >= kWithheldFromYear) {
+                        // The withholding broker credits interest NET of the
+                        // KESt (no tax row of its own): gross it up, the
+                        // difference is tax already paid.
+                        const double gross = e.value / (1.0 - kRate);
+                        sy.interest += gross;
+                        sy.withheld += gross - e.value;
+                        note("TAXPAID:" + y4, e.id);
+                    } else {
+                        sy.interest += e.value;
+                    }
                     note("INT:" + y4, e.id);
                     break;
                 case Kind::TaxPaid:

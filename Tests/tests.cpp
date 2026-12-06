@@ -5751,7 +5751,12 @@ static void testTaxSecurities() {
                 // a manual sale: its note is no currency
                 row("2025-03-01 10:00:00", "IE00B4L5Y983", -5, -500, "crypto_purchase", "", 0, "manual:x", "Apple"),
                 row("2025-03-02 10:00:00", "EUR", -5.5, -5.5, "Trade Republic Steuern"),
-                row("2025-04-01 10:00:00", "EUR", 2, 0, "Trade Republic Zinsen"),
+                // From 2025 the broker credits interest net of the KESt:
+                // 7.25 received = 10 gross, 2.75 withheld.
+                row("2025-04-01 10:00:00", "EUR", 7.25, 0, "Trade Republic Zinsen"),
+                // A debit typed "Ertrag" (TR's "Dividend equivalent"): the KESt
+                // on a fund's deemed distribution, tax paid - no dividend.
+                row("2025-05-01 10:00:00", "EUR", -1.5, 0, "Trade Republic Ertrag"),
         };
         CHECK(Tax::needs(rows).empty());   // all EUR: nothing to price
         const auto out = Tax::compute(rows, "");
@@ -5759,7 +5764,7 @@ static void testTaxSecurities() {
             return std::find(out.begin(), out.end(), line) != out.end();
         };
         CHECK(has("TS;2024;100;0;20;0;120;33;0;OWED;1;0"));
-        CHECK(has("TS;2025;0;50;0;2;-48;0;5.5;WITHHELD;1;0"));
+        CHECK(has("TS;2025;0;50;0;10;-40;0;9.75;WITHHELD;1;0"));
         CHECK(has("TDF;2024;IE00B4L5Y983;-"));     // held at the end of 2024, nothing entered
         CHECK(has("TSD;2024-09-01;IE00B4L5Y983;5;650;550;100"));
         CHECK(has("TSD;2025-03-01;IE00B4L5Y983;5;500;550;-50"));
@@ -5768,8 +5773,11 @@ static void testTaxSecurities() {
         CHECK(has("TI;SSELL:2024;900002"));
         CHECK(has("TI;SSELL:2025;900004"));
         CHECK(has("TI;DIV:2024;900003"));
-        CHECK(has("TI;TAXPAID:2025;900005"));
+        // Tax paid: the tax row, the interest's withheld share, the
+        // deemed-distribution KESt.
+        CHECK(has("TI;TAXPAID:2025;900005,900006,900007"));
         CHECK(has("TI;INT:2025;900006"));
+        for (const auto &l: out) CHECK(l.rfind("TI;DIV:2025;", 0) != 0);
         for (const auto &l: out) CHECK(l.rfind("TY;", 0) != 0);   // no crypto year
 
         // The fund's deemed distribution for 2024 entered: taxed in 2024,
@@ -5785,7 +5793,7 @@ static void testTaxSecurities() {
         CHECK(hasD("TDF;2024;IE00B4L5Y983;30"));
         CHECK(!hasD("TW;DEEMED;2024;0"));
         CHECK(hasD("TSD;2025-03-01;IE00B4L5Y983;5;500;560;-60"));
-        CHECK(hasD("TS;2025;0;60;0;2;-58;0;5.5;WITHHELD;1;0"));
+        CHECK(hasD("TS;2025;0;60;0;10;-50;0;9.75;WITHHELD;1;0"));
         // An entry for a fund not held at that year's end changes nothing.
         CHECK(Tax::compute(rows, "", deemed2023) == out);
     }
