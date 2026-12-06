@@ -50,6 +50,62 @@ std::vector<std::string> splitString(const std::string &input, char delimiter) {
     return result;
 }
 
+std::vector<std::string> joinQuotedRecords(const std::vector<std::string> &lines, char delimiter,
+                                           size_t maxContinuation) {
+    std::vector<std::string> out;
+    out.reserve(lines.size());
+    bool inQuotes = false;
+    bool fieldStart = true;
+    const auto scan = [&](const std::string &s) {
+        for (size_t k = 0; k < s.size(); ++k) {
+            const char c = s[k];
+            if (inQuotes) {
+                if (c == '"') {
+                    if (k + 1 < s.size() && s[k + 1] == '"') ++k;
+                    else inQuotes = false;
+                }
+                fieldStart = false;
+            } else if (c == '"' && fieldStart) {
+                inQuotes = true;
+            } else {
+                fieldStart = (c == delimiter);
+            }
+        }
+    };
+    const auto stripCr = [](std::string s) {
+        if (!s.empty() && s.back() == '\r') s.pop_back();
+        return s;
+    };
+    size_t i = 0;
+    while (i < lines.size()) {
+        inQuotes = false;
+        fieldStart = true;
+        scan(lines[i]);
+        if (!inQuotes) {
+            out.push_back(lines[i]);
+            ++i;
+            continue;
+        }
+        std::string record = stripCr(lines[i]);
+        size_t j = i + 1;
+        while (inQuotes && j < lines.size() && j - i <= maxContinuation) {
+            const std::string next = stripCr(lines[j]);
+            record += '\n';
+            record += next;
+            scan(next);
+            ++j;
+        }
+        if (inQuotes) {
+            out.push_back(lines[i]);   // malformed: keep the line as it was
+            ++i;
+        } else {
+            out.push_back(record);
+            i = j;
+        }
+    }
+    return out;
+}
+
 std::vector<std::string> splitCsvLine(const std::string &input, char delimiter) {
     std::vector<std::string> result;
     std::string current;

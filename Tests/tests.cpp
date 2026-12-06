@@ -197,6 +197,44 @@ static void testSplitString() {
     CHECK((splitString("a;b", ';') == std::vector<std::string>({"a", "b"})));
 }
 
+// A quoted field may hold a line break: the physical lines rejoin into one
+// record; a stray quote never swallows the rest of the file.
+static void testJoinQuotedRecords() {
+    SECTION("joinQuotedRecords: multi-line quoted fields");
+    {
+        const std::vector<std::string> plain{"a;b;c", "d;e;f"};
+        CHECK(joinQuotedRecords(plain, ';') == plain);
+
+        const std::vector<std::string> split{"1;\"first part", "second part\";x", "2;y"};
+        const auto joined = joinQuotedRecords(split, ';');
+        CHECK(joined.size() == 2);
+        CHECK(joined[0] == "1;\"first part\nsecond part\";x");
+        CHECK(joined[1] == "2;y");
+        // The joined record splits into the intended fields.
+        const auto fields = splitCsvLine(joined[0], ';');
+        CHECK(fields.size() == 3);
+        CHECK(fields[1] == "first part\nsecond part");
+
+        // CRLF lines: the '\r' of each joined physical line is dropped.
+        const auto crlf = joinQuotedRecords({"1,\"a\r", "b\",c\r"}, ',');
+        CHECK(crlf.size() == 1);
+        CHECK(crlf[0] == "1,\"a\nb\",c");
+
+        // A doubled quote inside the field does not close it.
+        const auto escaped = joinQuotedRecords({"1;\"say \"\"hi", "there\"\"\";z"}, ';');
+        CHECK(escaped.size() == 1);
+
+        // A literal quote mid-field opens nothing.
+        const std::vector<std::string> literal{"1;5\" pipe;x", "2;y"};
+        CHECK(joinQuotedRecords(literal, ';') == literal);
+
+        // A quote never closed within the bound: the lines stay as they were.
+        std::vector<std::string> stray{"1;\"never closed"};
+        for (int i = 0; i < 30; ++i) stray.push_back(std::to_string(i + 2) + ";row");
+        CHECK(joinQuotedRecords(stray, ';', 20) == stray);
+    }
+}
+
 static void testSplitCsvLine() {
     SECTION("splitCsvLine (RFC-4180)");
     CHECK((splitCsvLine("a,b,c", ',') == std::vector<std::string>({"a", "b", "c"})));
@@ -2229,6 +2267,21 @@ static void testBlockPitParser() {
         TransactionParser parser(data);
         parser.parseFromCsv(Mode::BlockPit);
         CHECK(parser.getTransactions().size() == 1);
+    }
+
+    SECTION("BlockPit: a comment with a line break stays one row");
+    {
+        // The export quotes a comment that holds a line break; both rows
+        // parse, nothing fails.
+        std::vector<std::string> data{
+                blockPitHeader(),
+                "12.05.2024 18:38:10;Depot;Non-Taxable In;;;LP-TOKEN;4111.6;;;\"note line one",
+                "note line two\";0xabc;Chain;Cronos",
+                bpLine("12.05.2024 18:41:07", "Depot", "Airdrop", "", "", "BTC", "0.5")};
+        TransactionParser parser(data);
+        parser.parseFromCsv(Mode::BlockPit);
+        CHECK(parser.getTransactions().size() == 2);
+        CHECK(parser.getFailedLines() == 0);
     }
 
     SECTION("Timestamp parsing");
@@ -6186,6 +6239,7 @@ int main() {
 
     testSplitString();
     testSplitCsvLine();
+    testJoinQuotedRecords();
     testStringToCharArray();
     testTimestampConverter();
     testBlockPitTimestampParsing();

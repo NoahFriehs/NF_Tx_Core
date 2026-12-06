@@ -83,6 +83,9 @@ void TransactionParser::parseFromCsv(Mode mode) {
 
     if (!hasData) throw std::invalid_argument("Data is empty");
 
+    // A quoted field may span lines; the callers hand over physical lines.
+    data = joinQuotedRecords(data, mode == BlockPit ? ';' : ',');
+
     switch (mode) {
 
         case CDC: {

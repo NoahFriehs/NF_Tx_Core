@@ -22,6 +22,16 @@ std::vector<std::string> splitString(const std::string &input, char delimiter);
 //! For lines without quotes the result is identical to splitString.
 std::vector<std::string> splitCsvLine(const std::string &input, char delimiter);
 
+//! Rejoins physical lines into CSV records: a quoted field may hold a line
+//! break (a BlockPit comment, a CDC description), so a line that ends inside
+//! quotes continues on the next one, joined with '\n' (a trailing '\r' of
+//! each physical line is dropped). Quote rules as splitCsvLine: a quote only
+//! opens a field at its start. A record still open after [maxContinuation]
+//! further lines, or at the end, is malformed: its lines stay as they were,
+//! so one stray quote cannot swallow the rest of the file.
+std::vector<std::string> joinQuotedRecords(const std::vector<std::string> &lines, char delimiter,
+                                           size_t maxContinuation = 20);
+
 class TimestampConverter {
 public:
     //! Convert a string to a tm struct (YYYY-MM-DD HH:MM:SS)
