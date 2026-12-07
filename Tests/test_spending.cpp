@@ -427,6 +427,9 @@ void testCurveTwelveColumns() {
             "v2,2026-04-01,09:30:00,BILLA,42.50,EUR,42.50,EUR,Curve Blue,1111,Approved,Groceries,,",
             "v2,2026-04-02,18:05,Ristorante,125.00,EUR,118.00,USD,Curve Blue,1111,Approved,Eating Out,Dinner,0.00",
             "v2,2026-04-03,10:00:00,Shop,10.00,EUR,10.00,EUR,Curve Blue,1111,Declined,Shopping,,",
+            // A German export names the statuses in German.
+            "v2,2026-04-03,11:00:00,Shop,7.00,EUR,7.00,EUR,Curve Blue,1111,Abgelehnte Zahlung,Shopping,,",
+            "v2,2026-04-03,12:00:00,Shop,8.00,EUR,8.00,EUR,Curve Blue,1111,Erstattet,Shopping,,",
             // Too short for its trailing commas: a broken row.
             "v2,2026-04-04,10:00:00,Shop,10.00,EUR",
     };
@@ -434,12 +437,15 @@ void testCurveTwelveColumns() {
     TransactionParser parser(data);
     parser.parseFromCsv(Mode::CurveCard);
     CHECK(parser.getFailedLines() == 1);
-    CHECK(parser.getTransactions().size() == 3);
+    CHECK(parser.getTransactions().size() == 5);
     const TransactionData second = parser.getTransactions()[1].getTransactionData();
     CHECK(second.description == "Ristorante");
     CHECK(second.transactionDate.tm_hour == 18 && second.transactionDate.tm_min == 5);
     CHECK(second.notes == "Eating Out: Dinner");
     CHECK(parser.getTransactions()[2].isExcludedFromTotals());
+    CHECK(parser.getTransactions()[3].isExcludedFromTotals());
+    CHECK(parser.getTransactions()[4].isExcludedFromTotals());
+    CHECK(!parser.getTransactions()[0].isExcludedFromTotals());
     CHECK(initWithData(data, static_cast<int>(Mode::CurveCard), "tests.log", 0));
     CHECK((coreQuery("SPEND;2026-04") == std::vector<std::string>{"CAT;GROCERIES;42.5;1", "CAT;DINING;125;1"}));
 }

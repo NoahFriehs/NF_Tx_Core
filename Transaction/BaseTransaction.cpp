@@ -1,4 +1,6 @@
 
+#include <cctype>
+#include <algorithm>
 #include "BaseTransaction.h"
 #include "../Util/Util.h"
 
@@ -217,10 +219,15 @@ void BaseTransaction::parseCurve(const std::string &txString, const CurveColumns
     transactionHash = field(cols.cardName) + field(cols.cardLast4);
     transactionType = STRING;
 
-    // Exclusion set: the exact legacy set, case-sensitive. Rows of these
-    // Types stay in the lists but apply no wallet totals.
-    const std::string type = field(cols.type);
-    excludedFromTotals = (type == "REFUNDED" || type == "Declined");
+    // Declined and refunded payments stay in the lists but apply no wallet
+    // totals. Case-insensitive, and in German too ("Abgelehnte Zahlung",
+    // "Erstattet"): the export names the status in the account's language.
+    std::string type = field(cols.type);
+    std::transform(type.begin(), type.end(), type.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    excludedFromTotals = type.rfind("declined", 0) == 0 || type.rfind("refunded", 0) == 0 ||
+                         type.rfind("abgelehnt", 0) == 0 || type.rfind("erstattet", 0) == 0 ||
+                         type.find("ckerstattet") != std::string::npos;
 
     // Category + Notes are concatenated unconditionally (a trailing ": "
     // stays when Notes is empty).
