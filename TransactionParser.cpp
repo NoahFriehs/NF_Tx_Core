@@ -61,7 +61,7 @@ int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     if (lines.empty() || isBlank(lines[0])) return -1;
     const std::string header = cleanCsvLine(lines[0]);
     if (header.rfind(CsvExport::kHeaderLineV1, 0) == 0) return OwnExport;
-    if (TrStatement::looksLikeStatement(lines)) return Mode::TradeRepublic;
+    if (TrStatement::looksLikeStatement(lines) || TrStatement::looksLikeCsv(lines)) return Mode::TradeRepublic;
     if (header.find("Date (UTC)") != std::string::npos) return BlockPit;
     if (header.find(R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw")
         != std::string::npos) return Kraken;

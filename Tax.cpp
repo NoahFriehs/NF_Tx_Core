@@ -9,6 +9,7 @@
 #include <set>
 
 #include "BalanceSheet.h"
+#include "TradeRepublic.h"
 
 namespace {
 
@@ -66,6 +67,8 @@ struct Event {
     bool brokerTaxRow = false;
     //! The KESt withheld on a fund's deemed distribution.
     bool deemedTax = false;
+    //! A sale booked from the broker's statement (proceeds after its tax).
+    bool statementSale = false;
 };
 
 bool isIsin(const std::string &c) {
@@ -140,9 +143,12 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 if (amount > 0) return {make(Kind::SecBuy, coin, amount, native, nativeCur)};
                 if (amount < 0) return {make(Kind::SecSell, coin, -amount, native, nativeCur)};
                 return {};
-            case crypto_viban_exchange:
-                return {make(Kind::SecSell, coin, std::fabs(amount), to == "EUR" ? toAmount : native,
-                             to == "EUR" ? "EUR" : nativeCur)};
+            case crypto_viban_exchange: {
+                Event x = make(Kind::SecSell, coin, std::fabs(amount), to == "EUR" ? toAmount : native,
+                               to == "EUR" ? "EUR" : nativeCur);
+                x.statementSale = d.transactionHash.rfind(TrStatement::kStatementTag, 0) == 0;
+                return {x};
+            }
             default:
                 return {};
         }
@@ -403,9 +409,9 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     // that year and raises the fund's basis, so a later sale does not tax
     // it again; a fund without one flags the year.
     std::set<int> deemedYears;
-    // Sales with a gain in a withholding year, and the days a broker tax
-    // row was booked: a gain without one came from the statement, whose
-    // proceeds are already net of the tax.
+    // Statement sales with a gain in a withholding year, and the days a
+    // broker tax row was booked: a statement shows the proceeds after any
+    // tax withheld, so a gain without a tax row may be understated.
     std::vector<std::pair<int, long>> taxedSales;
     std::set<long> taxRowDays;
     std::vector<std::string> deemedFunds;
@@ -459,7 +465,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     if (e.qty - sold > 1e-9) uncovered[e.coin] += e.qty - sold;
                     const double gain = proceeds - basis;
                     if (gain >= 0) sy.gains += gain; else sy.losses += -gain;
-                    if (gain > 0.005 && year >= kWithheldFromYear) taxedSales.push_back({year, e.day});
+                    if (e.statementSale && gain > 0.005 && year >= kWithheldFromYear) taxedSales.push_back({year, e.day});
                     ++sy.disposals;
                     secDisposals.push_back("TSD;" + day + ";" + e.coin + ";" + num(e.qty) + ";" + num(proceeds) +
                                            ";" + num(basis) + ";" + num(gain));

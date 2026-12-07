@@ -59,9 +59,9 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 //!       0), SKIPPED (row kind, count - rows the rules do not cover), DEEMED
 //!       (year, 0 - a fund held at the end of a year before the broker
 //!       withheld has no deemed distribution entered), NETSALE (year, count -
-//!       sales with a gain in a withholding year without a broker tax row
-//!       that day: the statement's proceeds are net of the tax, the gain is
-//!       understated)
+//!       statement sales (hash "trs:") with a gain in a withholding year
+//!       without a broker tax row that day: the statement shows proceeds
+//!       after any tax withheld, the gain may be understated)
 //!   "TI;<ref>;<id,id,...>" the rows behind a figure, for the drill-down:
 //!       SELL:<year>, REWARD:<year> (crypto), SSELL:<year>, DIV:<year>,
 //!       INT:<year>, TAXPAID:<year> (securities / broker), SKIPPED:<kind>,

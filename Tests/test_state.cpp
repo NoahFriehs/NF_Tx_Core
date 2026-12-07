@@ -698,7 +698,7 @@ void testTaxSecurities() {
                 row("2025-05-01 10:00:00", "EUR", -2.75, 0, "Trade Republic Ertrag", "", 0, "", "EUR",
                     "Dividend equivalent for ISIN IE00B4L5Y983"),
                 // A statement sale with a gain: its proceeds are net of the tax.
-                row("2025-06-01 10:00:00", "IE00B4L5Y983", -1, -150, "crypto_viban_exchange", "EUR", 150),
+                row("2025-06-01 10:00:00", "IE00B4L5Y983", -1, -150, "crypto_viban_exchange", "EUR", 150, "trs:"),
                 // A net dividend: 7.25 received = 10 gross at 27.5 %.
                 row("2025-07-01 10:00:00", "EUR", 7.25, 0, "Trade Republic Ertrag"),
         };
@@ -1060,6 +1060,99 @@ void testTradeRepublicStatement() {
         CHECK(dh.GetTransactionManager()->getWallets().count("EUR") == 1);
         CHECK(dh.GetTransactionManager()->getWallets().count("LU1681043599") == 1);
         dh.SetTransactionManager(std::make_unique<TransactionManager>());
+    }
+}
+
+// Trade Republic's transaction export: the same booking as the statement,
+// gross income with its own tax rows, trades from the columns, and the
+// export superseding the statement on the days it covers.
+void testTradeRepublicExport() {
+    SECTION("trade republic export: detected, booked gross with tax rows, positions from the columns");
+    {
+        const auto lines = loadFixture("tr_transactions.csv");
+        CHECK(TrStatement::looksLikeCsv(lines));
+        CHECK(!TrStatement::looksLikeStatement(lines));
+        CHECK(TransactionParser::detectMode(lines) == Mode::TradeRepublic);
+        CHECK(!TrStatement::looksLikeCsv(loadFixture("tr_statement.txt")));
+
+        TransactionManager tm;
+        // 13 export rows + 4 tax rows (the deemed-distribution tax is its
+        // own "Ertrag" debit); the private-market buy is a position leg only.
+        CHECK(tm.importTradeRepublic(lines) == 17);
+        CHECK(tm.getFailedLines() == 0);
+        tm.calculateWalletBalances();
+        const auto &eur = tm.getWallets().at("EUR");
+        // Cash = amount + fee + tax per row.
+        CHECK_NEAR(static_cast<double>(eur.getBalance()), 278.95, 1e-9);
+        // Deposits, trades, card and payout move "spent"; income and its tax do not.
+        CHECK_NEAR(static_cast<double>(eur.getMoneySpent()), 306.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("IE00B4L5Y983").getBalance()), 2.0, 1e-12);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("LU3176111881").getBalance()), 0.0, 1e-12);
+        CHECK(tm.getCardWallets().count("Trade Republic") == 1);
+        CHECK(tm.getCardWallets().at("Trade Republic").getTransactions().size() == 2);
+        const auto spend = Spending::rowsFrom(tm.getCardTransactions());
+        CHECK(spend.size() == 1 && std::fabs(spend[0].eur - 25.54) < 1e-9);
+        for (const auto &tx: tm.getTransactions()) CHECK(tx.getTransactionHash().rfind("trc:t", 0) == 0);
+
+        const auto out = Tax::compute(tm.getTransactions(), "");
+        auto has = [&out](const std::string &line) {
+            return std::find(out.begin(), out.end(), line) != out.end();
+        };
+        // gains 93.5 + 8, dividend 4, interest 2, deemed 2.75 / 27.5 % = 10;
+        // kest 27.5 % of 115.5 + 25 % of 2; withheld = the five tax rows.
+        CHECK(has("TS;2025;101.5;0;4;2;117.5;32.2625;34.05;WITHHELD;2;10"));
+        // The fee: in the cost, out of the proceeds; the deemed income
+        // raised the basis.
+        CHECK(has("TSD;2025-04-01;IE00B4L5Y983;2;299;205.5;93.5"));
+        CHECK(has("TSD;2025-04-02;LU3176111881;1;109;101;8"));
+        for (const auto &l: out) CHECK(l.rfind("TW;", 0) != 0);
+
+        // Imported again: every row already booked.
+        CHECK(tm.importTradeRepublic(lines) == 0);
+
+        // A restart keeps the tax rows, the tags and the figures.
+        checkLedgersSurviveLoad(tm, "trcsv");
+        const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_tr_export").string() + "/";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        CHECK(tm.saveData(dir));
+        TransactionManager loaded;
+        loaded.loadData(dir);
+        CHECK(Tax::compute(loaded.getTransactions(), "") == out);
+        std::filesystem::remove_all(dir);
+    }
+
+    SECTION("trade republic export: supersedes the statement on its days, in either order");
+    {
+        const auto statement = loadFixture("tr_statement.txt");
+        const auto csv = loadFixture("tr_transactions.csv");
+        TransactionManager first;
+        first.importTradeRepublic(statement);
+        CHECK(first.importTradeRepublic(csv) == 17);
+        TransactionManager second;
+        second.importTradeRepublic(csv);
+        // Before the export's first day (1 Feb) only: the opening balance,
+        // the 2 Jan deposit and the 3 Jan buy.
+        CHECK(second.importTradeRepublic(statement) == 3);
+        for (auto *tm: {&first, &second}) {
+            tm->calculateWalletBalances();
+            // 10 opening + 1000 in - 1000 bought + the export's 278.95.
+            CHECK_NEAR(static_cast<double>(tm->getWallets().at("EUR").getBalance()), 288.95, 1e-9);
+            // The statement's 2 shares bought on 3 Jan stay; its March sale is
+            // inside the export's range.
+            CHECK_NEAR(static_cast<double>(tm->getWallets().at("LU1681043599").getBalance()), 2.0, 1e-12);
+            CHECK(tm->getWallets().count("BTC") == 0);
+            CHECK(tm->getTransactions().size() == first.getTransactions().size());
+        }
+        // The same figures (the drill-down ids differ with the booking order).
+        auto figures = [](TransactionManager &tm) {
+            std::vector<std::string> lines;
+            for (const auto &l: Tax::compute(tm.getTransactions(), ""))
+                if (l.rfind("TI;", 0) != 0) lines.push_back(l);
+            return lines;
+        };
+        CHECK(figures(first) == figures(second));
+        CHECK(!figures(first).empty());
     }
 }
 

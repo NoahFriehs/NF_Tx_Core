@@ -1,6 +1,7 @@
 // See Spending.h for the contract.
 
 #include "Spending.h"
+#include "TradeRepublic.h"
 
 #include <algorithm>
 #include <cctype>
@@ -302,7 +303,7 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
         const TransactionData d = tx.getTransactionData();
         if (d.transactionTypeString == "EUR -> EUR") continue;   // a card top-up
         const std::string &hash = d.transactionHash;
-        const bool curve = !hash.empty() && hash.rfind("manual:", 0) != 0;
+        const bool curve = !hash.empty() && hash.rfind("manual:", 0) != 0 && !TrStatement::isTradeRepublicHash(hash);
         // A Curve row's EUR is the funding amount (its "native" is the
         // foreign-spend amount, in the foreign currency).
         const auto value = static_cast<double>(curve ? d.amount : d.nativeAmount);

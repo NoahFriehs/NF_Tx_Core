@@ -878,9 +878,13 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
 
 size_t TransactionManager::removeTransactionsByHashPrefix(const std::string &prefix) {
     std::lock_guard<std::mutex> lock(mutex);
-    auto matches = [&](const BaseTransaction &tx) {
-        return tx.getTransactionHash().compare(0, prefix.size(), prefix) == 0;
-    };
+    return removeTransactionsWhere(
+            [&](const BaseTransaction &tx) { return tx.getTransactionHash().compare(0, prefix.size(), prefix) == 0; },
+            "with hash prefix " + prefix);
+}
+
+size_t TransactionManager::removeTransactionsWhere(const std::function<bool(const BaseTransaction &)> &matches,
+                                                   const std::string &what) {
     std::vector<int> ids;
     size_t removed = 0;
     for (auto *bucket: {&transactions, &cardTransactions}) {
@@ -924,7 +928,7 @@ size_t TransactionManager::removeTransactionsByHashPrefix(const std::string &pre
     removeEmptyWallets();
     if (transactions.empty()) hasTxData = false;
     if (cardTransactions.empty()) hasCardTxData = false;
-    FileLog::i("TransactionManager", "Removed " + std::to_string(removed) + " row(s) with hash prefix " + prefix);
+    FileLog::i("TransactionManager", "Removed " + std::to_string(removed) + " row(s) " + what);
     return removed;
 }
 

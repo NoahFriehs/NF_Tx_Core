@@ -4,6 +4,7 @@
 
 
 #include <chrono>
+#include <functional>
 #include <vector>
 #include <map>
 #include <mutex>
@@ -99,11 +100,14 @@ public:
     //! false-y header = nothing done (the manager stays not ready).
     size_t restoreOwnExport(const std::vector<std::string> &lines, std::string &sheetSection);
 
-    //! Books a Trade Republic statement (TradeRepublic::parseStatement) into
-    //! this manager, fresh or not: every row moves the EUR cash wallet, card
-    //! payments also go to the card part, a crypto trade to its coin
-    //! wallet, a security trade to a wallet keyed by its ISIN. A row
-    //! already booked by an earlier file is skipped. Returns the rows
+    //! Books a Trade Republic statement (TrStatement::parseStatement) or
+    //! transaction export (TrStatement::parseCsv) into this manager, fresh
+    //! or not: every row moves the EUR cash wallet, card payments also go to
+    //! the card part, a crypto trade to its coin wallet, a security trade to
+    //! a wallet keyed by its ISIN. A row already booked by an earlier file is
+    //! skipped. The export supersedes the statement on the days it covers:
+    //! statement rows inside its date range are removed (export after
+    //! statement) or skipped (statement after export). Returns the rows
     //! booked.
     size_t importTradeRepublic(const std::vector<std::string> &lines);
 
@@ -358,6 +362,11 @@ public:
     int getActiveModes() const;
 
 private:
+    //! removeTransactionsByHashPrefix's work for any row predicate; the
+    //! caller holds the mutex.
+    size_t removeTransactionsWhere(const std::function<bool(const BaseTransaction &)> &matches,
+                                   const std::string &what);
+
     static thread_local long long t_parseBudgetMs;
     static thread_local std::chrono::steady_clock::time_point t_parseDeadline;
     //! Per-parse result state (see markLastParseCut): the cut sites set it,

@@ -87,6 +87,7 @@ void testNativeFx();
 void testTaxOverview();
 void testTaxSecurities();
 void testTradeRepublicStatement();
+void testTradeRepublicExport();
 void testFire();
 
 int main() {
@@ -165,6 +166,7 @@ int main() {
     testTaxOverview();
     testTaxSecurities();
     testTradeRepublicStatement();
+    testTradeRepublicExport();
     testFire();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,

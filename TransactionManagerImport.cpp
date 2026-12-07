@@ -1,4 +1,4 @@
-// TransactionManager: the own-export restore and the Trade Republic statement import.
+// TransactionManager: the own-export restore and the Trade Republic statement / export import.
 
 #include <set>
 #include <unordered_set>
@@ -240,15 +240,46 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
 
 size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &lines) {
     std::lock_guard<std::mutex> lock(mutex);
-    const TrStatement::Statement st = TrStatement::parseStatement(lines);
+    const bool csv = TrStatement::looksLikeCsv(lines);
+    const TrStatement::Statement st = csv ? TrStatement::parseCsv(lines) : TrStatement::parseStatement(lines);
     failedLines = st.failed;
     if (st.rows.empty()) return 0;
+
+    // Every booked row is tagged with its source: the export (gross, with
+    // its tax rows) supersedes the statement (net) on the days it covers.
+    const std::string kStatementTag = TrStatement::kStatementTag;
+    const std::string kExportTag = TrStatement::kExportTag;
+    auto dayOf = [](const std::tm &t) { return (t.tm_year + 1900) * 10000L + (t.tm_mon + 1) * 100L + t.tm_mday; };
+    auto tagged = [](const BaseTransaction &tx, const std::string &tag) {
+        return tx.getTransactionHash().compare(0, tag.size(), tag) == 0;
+    };
+    long exportFrom = 0, exportTo = 0;
+    auto widen = [&](const std::tm &t) {
+        const long d = dayOf(t);
+        if (exportFrom == 0 || d < exportFrom) exportFrom = d;
+        if (d > exportTo) exportTo = d;
+    };
+    if (csv) {
+        for (const auto &row: st.rows) widen(row.date);
+        const long from = exportFrom, to = exportTo;
+        removeTransactionsWhere(
+                [&](const BaseTransaction &tx) {
+                    const long d = dayOf(tx.getTransactionData().transactionDate);
+                    return tagged(tx, kStatementTag) && d >= from && d <= to;
+                },
+                "of a Trade Republic statement the transaction export covers");
+    } else {
+        for (const auto *bucket: {&transactions, &cardTransactions})
+            for (const auto &tx: *bucket)
+                if (tagged(tx, kExportTag)) widen(tx.getTransactionData().transactionDate);
+    }
 
     // Duplicates are rows an EARLIER file booked (overlapping statements);
     // identical rows inside this statement are separate rows.
     const auto before = appendCryptoKeys_;
-    auto make = [](const std::tm &date, const std::string &currency, long double amount, long double spent,
-                   const std::string &kind, const std::string &description) {
+    std::string hash = kStatementTag;
+    auto make = [&hash](const std::tm &date, const std::string &currency, long double amount, long double spent,
+                        const std::string &kind, const std::string &description) {
         TransactionStruct s;
         s.transactionId = BaseTransaction::getTxIdCounter();
         BaseTransaction::setTxIdCounter(s.transactionId + 1);
@@ -259,6 +290,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         s.transactionTypeString = kind;
         s.transactionType = ttConverter(kind);
         s.description = description;
+        s.transactionHash = hash;
         s.notes = "EUR";
         BaseTransaction tx;
         tx.fromTransactionStruct(s);
@@ -277,24 +309,35 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
 
     size_t booked = 0;
     size_t duplicates = 0;
+    size_t covered = 0;
     // Private-market orders (an ELTIF) carry no ISIN or quantity: they wait
     // here until a sale of more than the statement holds names the asset.
     std::vector<const TrStatement::Row *> privateOrders;
     std::map<std::string, double> held;
     for (const auto &row: rows) {
-        const std::string kind = "Trade Republic " + row.type;
-        // Money put in or taken out moves "money spent"; earnings
-        // (interest, dividends, bonuses) do not.
-        const bool earning = row.type == "Zinsen" || row.type == "Ertrag" || row.type == "Bonus";
-        BaseTransaction cash = make(row.date, "EUR", row.amount, earning ? 0.0 : row.amount, kind, row.description);
-        if (before.count(appendKeyOf(cash, restoredBase_)) > 0) {
-            ++duplicates;
+        if (!csv && exportTo != 0 && dayOf(row.date) >= exportFrom && dayOf(row.date) <= exportTo) {
+            ++covered;
             continue;
         }
-        getOrCreateWallet(wallets, "EUR").addTransaction(cash);
-        transactions.push_back(cash);
-        appendCryptoKeys_.insert(appendKeyOf(cash, restoredBase_));
-        ++booked;
+        hash = csv ? kExportTag + row.id : kStatementTag;
+        const std::string kind = "Trade Republic " + row.type;
+        // Money put in or taken out moves "money spent"; earnings
+        // (interest, dividends, bonuses) and the tax withheld on them do not.
+        const bool earning = row.type == "Zinsen" || row.type == "Ertrag" || row.type == "Bonus" ||
+                             row.type == "Zinsen (brutto)" || row.type == "Ertrag (brutto)" ||
+                             row.type == "Steuern";
+        if (row.cashLeg) {
+            BaseTransaction cash = make(row.date, "EUR", row.amount, earning ? 0.0 : row.amount, kind,
+                                        row.description);
+            if (before.count(appendKeyOf(cash, restoredBase_)) > 0) {
+                ++duplicates;
+                continue;
+            }
+            getOrCreateWallet(wallets, "EUR").addTransaction(cash);
+            transactions.push_back(cash);
+            appendCryptoKeys_.insert(appendKeyOf(cash, restoredBase_));
+            ++booked;
+        }
 
         if (row.type == "Kartentransaktion") {
             BaseTransaction card = make(row.date, "EUR", row.amount, row.amount, "Trade Republic", row.description);
@@ -306,19 +349,22 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         }
 
         TrStatement::Trade trade;
-        if (row.type == "Handel" && row.amount < 0 && row.description.rfind("Private Markets", 0) == 0) {
+        // (The export names a private-market buy in its own position rows.)
+        if (!csv && row.type == "Handel" && row.amount < 0 && row.description.rfind("Private Markets", 0) == 0) {
             privateOrders.push_back(&row);
             continue;
         }
-        if (row.type != "Handel" || !TrStatement::parseTrade(row.description, trade)) {
+        if (row.hasTrade) {
+            trade = row.trade;
+        } else if (row.type != "Handel" || !TrStatement::parseTrade(row.description, trade)) {
             // Only the cash leg was booked: name the row, so a missing
             // position can be traced to the statement line that carried it.
-            if (row.type != "Ertrag" && row.type != "Steuern" && TrStatement::mentionsIsin(row.description))
+            if (row.type.rfind("Ertrag", 0) != 0 && row.type != "Steuern" && TrStatement::mentionsIsin(row.description))
                 FileLog::w("TransactionManager", "Trade Republic row with an ISIN booked as cash only: " +
                                                  row.type + " | " + row.description.substr(0, 120));
             continue;
         }
-        const double value = std::fabs(row.amount);
+        const double value = row.value >= 0 ? row.value : std::fabs(row.amount);
         // A coin books into its coin wallet, a security into a wallet of its
         // ISIN: every trade keeps its own date (the charts and returns read
         // the per-day quantity from the wallet ledger).
@@ -341,6 +387,15 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         BaseTransaction tx = trade.buy
                 ? make(row.date, asset, trade.quantity, value, "crypto_purchase", row.description)
                 : make(row.date, asset, -trade.quantity, -value, "crypto_viban_exchange", row.description);
+        if (!row.cashLeg) {
+            // A position leg has no cash row to dedup on: its own key.
+            if (before.count(appendKeyOf(tx, restoredBase_)) > 0) {
+                ++duplicates;
+                continue;
+            }
+            appendCryptoKeys_.insert(appendKeyOf(tx, restoredBase_));
+            ++booked;
+        }
         if (!trade.buy) {
             TransactionStruct s = tx.getTransactionStruct();
             s.toCurrencyType = "EUR";
@@ -358,8 +413,10 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         cardTxTypes.push_back("Trade Republic");
     appendedDuplicateSkips_ += duplicates;
     isReadyFlag = true;
-    FileLog::i("TransactionManager", "Trade Republic statement: " + std::to_string(booked) + " row(s) booked, " +
+    FileLog::i("TransactionManager", std::string(csv ? "Trade Republic export: " : "Trade Republic statement: ") +
+                                             std::to_string(booked) + " row(s) booked, " +
                                              std::to_string(duplicates) + " already booked, " +
+                                             std::to_string(covered) + " covered by the export, " +
                                              std::to_string(st.failed) + " unreadable");
     return booked;
 }

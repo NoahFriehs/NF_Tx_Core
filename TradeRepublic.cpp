@@ -1,6 +1,10 @@
 #include "TradeRepublic.h"
 
+#include "Util/Util.h"
+
 #include <cmath>
+#include <cstdlib>
+#include <tuple>
 #include <map>
 #include <algorithm>
 #include <regex>
@@ -64,6 +68,138 @@ bool looksLikeStatement(const std::vector<std::string> &lines) {
         if (l.rfind("TRADE REPUBLIC BANK", 0) == 0) return true;
     }
     return false;
+}
+
+namespace {
+
+std::string withoutBom(std::string line) {
+    if (line.rfind("\xEF\xBB\xBF", 0) == 0) line.erase(0, 3);
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    return line;
+}
+
+//! The export's number ("-1.00", "" = 0); false when it is none.
+bool exportNumber(const std::string &s, double &out) {
+    if (s.empty()) {
+        out = 0;
+        return true;
+    }
+    char *end = nullptr;
+    out = std::strtod(s.c_str(), &end);
+    return end && *end == '\0' && std::isfinite(out);
+}
+
+} // namespace
+
+bool looksLikeCsv(const std::vector<std::string> &lines) {
+    if (lines.empty()) return false;
+    std::string header = withoutBom(lines[0]);
+    header.erase(std::remove(header.begin(), header.end(), '"'), header.end());
+    return header.rfind("datetime,date,account_type,category,type,asset_class,name,symbol,shares,price,"
+                        "amount,fee,tax,currency", 0) == 0;
+}
+
+Statement parseCsv(const std::vector<std::string> &lines) {
+    Statement st;
+    const std::vector<std::string> records = joinQuotedRecords(lines, ',');
+    if (records.empty()) return st;
+    std::map<std::string, size_t> column;
+    const auto header = splitCsvLine(withoutBom(records[0]), ',');
+    for (size_t i = 0; i < header.size(); ++i) column[header[i]] = i;
+    for (const char *name: {"datetime", "date", "type", "asset_class", "name", "symbol", "shares", "price",
+                            "amount", "fee", "tax", "description", "transaction_id"}) {
+        if (!column.count(name)) {
+            st.failed = records.size() - 1;
+            return st;
+        }
+    }
+    auto field = [&column](const std::vector<std::string> &f, const char *name) {
+        const size_t at = column.at(name);
+        return at < f.size() ? f[at] : std::string();
+    };
+    // Oldest first, whatever the export's order: the booking needs the buys
+    // before a sale, a private-market buy its pre-payments before it.
+    std::vector<std::vector<std::string>> sorted;
+    for (size_t i = 1; i < records.size(); ++i) {
+        const std::string record = withoutBom(records[i]);
+        if (record.find_first_not_of(" \t,") == std::string::npos) continue;
+        sorted.push_back(splitCsvLine(record, ','));
+    }
+    std::stable_sort(sorted.begin(), sorted.end(), [&field](const auto &a, const auto &b) {
+        return std::make_tuple(field(a, "date"), field(a, "datetime")) <
+               std::make_tuple(field(b, "date"), field(b, "datetime"));
+    });
+    // A private-market order's fee waits for the position leg it paid for.
+    std::map<std::string, double> orderFees;
+    for (const auto &f: sorted) {
+        auto col = [&](const char *name) { return field(f, name); };
+        double amount = 0, fee = 0, tax = 0, shares = 0, price = 0;
+        const std::string day = col("date");
+        const std::string at = col("datetime");
+        if (!exportNumber(col("amount"), amount) || !exportNumber(col("fee"), fee) ||
+            !exportNumber(col("tax"), tax) || !exportNumber(col("shares"), shares) ||
+            !exportNumber(col("price"), price) || day.size() != 10) {
+            ++st.failed;
+            continue;
+        }
+        Row base;
+        base.date = TimestampConverter::stringToTm(day + " " + (at.size() >= 19 ? at.substr(11, 8) : "00:00:00"));
+        base.description = col("description");
+        base.id = col("transaction_id");
+        auto push = [&](const std::string &type, double value, const std::string &description) {
+            Row r = base;
+            r.type = type;
+            r.amount = value;
+            r.description = description;
+            st.rows.push_back(r);
+            return &st.rows.back();
+        };
+        auto pushTax = [&]() {
+            if (std::fabs(tax) > 0.0005) push("Steuern", tax, "Tax: " + base.description);
+        };
+        const std::string type = col("type");
+        const std::string isin = col("symbol");
+        if (type == "INTEREST_PAYMENT") {
+            push("Zinsen (brutto)", amount, base.description);
+            pushTax();
+        } else if (type == "DIVIDEND") {
+            push("Ertrag (brutto)", amount + fee, base.description);
+            pushTax();
+        } else if (type == "EARNINGS") {
+            // A fund's deemed distribution: only its tax moves cash.
+            if (std::fabs(amount) > 0.0005) push("Ertrag (brutto)", amount, base.description);
+            if (std::fabs(tax) > 0.0005) push("Ertrag", tax, base.description);
+        } else if (type == "CARD_TRANSACTION") {
+            push("Kartentransaktion", amount + fee + tax, base.description);
+        } else if (type == "BONUS") {
+            push("Bonus", amount + fee + tax, base.description);
+        } else if (type == "PRIVATE_MARKET_BUY") {
+            orderFees[isin] += -fee;
+            push("Handel", amount + fee, base.description);
+        } else if ((type == "BUY" || type == "SELL") && !isin.empty() && shares != 0) {
+            Trade trade;
+            trade.buy = type == "BUY";
+            trade.isin = isin;
+            trade.name = col("name");
+            trade.quantity = std::fabs(shares);
+            const bool positionOnly = col("amount").empty();
+            Row *r = push("Handel", positionOnly ? 0.0 : amount + fee, base.description);
+            r->hasTrade = true;
+            r->trade = trade;
+            if (positionOnly) {
+                // A private-market buy: paid by the earlier pre-payments.
+                r->cashLeg = false;
+                r->value = trade.quantity * price + orderFees[isin];
+                orderFees.erase(isin);
+            } else {
+                r->value = std::fabs(amount + fee);
+            }
+            pushTax();
+        } else {
+            push("Überweisung", amount + fee + tax, base.description);
+        }
+    }
+    return st;
 }
 
 Statement parseStatement(const std::vector<std::string> &lines) {
