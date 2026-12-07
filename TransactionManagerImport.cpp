@@ -1,0 +1,365 @@
+// TransactionManager: the own-export restore and the Trade Republic statement import.
+
+#include <set>
+#include <unordered_set>
+#include <stdexcept>
+#include <cstring>
+#include <algorithm>
+#include <filesystem>
+#include <functional>
+#include <iomanip>
+#include <sstream>
+#include <system_error>
+#include <ctime>
+#include <unordered_map>
+#include <unordered_set>
+#include "TransactionManager.h"
+#include "FileLog.h"
+#include "BinaryUtil.h"
+#include "ExportCsv.h"
+#include "TradeRepublic.h"
+#include "Util/Util.h"
+#include <cmath>
+#include <cstdlib>
+#include <cstdio>
+#include <map>
+
+size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &lines,
+                                            std::string &sheetSection) {
+    std::lock_guard<std::mutex> lock(mutex);
+    sheetSection.clear();
+    if (lines.empty()) return 0;
+    std::string header = lines[0];
+    if (header.rfind("\xEF\xBB\xBF", 0) == 0) header.erase(0, 3);
+    while (!header.empty() && (header.back() == '\r' || header.back() == '\n')) header.pop_back();
+    const bool v3 = header == CsvExport::kHeaderLine;
+    const bool v2 = v3 || header == CsvExport::kHeaderLineV2;
+    if (!v2 && header != CsvExport::kHeaderLineV1) return 0;
+
+    // Same-row copies: one crypto row booked into two wallets (a transfer
+    // in the inner AND the outside wallet, a viban purchase in both of its
+    // currencies) keeps one id, so the row list shows it once. Identical
+    // rows in the SAME wallet are separate rows.
+    struct PairKey {
+        std::string kind, description, currency;
+        long long minute;
+        long double amount;
+        bool operator<(const PairKey &o) const {
+            return std::tie(kind, description, currency, minute, amount) <
+                   std::tie(o.kind, o.description, o.currency, o.minute, o.amount);
+        }
+    };
+    struct Unpaired {
+        std::string wallet;   // kind + name
+        size_t index;         // in `transactions`
+    };
+    std::multimap<PairKey, Unpaired> unpaired;
+
+    auto close = [](long double a, long double b) {
+        return std::fabs(a - b) <= 1e-9L * std::max({1.0L, std::fabs(a), std::fabs(b)});
+    };
+
+    // v3: the exported row id -> the restored one, and whether the group's
+    // row is in the bucket yet (a group without a primary copy falls back
+    // to its first copy).
+    struct Group {
+        int id;
+        bool inBucket;
+        bool card;
+        BaseTransaction first;
+    };
+    std::map<int, Group> groups;
+
+    size_t restored = 0;
+    size_t failed = 0;
+    bool inSheet = false;
+    for (size_t i = 1; i < lines.size(); ++i) {
+        std::string line = lines[i];
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        if (line.empty()) continue;
+        if (line == CsvExport::kBalanceSheetMarker) {
+            inSheet = true;
+            continue;
+        }
+        if (line.rfind("# exported ", 0) == 0) continue;
+        if (inSheet) {
+            if (!sheetSection.empty()) sheetSection += '\n';
+            sheetSection += line;
+            continue;
+        }
+        if (!v2) {
+            // v1 rows carry no ledger: not restorable; counted, so the
+            // import reports them as skipped.
+            ++failed;
+            continue;
+        }
+        CsvExport::Row row;
+        if (!CsvExport::parseRow(line, row, v3)) {
+            ++failed;
+            continue;
+        }
+        if (v3) {
+            // The row is exported whole: no inference from its delta.
+            const bool card = row.walletKind == "card" || row.walletKind == "unbooked-card";
+            auto [it, fresh] = groups.try_emplace(row.group);
+            Group &group = it->second;
+            if (fresh) {
+                group.id = BaseTransaction::getTxIdCounter();
+                BaseTransaction::setTxIdCounter(group.id + 1);
+                group.inBucket = false;
+                group.card = card;
+            }
+            TransactionStruct s;
+            s.transactionId = group.id;
+            s.transactionDate = row.date;
+            s.description = row.description;
+            s.currencyType = row.currency;
+            s.toCurrencyType = row.toCurrency;
+            s.amount = row.amount;
+            s.toAmount = row.toAmount;
+            s.nativeAmount = row.nativeAmount;
+            s.amountBonus = row.amountBonus;
+            s.transactionTypeString = row.txKind;
+            s.transactionType = row.typeOrdinal >= 0 && row.typeOrdinal <= static_cast<int>(NONE)
+                                        ? static_cast<TransactionType>(row.typeOrdinal)
+                                        : ttConverter(row.txKind);
+            s.transactionHash = row.hash;
+            s.notes = row.notes;
+            s.excludedFromTotals = (row.flags & 1) != 0;
+            s.isOutsideTransaction = (row.flags & 2) != 0;
+            BaseTransaction tx;
+            tx.fromTransactionStruct(s);
+
+            if (row.walletKind != "unbooked" && row.walletKind != "unbooked-card") {
+                const bool outside = row.walletKind == "outside";
+                std::map<std::string, Wallet> &target = card ? cardWallets : outside ? outWallets : wallets;
+                Wallet &wallet = getOrCreateWallet(target, row.wallet);
+                if (outside) wallet.setIsOutWallet(true);
+                wallet.restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta});
+            }
+            if (fresh) group.first = tx;
+            if (row.primary && !group.inBucket) {
+                (card ? cardTransactions : transactions).push_back(tx);
+                group.inBucket = true;
+            }
+            ++restored;
+            continue;
+        }
+
+        // The apply path the row went through, read back from its delta:
+        // added (+amount), withdrawn (-amount) or credited with the to-side
+        // amount; a row that booked nothing was excluded from the totals.
+        TransactionStruct s;
+        s.transactionDate = row.date;
+        s.description = row.description;
+        s.currencyType = row.currency;
+        s.amount = row.amount;
+        s.transactionTypeString = row.txKind;
+        s.transactionType = ttConverter(row.txKind);
+        s.amountBonus = row.bonusDelta;
+        const bool booked = row.balanceDelta != 0.0L || row.bonusDelta != 0.0L || row.spent != 0.0L;
+        if (!booked && row.amount != 0.0L) {
+            s.excludedFromTotals = true;
+        } else if (row.amount != 0.0L && close(row.balanceDelta, -row.amount) &&
+                   !close(row.balanceDelta, row.amount)) {
+            s.nativeAmount = -row.spent;
+        } else {
+            s.nativeAmount = row.spent;
+            if (!close(row.balanceDelta, row.amount)) s.toAmount = row.balanceDelta;
+        }
+        s.isOutsideTransaction = row.walletKind == "outside";
+
+        const long long minute =
+                ((((static_cast<long long>(row.date.tm_year) * 12 + row.date.tm_mon) * 31 +
+                   row.date.tm_mday) * 24 + row.date.tm_hour) * 60) + row.date.tm_min;
+        const PairKey key{row.txKind, row.description, row.currency, minute, row.amount};
+        const std::string walletId = row.walletKind + ";" + row.wallet;
+
+        const bool card = row.walletKind == "card";
+        const bool outside = row.walletKind == "outside";
+        std::map<std::string, Wallet> &target = card ? cardWallets : outside ? outWallets : wallets;
+        Wallet &wallet = getOrCreateWallet(target, row.wallet);
+        if (outside) wallet.setIsOutWallet(true);
+
+        auto paired = unpaired.end();
+        if (!card) {
+            for (auto [it, end] = unpaired.equal_range(key); it != end; ++it) {
+                if (it->second.wallet != walletId) {
+                    paired = it;
+                    break;
+                }
+            }
+        }
+        if (paired != unpaired.end()) {
+            s.transactionId = transactions[paired->second.index].getTransactionId();
+        } else {
+            s.transactionId = BaseTransaction::getTxIdCounter();
+            BaseTransaction::setTxIdCounter(s.transactionId + 1);
+        }
+        BaseTransaction tx;
+        tx.fromTransactionStruct(s);
+        wallet.restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta});
+
+        if (card) {
+            cardTransactions.push_back(tx);
+        } else if (paired != unpaired.end()) {
+            // The later copy wins, as on a load: the outside copy of a
+            // transfer is the row as parsed (the inner one has its EUR value
+            // zeroed).
+            transactions[paired->second.index] = tx;
+            unpaired.erase(paired);
+        } else {
+            unpaired.emplace(key, Unpaired{walletId, transactions.size()});
+            transactions.push_back(tx);
+        }
+        ++restored;
+    }
+
+    for (auto &[exported, group]: groups) {
+        if (group.inBucket) continue;
+        (group.card ? cardTransactions : transactions).push_back(group.first);
+    }
+
+    hasTxData = !transactions.empty();
+    hasCardTxData = !cardTransactions.empty();
+    currencies.clear();
+    for (const auto &entry: wallets) currencies.push_back(entry.first);
+    cardTxTypes.clear();
+    for (const auto &entry: cardWallets) cardTxTypes.push_back(entry.first);
+    currentMode = Mode::OwnExport;
+    restoredBase_ = true;
+    registerAppendKeys(false, transactions);
+    registerAppendKeys(true, cardTransactions);
+    failedLines = failed;
+    isReadyFlag = true;
+    FileLog::i("TransactionManager",
+               "Restored " + std::to_string(restored) + " row(s) from the app's own export (v" +
+                       (v3 ? "3" : v2 ? "2" : "1") + "), " + std::to_string(failed) + " line(s) failed");
+    return restored;
+}
+
+size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &lines) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const TrStatement::Statement st = TrStatement::parseStatement(lines);
+    failedLines = st.failed;
+    if (st.rows.empty()) return 0;
+
+    // Duplicates are rows an EARLIER file booked (overlapping statements);
+    // identical rows inside this statement are separate rows.
+    const auto before = appendCryptoKeys_;
+    auto make = [](const std::tm &date, const std::string &currency, long double amount, long double spent,
+                   const std::string &kind, const std::string &description) {
+        TransactionStruct s;
+        s.transactionId = BaseTransaction::getTxIdCounter();
+        BaseTransaction::setTxIdCounter(s.transactionId + 1);
+        s.transactionDate = date;
+        s.currencyType = currency;
+        s.amount = amount;
+        s.nativeAmount = spent;
+        s.transactionTypeString = kind;
+        s.transactionType = ttConverter(kind);
+        s.description = description;
+        s.notes = "EUR";
+        BaseTransaction tx;
+        tx.fromTransactionStruct(s);
+        return tx;
+    };
+
+    std::vector<TrStatement::Row> rows = st.rows;
+    if (std::fabs(st.opening) > 0.005) {
+        TrStatement::Row opening;
+        opening.date = rows.front().date;
+        opening.type = "Opening balance";
+        opening.description = "Trade Republic opening balance";
+        opening.amount = st.opening;
+        rows.insert(rows.begin(), opening);
+    }
+
+    size_t booked = 0;
+    size_t duplicates = 0;
+    // Private-market orders (an ELTIF) carry no ISIN or quantity: they wait
+    // here until a sale of more than the statement holds names the asset.
+    std::vector<const TrStatement::Row *> privateOrders;
+    std::map<std::string, double> held;
+    for (const auto &row: rows) {
+        const std::string kind = "Trade Republic " + row.type;
+        // Money put in or taken out moves "money spent"; earnings
+        // (interest, dividends, bonuses) do not.
+        const bool earning = row.type == "Zinsen" || row.type == "Ertrag" || row.type == "Bonus";
+        BaseTransaction cash = make(row.date, "EUR", row.amount, earning ? 0.0 : row.amount, kind, row.description);
+        if (before.count(appendKeyOf(cash, restoredBase_)) > 0) {
+            ++duplicates;
+            continue;
+        }
+        getOrCreateWallet(wallets, "EUR").addTransaction(cash);
+        transactions.push_back(cash);
+        appendCryptoKeys_.insert(appendKeyOf(cash, restoredBase_));
+        ++booked;
+
+        if (row.type == "Kartentransaktion") {
+            BaseTransaction card = make(row.date, "EUR", row.amount, row.amount, "Trade Republic", row.description);
+            getOrCreateWallet(cardWallets, "Trade Republic").addTransaction(card);
+            cardTransactions.push_back(card);
+            appendCardKeys_.insert(appendKeyOf(card, restoredBase_));
+            hasCardTxData = true;
+            continue;
+        }
+
+        TrStatement::Trade trade;
+        if (row.type == "Handel" && row.amount < 0 && row.description.rfind("Private Markets", 0) == 0) {
+            privateOrders.push_back(&row);
+            continue;
+        }
+        if (row.type != "Handel" || !TrStatement::parseTrade(row.description, trade)) {
+            // Only the cash leg was booked: name the row, so a missing
+            // position can be traced to the statement line that carried it.
+            if (row.type != "Ertrag" && row.type != "Steuern" && TrStatement::mentionsIsin(row.description))
+                FileLog::w("TransactionManager", "Trade Republic row with an ISIN booked as cash only: " +
+                                                 row.type + " | " + row.description.substr(0, 120));
+            continue;
+        }
+        const double value = std::fabs(row.amount);
+        // A coin books into its coin wallet, a security into a wallet of its
+        // ISIN: every trade keeps its own date (the charts and returns read
+        // the per-day quantity from the wallet ledger).
+        const std::string crypto = TrStatement::cryptoSymbolOf(trade.isin);
+        const std::string asset = crypto.empty() ? trade.isin : crypto;
+        if (!trade.buy && held[asset] + 1e-9 < trade.quantity && !privateOrders.empty()) {
+            // The sale names what the private-market orders bought: book
+            // them as its buy, dated at the first order, at their summed cost.
+            double cost = 0;
+            for (const auto *order: privateOrders) cost += std::fabs(order->amount);
+            const double quantity = trade.quantity - std::max(0.0, held[asset]);
+            BaseTransaction buy = make(privateOrders.front()->date, asset, quantity, cost, "crypto_purchase",
+                                       privateOrders.front()->description + " " + trade.isin + " " + trade.name);
+            getOrCreateWallet(wallets, asset).addTransaction(buy);
+            transactions.push_back(buy);
+            held[asset] += quantity;
+            privateOrders.clear();
+        }
+        held[asset] += trade.buy ? trade.quantity : -trade.quantity;
+        BaseTransaction tx = trade.buy
+                ? make(row.date, asset, trade.quantity, value, "crypto_purchase", row.description)
+                : make(row.date, asset, -trade.quantity, -value, "crypto_viban_exchange", row.description);
+        if (!trade.buy) {
+            TransactionStruct s = tx.getTransactionStruct();
+            s.toCurrencyType = "EUR";
+            s.toAmount = value;
+            tx.fromTransactionStruct(s);
+        }
+        getOrCreateWallet(wallets, asset).addTransaction(tx);
+        transactions.push_back(tx);
+        if (std::find(currencies.begin(), currencies.end(), asset) == currencies.end()) currencies.push_back(asset);
+    }
+
+    hasTxData = hasTxData || booked > 0;
+    if (std::find(currencies.begin(), currencies.end(), "EUR") == currencies.end()) currencies.push_back("EUR");
+    if (hasCardTxData && std::find(cardTxTypes.begin(), cardTxTypes.end(), "Trade Republic") == cardTxTypes.end())
+        cardTxTypes.push_back("Trade Republic");
+    appendedDuplicateSkips_ += duplicates;
+    isReadyFlag = true;
+    FileLog::i("TransactionManager", "Trade Republic statement: " + std::to_string(booked) + " row(s) booked, " +
+                                             std::to_string(duplicates) + " already booked, " +
+                                             std::to_string(st.failed) + " unreadable");
+    return booked;
+}

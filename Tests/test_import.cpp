@@ -1,0 +1,666 @@
+// Core unit tests: the fixture imports, import state, the dlsym surface, the multi-file append.
+
+#include "test_util.h"
+
+void testCdcCryptoFixture() {
+    SECTION("fixture: CDC crypto export");
+    auto lines = loadFixture("cdc_crypto.csv");
+    if (lines.empty()) return;
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::CDC);
+    CHECK(parser.getTransactions().size() == 16);
+    CHECK(parser.getFailedLines() == 1);
+    auto tm = std::make_unique<TransactionManager>();
+    tm->setTransactions(parser.getTransactions(), Mode::CDC);
+    tm->processTransactions();
+    const auto &w = tm->getWallets();
+    CHECK(w.size() == 7);
+    CHECK_NEAR(w.at("CRO").getBalance(), 768.41, 1e-9);
+    // The CRO withdrawal's native (14.19) books on the outside wallet only.
+    CHECK_NEAR(w.at("CRO").getMoneySpent(), 344.81, 1e-9); // 359.00 - 14.19
+    CHECK_NEAR(w.at("CRO").getBonusBalance(), 105.01, 1e-9);
+    CHECK_NEAR(w.at("BTC").getBalance(), 0.0004, 1e-12);
+    CHECK_NEAR(w.at("BTC").getMoneySpent(), 12.87, 1e-9);
+    CHECK_NEAR(w.at("ETH").getBalance(), 0.0005, 1e-12);
+    CHECK_NEAR(w.at("ETH").getMoneySpent(), 0.25, 1e-9);
+    CHECK_NEAR(w.at("LUNA").getBalance(), -0.01323, 1e-12);
+    CHECK_NEAR(w.at("LUNA").getBonusBalance(), -0.01323, 1e-12);
+    CHECK_NEAR(w.at("LUNC").getBalance(), 0.01323, 1e-12);
+    CHECK_NEAR(w.at("LUNA2").getMoneySpent(), 0.027, 1e-9);
+    CHECK_NEAR(w.at("EUR").getBalance(), -99.41, 1e-9);
+    CHECK_NEAR(w.at("EUR").getMoneySpent(), 99.41, 1e-9);
+    // card scope: inner wallets, the "EUR" wallet skipped
+    double spent = 0.0, bonus = 0.0, bal = 0.0;
+    for (const auto &wc: w)
+        if (wc.first != "EUR") {
+            spent += wc.second.getMoneySpent();
+            bonus += wc.second.getBonusBalance();
+            bal += wc.second.getBalance();
+        }
+    CHECK_NEAR(spent, 357.95738, 1e-9); // 372.14738 - 14.19 (withdrawal native)
+    CHECK_NEAR(bonus, 105.0147, 1e-9);
+    CHECK_NEAR(bal, 768.415, 1e-9);
+    const auto &out = tm->getOutWallets();
+    CHECK(out.size() == 1);                    // only the withdrawn asset leaves
+    CHECK(out.count("CRO") == 1);
+    CHECK_NEAR(out.at("CRO").getBalance(), 38.90, 1e-9);
+    CHECK_NEAR(out.at("CRO").getMoneySpent(), -14.19, 1e-9);
+    const auto &c = tm->getCurrencies();
+    CHECK(c.size() == 7);
+    CHECK(c[0] == "ETH" && c[1] == "BTC" && c[2] == "CRO" && c[3] == "EUR"
+          && c[4] == "LUNA" && c[5] == "LUNC" && c[6] == "LUNA2");
+    std::vector<double> prices(c.size(), 1.0);
+    prices[1] = 50.0;                          // BTC
+    tm->setPrices(prices);
+    tm->calculateWalletBalances();
+    double value = 0.0;
+    for (const auto &wc: w)
+        if (wc.first != "EUR") value += tm->getValueOfAssets(wc.second.getWalletId());
+    CHECK_NEAR(value, 768.4346, 1e-9);
+}
+
+void testCardFixture() {
+    SECTION("fixture: CDC card export");
+    auto lines = loadFixture("cdc_card.csv");
+    if (lines.empty()) return;
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::Card);
+    CHECK(parser.getTransactions().size() == 4);
+    CHECK(parser.getFailedLines() == 0);
+    const auto &txs = parser.getTransactions();
+    CHECK(txs[0].getTransactionTypeString() == "Supermarket");   // card type is the description
+    CHECK_NEAR(txs[0].getAmount(), 10.0, 1e-12);
+    CHECK_NEAR(txs[0].getNativeAmount(), -10.0, 1e-12);
+    TransactionManager tm;
+    tm.setTransactions(parser.getTransactions(), Mode::Card);
+    tm.processTransactions();
+    auto state = tm.getTransactionManagerState();
+    CHECK(state.hasCardTxData);
+    CHECK(!state.hasTxData);
+    const auto &cw = tm.getCardWallets();
+    CHECK(cw.size() == 4);                      // one wallet per merchant
+    CHECK(cw.count("Supermarket") == 1);
+    CHECK(cw.count("Cafeteria") == 1);
+    CHECK(cw.count("Streaming") == 1);
+    CHECK(cw.count("Groceries") == 1);
+    double spent = 0.0, bal = 0.0;
+    for (const auto &wc: cw) {
+        spent += wc.second.getMoneySpent();
+        bal += wc.second.getBalance();
+    }
+    CHECK_NEAR(spent, -72.0, 1e-9);
+    CHECK_NEAR(bal, 72.0, 1e-9);
+}
+
+// The Curve card path: 11-column fixture with per-field mapping, the
+// REFUNDED/Declined exclusion (rows kept, totals + ledger flow skipped),
+// and the full persistence round trip of the exclusion flag.
+void testCurveCard() {
+    SECTION("fixture: Curve card export (REFUNDED/Declined exclusion)");
+    auto lines = loadFixture("curve_card.csv");
+    if (lines.empty()) return;
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::CurveCard);
+    const auto &txs = parser.getTransactions();
+    CHECK(parser.getFailedLines() == 1);   // 10-field line without trailing comma
+    CHECK(txs.size() == 7);   // 8 data lines, one broken skipped
+
+    // Line 0 - plain EUR purchase, full date+time form
+    {
+        const auto &d = txs[0].getTransactionData();
+        CHECK(d.transactionDate.tm_year == 2026 - 1900);
+        CHECK(d.transactionDate.tm_mon == 2);
+        CHECK(d.transactionDate.tm_mday == 1);
+        CHECK(d.transactionDate.tm_hour == 9);
+        CHECK(d.transactionDate.tm_min == 30);
+        CHECK(d.description == "Supermarket");
+        CHECK(txs[0].getTransactionTypeString() == "Supermarket");   // merchant routes the wallet
+        CHECK(d.currencyType == "EUR");
+        CHECK_NEAR(txs[0].getAmount(), 42.50, 1e-12);
+        CHECK_NEAR(txs[0].getNativeAmount(), 42.50, 1e-12);
+        CHECK(txs[0].getToCurrencyType() == "EUR");
+        CHECK(d.transactionHash == "Curve Blue1111");
+        CHECK(d.notes == "Groceries: Basket");
+        CHECK(txs[0].getTransactionType() == STRING);
+        CHECK(!txs[0].isExcludedFromTotals());
+    }
+    // Line 1 - foreign spend: the native amount comes from the foreign column
+    CHECK_NEAR(txs[1].getAmount(), 125.00, 1e-12);
+    CHECK_NEAR(txs[1].getNativeAmount(), 118.00, 1e-12);
+    CHECK(txs[1].getToCurrencyType() == "USD");
+
+    // Line 2 - date-only (midnight) + empty foreign amount falls back to the
+    // funding amount; the trailing-comma Notes split is padded back
+    {
+        const auto &d = txs[2].getTransactionData();
+        CHECK(d.transactionDate.tm_hour == 0);
+        CHECK(d.transactionDate.tm_min == 0);
+        CHECK(d.transactionDate.tm_sec == 0);
+        CHECK_NEAR(txs[2].getNativeAmount(), 15.25, 1e-12);
+        CHECK(d.notes == "Groceries: ");   // unconditional "Category: " concat
+    }
+
+    // Lines 3/4 - the exclusion set; lines 5/6 stay included
+    CHECK(txs[3].isExcludedFromTotals());
+    CHECK(txs[4].isExcludedFromTotals());
+    CHECK(!txs[5].isExcludedFromTotals());
+    CHECK(!txs[6].isExcludedFromTotals());
+    // Line 5 - thousands-separator amounts; line 6 - quoted merchant with a comma
+    CHECK_NEAR(txs[5].getAmount(), 1234.56, 1e-12);
+    CHECK(txs[6].getTransactionData().description == "Burger King, Downtown");
+
+    // Mode dispatch: the card bucket only
+    TransactionManager tm;
+    tm.setTransactions(parser.getTransactions(), Mode::CurveCard);
+    tm.processTransactions();
+    auto state = tm.getTransactionManagerState();
+    CHECK(state.hasCardTxData);
+    CHECK(!state.hasTxData);
+    CHECK(tm.getActiveModes() == 2);
+
+    // One merchant wallet per Type; the empty "EUR -> EUR" special wallet is
+    // pruned by the empty-wallet cleanup (no row of this fixture routes to it)
+    const auto &cw = tm.getCardWallets();
+    CHECK(cw.size() == 6);
+    double spent = 0.0, bal = 0.0;
+    for (const auto &wc: cw) {
+        spent += wc.second.getMoneySpent();
+        bal += wc.second.getBalance();
+    }
+    // The REFUNDED (42.50) and Declined (10.00) rows are excluded:
+    // spent = 42.50 + 118.00 + 15.25 + 1234.56 + 25.00
+    // bal   = that + the 125.00 funding amount of the foreign-spend row
+    CHECK_NEAR(spent, 1435.31, 1e-9);
+    CHECK_NEAR(bal, 1442.31, 1e-9);
+
+    // Excluded rows: present in the card list AND in the merchant wallet's
+    // list, but they apply no totals and no daily-series ledger flow
+    {
+        CHECK(tm.getCardTransactions().size() == 7);
+        const auto &sw = cw.at("Supermarket");
+        CHECK(sw.getTransactions().size() == 2);
+        CHECK_NEAR(sw.getBalance(), 42.50, 1e-9);
+        CHECK_NEAR(sw.getMoneySpent(), 42.50, 1e-9);
+        const auto &ledger = sw.getLedger();
+        CHECK(ledger.size() == 2);
+        CHECK_NEAR(ledger[1].balance, 0.0, 1e-12);
+        CHECK_NEAR(ledger[1].spent, 0.0, 1e-12);
+        CHECK_NEAR(ledger[1].bonus, 0.0, 1e-12);
+        const auto &cl = cw.at("Club Entry");
+        CHECK(cl.getTransactions().size() == 1);
+        CHECK_NEAR(cl.getBalance(), 0.0, 1e-9);
+        CHECK_NEAR(cl.getMoneySpent(), 0.0, 1e-9);
+    }
+
+    // The XML export carries the flag and reads it back
+    {
+        const std::string refundedXml = txs[3].getTransactionData().serializeToXml();
+        CHECK(refundedXml.find("<excludedFromTotals>true</excludedFromTotals>") !=
+              std::string::npos);
+        const std::string normalXml = txs[0].getTransactionData().serializeToXml();
+        CHECK(normalXml.find("<excludedFromTotals>false</excludedFromTotals>") !=
+              std::string::npos);
+        TransactionData fromRefunded;
+        fromRefunded.deserializeFromXml(refundedXml);
+        CHECK(fromRefunded.excludedFromTotals);
+        TransactionData fromNormal;
+        fromNormal.deserializeFromXml(normalXml);
+        CHECK(!fromNormal.excludedFromTotals);
+    }
+
+    // v3 save/load round trip: rows, flag and totals survive
+    {
+        const std::string dir = (std::filesystem::temp_directory_path() /
+                                 "nf_tx_core_curve_tests").string() + "/";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        CHECK(tm.saveData(dir));
+        CHECK(tm.checkSavedData(dir));
+
+        TransactionManager loaded;
+        loaded.loadData(dir);
+        CHECK(loaded.getCardTransactions().size() == 7);
+        int excluded = 0;
+        for (const auto &tx: loaded.getCardTransactions())
+            if (tx.isExcludedFromTotals()) excluded++;
+        CHECK(excluded == 2);
+        double spentLoaded = 0.0, balLoaded = 0.0;
+        for (const auto &wc: loaded.getCardWallets()) {
+            spentLoaded += wc.second.getMoneySpent();
+            balLoaded += wc.second.getBalance();
+        }
+        CHECK_NEAR(spentLoaded, 1435.31, 1e-9);
+        CHECK_NEAR(balLoaded, 1442.31, 1e-9);
+        CHECK(loaded.getCardWallets().at("Supermarket").getTransactions().size() == 2);
+        std::filesystem::remove_all(dir);
+    }
+}
+
+void testKrakenFixture() {
+    SECTION("fixture: Kraken trade CSV");
+    auto lines = loadFixture("kraken_trades.csv");
+    if (lines.empty()) return;
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::Kraken);
+    CHECK(parser.getTransactions().size() == 2);
+    CHECK(parser.getFailedLines() == 1);
+    const auto &txs = parser.getTransactions();
+    CHECK(txs[0].getCurrencyType() == "BTC");           // buy keeps the base coin
+    CHECK(txs[0].getTransactionTypeString() == "buy");
+    CHECK_NEAR(txs[0].getAmount(), 0.0007, 1e-15);
+    CHECK_NEAR(txs[0].getNativeAmount(), 49.5, 1e-12);
+    CHECK_NEAR(txs[0].getFeeAmount(), 0.15, 1e-12);
+    CHECK(txs[1].getCurrencyType() == "ZEUR");          // sell takes the quote part
+    CHECK(txs[1].getTransactionTypeString() == "sell");
+    CHECK_NEAR(txs[1].getAmount(), -0.0003, 1e-15);
+    CHECK_NEAR(txs[1].getNativeAmount(), -21.0, 1e-12);
+    TransactionManager tm;
+    tm.setTransactions(parser.getTransactions(), Mode::Kraken);
+    tm.processTransactions();
+    const auto &w = tm.getWallets();
+    CHECK(w.size() == 2);                       // BTC (buy) + ZEUR (sell row)
+    CHECK_NEAR(w.at("BTC").getBalance(), 0.0007, 1e-15);
+    CHECK_NEAR(w.at("BTC").getMoneySpent(), 49.5, 1e-12);
+}
+
+void testBlockPitFixture() {
+    SECTION("fixture: BlockPit export (CRLF)");
+    auto lines = loadFixture("blockpit_export.csv");
+    if (lines.empty()) return;
+    CHECK(lines[0].back() == '\r');                 // real exports are CRLF
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::BlockPit);
+    CHECK(parser.getTransactions().size() == 14);
+    CHECK(parser.getFailedLines() == 1);
+    auto tm = buildTmFromBlockPitLines(lines);
+    const auto &w = tm->getWallets();
+    CHECK(w.size() == 9);
+    CHECK_NEAR(w.at("KFEE").getBalance(), 1.49, 1e-9);    // 30 gift - 28.51 fee
+    CHECK_NEAR(w.at("SCX").getBalance(), 0.5, 1e-12);
+    CHECK_NEAR(w.at("SCX").getBonusBalance(), 0.5, 1e-12);
+    CHECK_NEAR(w.at("ETH").getBalance(), 0.0005, 1e-12);  // Staking: balance, no bonus
+    CHECK_NEAR(w.at("BTC").getBalance(), 0.00321752, 1e-12);
+    CHECK_NEAR(w.at("BTC").getMoneySpent(), 150.8298, 1e-9);
+    CHECK_NEAR(w.at("EUR").getBalance(), -120.8298, 1e-9);
+    CHECK_NEAR(w.at("Laptop").getBalance(), -4.95974, 1e-12);   // swap debit
+    CHECK_NEAR(w.at("BCH").getBalance(), 0.0729602, 1e-12);
+    CHECK_NEAR(w.at("CRO").getBalance(), 1.25, 1e-9);
+    CHECK_NEAR(w.at("CRO").getBonusBalance(), 2.5, 1e-9);
+    CHECK_NEAR(w.at("USDT").getBalance(), 49.0, 1e-9);        // 50 airdrop - 1 fee
+    CHECK_NEAR(w.at("USDT").getBonusBalance(), 49.0, 1e-9);
+    double spent = 0.0, bonus = 0.0;
+    for (const auto &wc: w) {
+        spent += wc.second.getMoneySpent();
+        bonus += wc.second.getBonusBalance();
+    }
+    CHECK_NEAR(spent, 150.8298, 1e-9);
+    CHECK_NEAR(bonus, 52.0, 1e-9);
+    const auto &out = tm->getOutWallets();
+    CHECK(out.size() == 1);                       // only BCH left the inner wallets
+    CHECK_NEAR(out.at("BCH").getBalance(), -0.05, 1e-12);
+}
+
+// Import/restore state contract on the C surface — the exact sequence the
+// Firebase restore runs (init -> clearAll -> set*Data). Pins, at the API
+// level the app binds, that the set*Data functions are pure appenders
+// (a second sequence onto a live core accumulates), that clearAll() is
+// the only reset (every container empty, both active-mode flags down,
+// hence getActiveModes()==0), that a set*Data sequence AFTER clearAll is
+// a REPLACE (no residue from the cleared state), and the load-bearing
+// order: clearAll() goes through DataHolder::GetTransactionManager(),
+// which throws without a TM, so it is only safe AFTER init() has created
+// the TM (a reversed order would carry the exception across the C
+// boundary = terminate). It starts from a cold (never initialized)
+// DataHolder.
+void testImportStateSemantics() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("import state: init/clearAll/set*Data contract on the C surface");
+
+    // Cold core: init creates the TM even when there is no saved data to
+    // load (returns false then), and clearAll() must be safe immediately
+    // after it (no-op on an empty TM, no throw across the C boundary).
+    CHECK(!init("tests.log", ""));
+    clearAll();
+    CHECK(getActiveModes() == 0);
+    CHECK(getWalletsAsStrings().empty());
+    CHECK(getTransactionsAsStrings().empty());
+
+    // State A: one crypto wallet + one tx, one card wallet + one card tx.
+    setWalletData({walletDataXml(1, "BTC", 2.5)});
+    setTransactionData({txDataXml(10, "BTC", 2.5)});
+    setCardWalletData({walletDataXml(100, "CRO", 72.0)});
+    setCardTransactionData({txDataXml(20, "EUR", -72.0)});
+    CHECK(getActiveModes() == 3);
+    CHECK(getWalletsAsStrings().size() == 1);
+    CHECK(getWalletsAsStrings()[0].find("<currencyType>BTC</currencyType>")
+          != std::string::npos);
+    CHECK(getTransactionsAsStrings().size() == 1);
+    CHECK(getCardWalletsAsStrings().size() == 1);
+    CHECK(getCardTransactionsAsStrings().size() == 1);
+
+    // APPEND — the as-is contract: a set*Data sequence WITHOUT clearAll
+    // accumulates onto the live state (new wallet keys add, transactions
+    // always append, the monotonic active-mode flags stay on).
+    setWalletData({walletDataXml(2, "ETH", 1.0)});
+    setTransactionData({txDataXml(11, "ETH", 1.0)});
+    setCardWalletData({walletDataXml(101, "VISA", 10.0)});
+    setCardTransactionData({txDataXml(21, "EUR", -10.0)});
+    CHECK(getActiveModes() == 3);
+    CHECK(getWalletsAsStrings().size() == 2);
+    CHECK(getWalletsAsStrings()[0].find("<currencyType>BTC</currencyType>")
+          != std::string::npos);
+    CHECK(getWalletsAsStrings()[1].find("<currencyType>ETH</currencyType>")
+          != std::string::npos);
+    CHECK(getTransactionsAsStrings().size() == 2);
+    CHECK(getCardWalletsAsStrings().size() == 2);
+    CHECK(getCardTransactionsAsStrings().size() == 2);
+
+    // The reset: clearAll() empties every container and drops both
+    // active-mode flags (getActiveModes counts exactly those two).
+    clearAll();
+    CHECK(getActiveModes() == 0);
+    CHECK(getWalletsAsStrings().empty());
+    CHECK(getTransactionsAsStrings().empty());
+    CHECK(getCardWalletsAsStrings().empty());
+    CHECK(getCardTransactionsAsStrings().empty());
+
+    // REPLACE: a set*Data sequence after clearAll rebuilds the state from
+    // its own entries alone — no BTC/ETH (A) or VISA (B) residue.
+    setWalletData({walletDataXml(3, "USDC", 40.0)});
+    setTransactionData({txDataXml(30, "USDC", 40.0)});
+    setCardWalletData({walletDataXml(102, "MC", 5.0)});
+    setCardTransactionData({txDataXml(31, "EUR", -5.0)});
+    CHECK(getActiveModes() == 3);
+    CHECK(getWalletsAsStrings().size() == 1);
+    CHECK(getWalletsAsStrings()[0].find("<currencyType>USDC</currencyType>")
+          != std::string::npos);
+    CHECK(getWalletsAsStrings()[0].find("BTC") == std::string::npos);
+    CHECK(getTransactionsAsStrings().size() == 1);
+    CHECK(getTransactionsAsStrings()[0].find("<transactionId>30</transactionId>")
+          != std::string::npos);
+    CHECK(getCardWalletsAsStrings().size() == 1);
+    CHECK(getCardWalletsAsStrings()[0].find("<currencyType>MC</currencyType>")
+          != std::string::npos);
+    CHECK(getCardTransactionsAsStrings().size() == 1);
+
+    // The net-worth snapshot on the C surface: the core injects its own
+    // current EUR wallet value (the internal EUR buffer INCLUDED - there
+    // is none in this state, USDC only) into the sheet's snapshot; the
+    // caller sees the line only. A future liability start keeps the
+    // balance the full principal, determinate on the wall clock.
+    {
+        calculateBalances();   // builds the currency order
+        const auto &curs = getCurrencies();
+        std::vector<double> prices(curs.size(), 0.0);
+        for (size_t i = 0; i < curs.size(); i++) {
+            if (curs[i] == "USDC") prices[i] = 1.0;
+        }
+        setPrice(prices);   // 40 USDC @ 1.0 = 40
+        CHECK(sheetSet("L;cs-1;Future;2500;0;2035-01-01;-;-"));
+        CHECK(sheetSet("A;cs-2;Car;VEHICLE;7000;2026-01-01T12:00:00;-"));
+        const std::vector<std::string> snap = sheetSnapshot();
+        CHECK(snap.size() == 1);
+        CHECK(snap[0] == "NW;40;7000;2500;4540");
+        CHECK(sheetDelete("Lcs-1"));
+        CHECK(sheetDelete("Acs-2"));   // leave the holder state clean
+    }
+}
+
+// The dlsym surface — the C API the CLI tester loads via dlopen. Pins the
+// C linkage of the three series accessors: taking the addresses below only
+// LINKS if the definitions in library.cpp (compiled into this target)
+// carry C linkage (the extern "C" declarations in library.h). A regression
+// to C++ linkage / mangled exports fails this target's link with an
+// undefined plain symbol — the same failure the tester's plain-name dlsym
+// would hit at runtime.
+void testDlsymSurfaceLinkage() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("dlsym surface: series accessors export plain C names");
+    using DailyFn = std::vector<std::string> (*)();
+    using SubDailyFn = std::vector<std::string> (*)(int, long long);
+    using ReturnsFn = std::string (*)(const std::string &);
+    const DailyFn daily = getDailyWalletSeries;
+    const SubDailyFn spent = getSubDailySpentSeries;
+    const SubDailyFn wallet = getSubDailyWalletSeries;
+    const ReturnsFn returns = computeReturns;
+    using QueryFn = std::vector<std::string> (*)(const std::string &);
+    const QueryFn query = coreQuery;
+    CHECK(query != nullptr);
+    CHECK(daily != nullptr);
+    CHECK(spent != nullptr);
+    CHECK(wallet != nullptr);
+    // Link-level plain-name check: a C++-linkage (mangled) regression in
+    // the computeReturns definition fails this target's link.
+    CHECK(returns != nullptr);
+
+    // Runtime confirmation through the plain symbols, consuming them the
+    // way the tester does (C init -> calculate -> read the series).
+    std::vector<std::string> data{
+            CDC_HEADER,
+            cdcLine("2023-05-10 08:00:00", "BTC", "2.5", "100", "crypto_purchase"),
+    };
+    CHECK(initWithData(data, Mode::CDC, "tests.log", 0));
+    calculateBalances();
+    CHECK((daily() == std::vector<std::string>({
+            "BTC;2023-05-10;2.500000;0.000000"})));
+    CHECK((spent(6 * 3600, 0) == std::vector<std::string>({
+            "2023-05-10 06:00;100.000000"})));
+    CHECK((wallet(6 * 3600, 0) == std::vector<std::string>({
+            "BTC;2023-05-10 06:00;2.500000;0.000000"})));
+    // Degenerate window: empty, no crash (contract shared with the TM level).
+    CHECK(spent(0, 0).empty());
+}
+
+// ------------------------------------------------- multi-file append tests ---
+//
+// The combined-view append contract on the real C surface (DataHolder):
+// file 1 through initWithData (REPLACE), the rest through appendWithData
+// with exact-tuple dedup at append time. The independent tally is a fresh
+// manager built from the union's rows in ONE import (identical per-row
+// wallet assignment, different ingestion path) - the two must agree on
+// every wallet figure.
+
+//! A fresh manager with exactly the union of [first] + [rest...] rows (the
+//! rest header-less, like a single CSV with concatenated body rows).
+static std::unique_ptr<TransactionManager> buildReferenceUnion(
+        const std::vector<std::string> &first,
+        std::initializer_list<const std::vector<std::string> *> rest,
+        Mode mode) {
+    std::vector<std::string> lines = first;
+    for (const auto *f: rest)
+        lines.insert(lines.end(), f->begin() + 1, f->end());
+    TransactionParser parser(lines);
+    parser.parseFromCsv(mode);
+    CHECK(parser.getFailedLines() == 0);
+    auto tm = std::make_unique<TransactionManager>();
+    tm->setTransactions(parser.getTransactions(), mode);
+    tm->processTransactions();
+    return tm;
+}
+
+static void checkWalletMapsEqual(const std::map<std::string, Wallet> &live,
+                                 const std::map<std::string, Wallet> &reference) {
+    CHECK(live.size() == reference.size());
+    for (const auto &[cur, w]: live) {
+        auto it = reference.find(cur);
+        CHECK(it != reference.end());
+        if (it == reference.end()) continue;
+        const Wallet &r = it->second;
+        CHECK_NEAR((double) w.getBalance(), (double) r.getBalance(), 1e-6);
+        CHECK_NEAR((double) w.getMoneySpent(), (double) r.getMoneySpent(), 1e-6);
+        CHECK_NEAR((double) w.getBonusBalance(), (double) r.getBonusBalance(), 1e-6);
+        CHECK(w.getTransactions().size() == r.getTransactions().size());
+    }
+}
+
+//! The live (DataHolder) manager's append counters - the JNI-level view
+//! of what the Kotlin side accumulates along the sequence.
+static size_t duplicateSkipsNow() {
+    return DataHolder::GetInstance().GetTransactionManager()->getDuplicateSkips();
+}
+
+static size_t failedLinesNow() {
+    return DataHolder::GetInstance().GetTransactionManager()->getFailedLines();
+}
+
+static double referenceCardSpent() {
+    auto curve = loadFixture("curve_card.csv");
+    TransactionParser parser(curve);
+    parser.parseFromCsv(Mode::CurveCard);
+    auto tm = std::make_unique<TransactionManager>();
+    tm->setTransactions(parser.getTransactions(), Mode::CurveCard);
+    tm->processTransactions();
+    return tm->getTotalMoneySpentCard();
+}
+
+void testMultiFileAppend() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("multi-file append: union, exact-tuple dedup, mixed modes, budget, 10k overlap");
+    const std::string log = "tests.log";
+    const int cdc = static_cast<int>(Mode::CDC);
+    const int curve = static_cast<int>(Mode::CurveCard);
+
+    // 1. UNION: init(A) + append(B) == one import of A+B (independent tally)
+    CHECK(initWithData(APPEND_FILE_A, cdc, log, 0));
+    CHECK(getActiveModes() == 1);
+    CHECK(getTransactionsAsStrings().size() == 2);
+    CHECK(appendWithData(APPEND_FILE_B, cdc, log, 0));
+    CHECK(getTransactionsAsStrings().size() == 4);
+    CHECK(duplicateSkipsNow() == 0);
+    {
+        auto ref = buildReferenceUnion(APPEND_FILE_A, {&APPEND_FILE_B}, Mode::CDC);
+        CHECK(ref->getTransactions().size() == 4);
+        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+                             ref->getWallets());
+        CHECK_NEAR(getTotalMoneySpent(), ref->getTotalMoneySpent(), 1e-9);
+        CHECK_NEAR(getTotalBonus(), ref->getTotalBonus(), 1e-9);
+    }
+
+    // 2. EXACT duplicates: re-appending A skips both rows, counted; the
+    // aggregates stay at the union figures (no double account).
+    CHECK(appendWithData(APPEND_FILE_A, cdc, log, 0));
+    CHECK(duplicateSkipsNow() == 2);
+    CHECK(getTransactionsAsStrings().size() == 4);
+    CHECK(appendWithData(APPEND_FILE_B, cdc, log, 0));
+    CHECK(duplicateSkipsNow() == 4);
+    CHECK(getTransactionsAsStrings().size() == 4);
+    {
+        auto ref = buildReferenceUnion(APPEND_FILE_A, {&APPEND_FILE_B}, Mode::CDC);
+        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+                             ref->getWallets());
+        CHECK_NEAR(getTotalMoneySpent(), ref->getTotalMoneySpent(), 1e-9);
+    }
+
+    // 2b. A file's OWN failed-line count rides the append (the Kotlin side
+    // accumulates it per file); re-appending the same file skips only its
+    // good row and re-counts the failed line.
+    CHECK(appendWithData(APPEND_FILE_C, cdc, log, 0));
+    CHECK(failedLinesNow() == 1);
+    CHECK(getTransactionsAsStrings().size() == 5);
+    CHECK(appendWithData(APPEND_FILE_C, cdc, log, 0));
+    CHECK(duplicateSkipsNow() == 5);
+    CHECK(failedLinesNow() == 1);
+    CHECK(getTransactionsAsStrings().size() == 5);
+
+    // 3. MIXED, card first: init(curve) + append(A) -> both buckets live,
+    // getActiveModes()==3, each side identical to its own single import.
+    auto curveFile = loadFixture("curve_card.csv");
+    const double refCardSpent = referenceCardSpent();
+    CHECK(initWithData(curveFile, curve, log, 0));
+    CHECK(getActiveModes() == 2);
+    CHECK(failedLinesNow() == 1);   // the curve fixture's broken line (its own count)
+    CHECK(getCardTransactionsAsStrings().size() == 7);
+    CHECK(appendWithData(APPEND_FILE_A, cdc, log, 0));
+    CHECK(getActiveModes() == 3);
+    CHECK(getTransactionsAsStrings().size() == 2);
+    CHECK(getCardTransactionsAsStrings().size() == 7);
+    CHECK(duplicateSkipsNow() == 0);
+    CHECK_NEAR(getTotalMoneySpentCard(), refCardSpent, 1e-9);
+    {
+        auto refA = buildTmFromCdcLines(APPEND_FILE_A);
+        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+                             refA->getWallets());
+        CHECK_NEAR(getTotalMoneySpent(), refA->getTotalMoneySpent(), 1e-9);
+    }
+
+    // 4. MIXED, crypto first: init(A) + append(curve) -> same union
+    // regardless of the order the buckets are filled in.
+    CHECK(initWithData(APPEND_FILE_A, cdc, log, 0));
+    CHECK(getActiveModes() == 1);
+    CHECK(appendWithData(curveFile, curve, log, 0));
+    CHECK(getActiveModes() == 3);
+    CHECK(getTransactionsAsStrings().size() == 2);
+    CHECK(getCardTransactionsAsStrings().size() == 7);
+    CHECK(failedLinesNow() == 1);   // the appended file's own count
+    CHECK(duplicateSkipsNow() == 0);
+    CHECK_NEAR(getTotalMoneySpentCard(), refCardSpent, 1e-9);
+    {
+        auto refA = buildTmFromCdcLines(APPEND_FILE_A);
+        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+                             refA->getWallets());
+    }
+
+    // 5. 10k OVERLAP: the first 1000 rows init, then the FULL file appends -
+    // the 1000 shared rows are counted duplicates and the union is exactly
+    // the full file imported alone (same wallet figures, independent tally).
+    const auto full10k = loadFixture("blockpit_10k.csv");
+    const size_t shared = 1000;
+    CHECK(full10k.size() > shared + 1);
+    {
+        // reference: the full file alone (stack TM, independent of DataHolder)
+        TransactionParser refParser(full10k);
+        refParser.parseFromCsv(Mode::CDC);
+        CHECK(refParser.getFailedLines() == 0);
+        if (refParser.getFailedLines() != 0 || refParser.getTransactions().empty()) {
+            CHECK(false);   // fixture shape mismatch - fail clean, don't throw
+            return;
+        }
+        auto ref = std::make_unique<TransactionManager>();
+        ref->setTransactions(refParser.getTransactions(), Mode::CDC);
+        ref->processTransactions();
+        CHECK(ref->getTransactions().size() == 10000);
+
+        std::vector<std::string> head(full10k.begin(), full10k.begin() + shared + 1);
+        CHECK(initWithData(head, cdc, log, 0));
+        CHECK(getTransactionsAsStrings().size() == shared);
+        CHECK(appendWithData(full10k, cdc, log, 0));
+        CHECK(duplicateSkipsNow() == shared);
+        CHECK(getTransactionsAsStrings().size() == 10000);
+        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+                             ref->getWallets());
+        CHECK_NEAR(getTotalMoneySpent(), ref->getTotalMoneySpent(), 1e-6);
+    }
+
+    // 6. BUDGET: the parse budget applies to appends too (051 discipline).
+    CHECK(initWithData(APPEND_FILE_A, cdc, log, 0));
+    // 6a. already-expired budget: the parse aborts before taking any row -
+    // a clean false, the live model untouched.
+    CHECK(!appendWithData(APPEND_FILE_B, cdc, log, -1));
+    CHECK(getTransactionsAsStrings().size() == 2);
+    CHECK(duplicateSkipsNow() == 0);
+    // 6b. an expiry between parse and wallet build degrades to the row
+    // landing in the bucket WITHOUT being attached to a wallet (no throw,
+    // no double account) - the append sibling of the init abort path.
+    {
+        TransactionManager::setParseBudgetMs(0);
+        TransactionParser parserB(APPEND_FILE_B);
+        parserB.parseFromCsv(Mode::CDC);
+        CHECK(parserB.getTransactions().size() == 2);
+        const long double spentBefore =
+                DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpent();
+        TransactionManager::setParseBudgetMs(-1);   // expires before the build
+        DataHolder::GetInstance().GetTransactionManager()
+                ->appendTransactions(parserB.getTransactions(), Mode::CDC);
+        TransactionManager::setParseBudgetMs(0);
+        CHECK(getTransactionsAsStrings().size() == 4);   // rows landed in the bucket
+        CHECK_NEAR(DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpent(),
+                   spentBefore, 1e-12);   // but nothing was attached to a wallet
+        CHECK(DataHolder::GetInstance().GetTransactionManager()->isReady());
+    }
+
+    // Leave the C surface on a settled, fully-processed state.
+    CHECK(initWithData(APPEND_FILE_A, cdc, log, 0));
+    CHECK(duplicateSkipsNow() == 0);
+}
+
+// ------------------------------------------------------------------ main ---

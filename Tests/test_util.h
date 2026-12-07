@@ -1,0 +1,204 @@
+// Shared harness and fixtures of the core unit tests (Tests/tests.cpp runs them).
+#ifndef NF_TX_CORE_TEST_UTIL_H
+#define NF_TX_CORE_TEST_UTIL_H
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <atomic>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../BalanceSheet.h"
+#include "../BinaryUtil.h"
+#include "../FileLog.h"
+#include "../library.h"
+#include "../Price/AssetValue.h"
+#include "../Price/PriceCache.h"
+#include "../Price/StaticPrices.h"
+#include "../Structs.h"
+#include "../Transaction/BaseTransaction.h"
+#include "../TransactionManager.h"
+#include "../TransactionParser.h"
+#include "../Util/CharUtil.h"
+#include "../Util/Util.h"
+#include "../Util/Utf16.h"
+#include "../DataHolder.h"
+#include "../Spending.h"
+#include "../Fire.h"
+#include "../Tax.h"
+#include "../TradeRepublic.h"
+#include "../ExportCsv.h"
+#include "../Wallet/Wallet.h"
+
+// ---------------------------------------------------------------- harness --
+extern int g_checks;
+extern int g_failures;
+
+#define CHECK(cond)                                                                 \
+    do {                                                                            \
+        ++g_checks;                                                                 \
+        if (!(cond)) {                                                              \
+            ++g_failures;                                                           \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);             \
+        }                                                                           \
+    } while (0)
+
+#define CHECK_NEAR(a, b, eps)                                                       \
+    do {                                                                            \
+        ++g_checks;                                                                 \
+        double _a = (a), _b = (b);                                                  \
+        if (_a + (eps) < _b || _a - (eps) > _b) {                                   \
+            ++g_failures;                                                           \
+            std::printf("FAIL %s:%d: %s (%f) !~ %s (%f)\n", __FILE__, __LINE__,     \
+                        #a, _a, #b, _b);                                            \
+        }                                                                           \
+    } while (0)
+
+#define SECTION(name) std::printf("[ %s ]\n", name)
+
+template <typename F>
+void checkThrows(F &&f) {
+    bool threw = false;
+    try {
+        f();
+    } catch (...) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+
+inline const char *const CDC_HEADER =
+        "Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,To Amount,"
+        "Native Currency,Native Amount,Native Amount (in USD),Transaction Kind,Transaction Hash";
+
+inline const char *const BOM = "\xEF\xBB\xBF";
+
+// Column layout: ts, desc, cur, amount, toCur, toAmount, natCur, natAmount,
+// natUSD, kind, hash (trailing hash left empty)
+inline std::string cdcLine(const char *ts, const char *cur, const char *amount,
+                           const char *nativeAmount, const char *kind,
+                           const char *desc = "test") {
+    return std::string(ts) + "," + desc + "," + cur + "," + amount + ",,,USD," +
+           nativeAmount + "," + nativeAmount + "," + kind + ",";
+}
+
+inline BaseTransaction parseCdc(const std::string &line) {
+    BaseTransaction tx;
+    tx.parseCDC(line);
+    return tx;
+}
+
+inline std::unique_ptr<TransactionManager> buildTmFromCdcLines(
+        const std::vector<std::string> &lines) {
+    auto tm = std::make_unique<TransactionManager>();
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::CDC);
+    tm->setTransactions(parser.getTransactions(), Mode::CDC);
+    tm->processTransactions();
+    return tm;
+}
+
+// BlockPit test helpers
+inline std::string blockPitHeader() {
+    return "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;"
+           "Incoming Asset;Incoming Amount;Fee Asset (optional);Fee Amount (optional);"
+           "Comment (optional);Trx. ID (optional);Source Type;Source Name";
+}
+
+// BlockPit line: "DD.MM.YYYY HH:MM:SS;Integration Name;Label;OutAsset;OutAmount;"
+//               "InAsset;InAmount;FeeAsset;FeeAmount;Comment;TrxId;SourceType;SourceName"
+inline std::string bpLine(const char *ts, const char *integration,
+                          const char *label, const char *outAsset,
+                          const char *outAmount, const char *inAsset,
+                          const char *inAmount, const char *feeAsset = "",
+                          const char *feeAmount = "", const char *comment = "",
+                          const char *trxId = "", const char *sourceType = "API",
+                          const char *sourceName = "Bitpanda") {
+    return std::string(ts) + ";" + integration + ";" + label + ";" + outAsset + ";" +
+           outAmount + ";" + inAsset + ";" + inAmount + ";" + feeAsset + ";" +
+           feeAmount + ";" + comment + ";" + trxId + ";" + sourceType + ";" + sourceName;
+}
+
+inline BaseTransaction parseBlockPit(const std::string &line) {
+    BaseTransaction tx;
+    tx.parseBlockPit(line);
+    return tx;
+}
+
+inline std::unique_ptr<TransactionManager> buildTmFromBlockPitLines(
+        const std::vector<std::string> &lines) {
+    auto tm = std::make_unique<TransactionManager>();
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::BlockPit);
+    tm->setTransactions(parser.getTransactions(), Mode::BlockPit);
+    tm->processTransactions();
+    return tm;
+}
+
+// Committed synthetic fixtures in Tests/fixtures/ (path via
+// NF_TX_CORE_TEST_DATA_DIR, set by CMake): derived from the shape of real
+// exports (headers, labels, fee layout, BlockPit CRLF endings) with
+// synthetic values - the real data files stay out of git.
+inline std::vector<std::string> loadFixture(const char *name) {
+    std::vector<std::string> lines;
+    std::ifstream f(std::filesystem::path(NF_TX_CORE_TEST_DATA_DIR) / name);
+    CHECK(f.good());
+    std::string line;
+    while (std::getline(f, line)) lines.push_back(line);
+    return lines;
+}
+
+// XML round-trip helpers for the C set*Data surface (the exact format the
+// app's Firebase restore ships: WalletData/TransactionData serialized to
+// XML strings, deserialized by library.cpp).
+inline std::string walletDataXml(int id, const std::string &cur, double balance) {
+    WalletData w;
+    w.walletId = id;
+    w.currencyType = cur;
+    w.balance = balance;
+    w.nativeBalance = balance;
+    return w.serializeToXml();
+}
+
+inline std::string txDataXml(int id, const std::string &cur, long double amount) {
+    TransactionData t;
+    t.transactionId = id;
+    t.currencyType = cur;
+    t.amount = amount;
+    t.nativeAmount = amount;
+    return t.serializeToXml();
+}
+
+// ----------------------------------------------------------------- tests ---
+
+// Synthetic files (CDC crypto): A and B with disjoint tuples, C with one
+// unparsable line. Distinct dates/descriptions keep every tuple unique
+// within and across A/B; C's good row does not collide with either.
+inline const std::vector<std::string> APPEND_FILE_A = {
+        CDC_HEADER,
+        cdcLine("2023-05-01 10:00:00", "BTC", "1", "100", "crypto_purchase", "buy1"),
+        cdcLine("2023-05-02 10:00:00", "ETH", "2", "200", "crypto_purchase", "buy2"),
+};
+inline const std::vector<std::string> APPEND_FILE_B = {
+        CDC_HEADER,
+        cdcLine("2023-05-03 11:00:00", "BTC", "3", "300", "crypto_purchase", "buy3"),
+        cdcLine("2023-05-04 11:00:00", "ETH", "4", "400", "crypto_purchase", "buy4"),
+};
+inline const std::vector<std::string> APPEND_FILE_C = {
+        CDC_HEADER,
+        cdcLine("2023-05-05 09:00:00", "LUNA", "7", "70", "crypto_purchase", "buy6"),
+        "only,four,columns,here",   // counts as this file's own failed line
+};
+
+#endif // NF_TX_CORE_TEST_UTIL_H

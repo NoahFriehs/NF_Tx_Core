@@ -1,0 +1,1186 @@
+// Core unit tests: ledgers on load, state v6, FX, own-export restore, tax, Trade Republic, FIRE, DataHolder.
+
+#include "test_util.h"
+
+static void checkLedgersSurviveLoad(TransactionManager &tm, const char *name) {
+    const std::string dir = (std::filesystem::temp_directory_path() /
+                             "nf_tx_core_ledger_rebuild" / name).string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(tm.saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+
+    auto compare = [](const std::map<std::string, Wallet> &live,
+                      const std::map<std::string, Wallet> &restored) {
+        CHECK(live.size() == restored.size());
+        for (const auto &[key, wallet]: live) {
+            auto it = restored.find(key);
+            CHECK(it != restored.end());
+            if (it == restored.end()) continue;
+            const auto want = wallet.getLedger();
+            const auto got = it->second.getLedger();
+            CHECK(want.size() == wallet.getTransactions().size());
+            CHECK(got.size() == want.size());
+            if (got.size() != want.size()) continue;
+            size_t differing = 0;   // one check per wallet, not per row
+            for (size_t i = 0; i < want.size(); ++i) {
+                if (std::fabs(got[i].balance - want[i].balance) > 1e-12L ||
+                    std::fabs(got[i].spent - want[i].spent) > 1e-9L ||
+                    std::fabs(got[i].bonus - want[i].bonus) > 1e-12L) {
+                    ++differing;
+                }
+            }
+            CHECK(differing == 0);
+        }
+    };
+    compare(tm.getWallets(), loaded.getWallets());
+    compare(tm.getOutWallets(), loaded.getOutWallets());
+    compare(tm.getCardWallets(), loaded.getCardWallets());
+    CHECK(!loaded.getDailyWalletSeries().empty() || tm.getDailyWalletSeries().empty());
+    CHECK(loaded.getDailyWalletSeries() == tm.getDailyWalletSeries());
+    std::filesystem::remove_all(dir);
+}
+
+void testLedgerRebuildOnLoad() {
+    SECTION("load: wallet ledgers are rebuilt from the saved rows (CDC)");
+    {
+        auto lines = loadFixture("cdc_crypto.csv");
+        lines.push_back("2023-07-01 10:00:00,BTC -> EUR,BTC,-0.1,EUR,300,USD,320,320,crypto_viban_exchange,");
+        lines.push_back(cdcLine("2023-07-02 10:00:00", "DOGE", "-5", "1", "dust_conversion_debited"));
+        lines.push_back(cdcLine("2023-07-02 10:00:01", "CRO", "3", "1", "dust_conversion_credited"));
+        lines.push_back(cdcLine("2023-07-03 10:00:00", "ETH", "0.5", "900", "crypto_deposit"));
+        auto tm = buildTmFromCdcLines(lines);
+        CHECK(tm->getWallets().count("EUR") == 1);
+        checkLedgersSurviveLoad(*tm, "cdc");
+    }
+
+    SECTION("load: wallet ledgers are rebuilt from the saved rows (BlockPit)");
+    {
+        auto lines = loadFixture("blockpit_export.csv");
+        lines.push_back(bpLine("01.11.2026 10:00:00", "Bitpanda", "Trade", "BTC", "0.002", "EUR", "120"));
+        lines.push_back(bpLine("02.11.2026 10:00:00", "Kraken", "Trade", "EUR", "50", "ETH", "0.02",
+                               "KFEE", "300"));
+        lines.push_back(bpLine("03.11.2026 10:00:00", "Kraken", "Trade", "ETH", "0.01", "SOL", "0.3",
+                               "SOL", "0.001"));
+        auto tm = buildTmFromBlockPitLines(lines);
+        checkLedgersSurviveLoad(*tm, "blockpit");
+    }
+
+    SECTION("load: wallet ledgers are rebuilt from the saved rows (10k CDC rows)");
+    {
+        auto tm = buildTmFromCdcLines(loadFixture("blockpit_10k.csv"));
+        checkLedgersSurviveLoad(*tm, "cdc10k");
+    }
+
+    SECTION("load: wallet ledgers are rebuilt from the saved rows (card)");
+    {
+        auto lines = loadFixture("curve_card.csv");
+        TransactionParser parser(lines);
+        parser.parseFromCsv(Mode::CurveCard);
+        TransactionManager tm;
+        tm.setTransactions(parser.getTransactions(), Mode::CurveCard);
+        tm.processTransactions();
+        CHECK(!tm.getCardWallets().empty());
+        checkLedgersSurviveLoad(tm, "card");
+    }
+}
+
+static std::vector<std::string> fileLines(const std::string &file) {
+    std::vector<std::string> lines;
+    size_t start = 0;
+    while (start < file.size()) {
+        const size_t end = file.find('\n', start);
+        lines.push_back(file.substr(start, end - start));
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return lines;
+}
+
+// export -> restore -> export is the identity, and the restored wallets
+// carry the exported totals and ledgers.
+static void checkExportRestores(TransactionManager &tm) {
+    BalanceSheet empty;
+    std::tm now{};
+    now.tm_year = 2026 - 1900;
+    now.tm_mon = 11;
+    now.tm_mday = 1;
+    const std::string file = CsvExport::buildCsvFile(tm, empty, now);
+    TransactionManager restored;
+    std::string section;
+    const size_t rows = restored.restoreOwnExport(fileLines(file), section);
+    CHECK(rows > 0);
+    CHECK(restored.isReady());
+    CHECK(restored.getFailedLines() == 0);
+    CHECK(section.empty());
+    CHECK(CsvExport::buildCsvFile(restored, empty, now) == file);
+
+    auto compare = [](const std::map<std::string, Wallet> &live,
+                      const std::map<std::string, Wallet> &back) {
+        CHECK(live.size() == back.size());
+        size_t off = 0;
+        for (const auto &[key, wallet]: live) {
+            auto it = back.find(key);
+            if (it == back.end()) {
+                ++off;
+                continue;
+            }
+            const auto &w = it->second;
+            auto near = [](long double a, long double b) {
+                return std::fabs(a - b) <= 1e-9L * std::max(1.0L, std::fabs(a));
+            };
+            if (!near(w.getBalance(), wallet.getBalance()) ||
+                !near(w.getMoneySpent(), wallet.getMoneySpent()) ||
+                !near(w.getBonusBalance(), wallet.getBonusBalance()) ||
+                w.getLedger().size() != w.getTransactions().size() ||
+                w.getTransactions().size() != wallet.getTransactions().size()) {
+                ++off;
+            }
+        }
+        CHECK(off == 0);
+    };
+    compare(tm.getWallets(), restored.getWallets());
+    compare(tm.getOutWallets(), restored.getOutWallets());
+    compare(tm.getCardWallets(), restored.getCardWallets());
+    // The core sums in long double, the file holds doubles: the replayed
+    // series agree to rounding.
+    auto sameSeries = [](const std::vector<std::string> &a, const std::vector<std::string> &b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const size_t ca = a[i].rfind(';'), cb = b[i].rfind(';');
+            if (a[i].substr(0, ca) != b[i].substr(0, cb)) return false;
+            const double x = std::stod(a[i].substr(ca + 1)), y = std::stod(b[i].substr(cb + 1));
+            if (std::fabs(x - y) > 1e-9 * std::max(1.0, std::fabs(x))) return false;
+        }
+        return true;
+    };
+    CHECK(sameSeries(restored.getDailyWalletSeries(), tm.getDailyWalletSeries()));
+    CHECK(sameSeries(restored.getDailySeries(), tm.getDailySeries()));
+    // v3: the row lists come back whole - each row once (a swap debit, a
+    // fee leg or a transfer's inner copy is not a second row), the rows no
+    // wallet books included, every field but the id as it was.
+    auto rowKeys = [](const std::vector<BaseTransaction> &rows) {
+        std::multiset<std::string> keys;
+        for (const auto &tx: rows) {
+            if (tx.getTransactionHash().rfind(DataHolder::kManualHashPrefix, 0) == 0) continue;
+            const TransactionData d = tx.getTransactionData();
+            char date[24];
+            std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &d.transactionDate);
+            keys.insert(std::string(date) + "|" + tx.getTransactionTypeString() + "|" +
+                        std::to_string(d.transactionTypeOrdinal) + "|" + d.description + "|" +
+                        d.currencyType + "|" + d.toCurrencyType + "|" +
+                        std::to_string(static_cast<double>(d.amount)) + "|" +
+                        std::to_string(static_cast<double>(d.toAmount)) + "|" +
+                        std::to_string(static_cast<double>(d.nativeAmount)) + "|" +
+                        std::to_string(static_cast<double>(d.amountBonus)) + "|" + d.notes + "|" +
+                        d.transactionHash + "|" + (d.excludedFromTotals ? "x" : "") +
+                        (d.isOutsideTransaction ? "o" : ""));
+        }
+        return keys;
+    };
+    CHECK(rowKeys(restored.getTransactions()) == rowKeys(tm.getTransactions()));
+    CHECK(rowKeys(restored.getCardTransactions()) == rowKeys(tm.getCardTransactions()));
+}
+
+// State v6: the bucket rows no wallet books and the restored-base flag
+// survive a save -> load.
+void testStateV6() {
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_state_v6").string() + "/";
+    auto fresh = [&dir](const std::string &name) {
+        const std::string sub = dir + name + "/";
+        std::filesystem::remove_all(sub);
+        std::filesystem::create_directories(sub);
+        return sub;
+    };
+    auto rowKeys = [](const std::vector<BaseTransaction> &rows) {
+        std::multiset<std::string> keys;
+        for (const auto &tx: rows) {
+            BaseTransaction copy = tx;
+            const auto row = copy.getTransactionStruct();
+            keys.insert(row.transactionTypeString + "|" + row.description + "|" + row.currencyType +
+                        "|" + row.notes + "|" + std::to_string(row.transactionId) + "|" +
+                        std::to_string(static_cast<double>(row.amount)));
+        }
+        return keys;
+    };
+
+    SECTION("state v6: unbooked CDC rows (lockups, Earn events) survive a load");
+    {
+        auto tm = buildTmFromCdcLines(loadFixture("cdc_crypto.csv"));
+        std::set<int> booked;
+        for (const auto *store: {&tm->getWallets(), &tm->getOutWallets()})
+            for (const auto &[key, wallet]: *store)
+                for (const auto &tx: wallet.getTransactions()) booked.insert(tx.getTransactionId());
+        size_t unbooked = 0;
+        for (const auto &tx: tm->getTransactions())
+            if (booked.count(tx.getTransactionId()) == 0) ++unbooked;
+        CHECK(unbooked > 0);   // the fixture carries rows no wallet books
+
+        const std::string sub = fresh("cdc");
+        CHECK(tm->saveData(sub));
+        TransactionManager loaded;
+        loaded.loadData(sub);
+        CHECK(loaded.getTransactions().size() == tm->getTransactions().size());
+        CHECK(rowKeys(loaded.getTransactions()) == rowKeys(tm->getTransactions()));
+
+        // a second round trip neither drops nor duplicates them
+        const std::string again = fresh("cdc2");
+        CHECK(loaded.saveData(again));
+        TransactionManager twice;
+        twice.loadData(again);
+        CHECK(rowKeys(twice.getTransactions()) == rowKeys(tm->getTransactions()));
+    }
+
+    SECTION("state v6: card bucket survives a load");
+    {
+        TransactionParser parser(loadFixture("curve_card.csv"));
+        parser.parseFromCsv(Mode::CurveCard);
+        TransactionManager tm;
+        tm.setTransactions(parser.getTransactions(), Mode::CurveCard);
+        tm.processTransactions();
+        const std::string sub = fresh("card");
+        CHECK(tm.saveData(sub));
+        TransactionManager loaded;
+        loaded.loadData(sub);
+        CHECK(rowKeys(loaded.getCardTransactions()) == rowKeys(tm.getCardTransactions()));
+    }
+
+    SECTION("state v6: the restored-base flag survives a load (no double rows on append)");
+    {
+        const auto lines = loadFixture("cdc_crypto.csv");
+        auto tm = buildTmFromCdcLines(lines);
+        BalanceSheet empty;
+        std::tm now{};
+        TransactionManager restored;
+        std::string section;
+        restored.restoreOwnExport(fileLines(CsvExport::buildCsvFile(*tm, empty, now)), section);
+        const std::string sub = fresh("restored");
+        CHECK(restored.saveData(sub));
+
+        TransactionManager loaded;
+        loaded.loadData(sub);
+        const auto before = loaded.getWallets().at("BTC").getBalance();
+        TransactionParser again(lines);
+        again.parseFromCsv(Mode::CDC);
+        auto rows = again.getTransactions();
+        auto rowsLive = rows;
+        // the loaded store dedups exactly like the live restore (the
+        // export carries no unbooked rows, so those append in both)
+        restored.appendTransactions(rowsLive, Mode::CDC);
+        loaded.appendTransactions(rows, Mode::CDC);
+        CHECK(loaded.getWallets().at("BTC").getBalance() == before);
+        CHECK(loaded.getTransactions().size() == restored.getTransactions().size());
+        CHECK(loaded.getDuplicateSkips() == restored.getDuplicateSkips());
+        CHECK(loaded.getDuplicateSkips() > 0);
+    }
+
+    SECTION("state v6: a v5 state file reads with no unbooked rows and the flag off");
+    {
+        const std::string sub = fresh("v5");
+        {
+            std::ofstream f(sub + "state", std::ios::binary | std::ios::trunc);
+            f.write(BinaryUtil::kMagic, 4);
+            const uint8_t version = BinaryUtil::kVersionV5;
+            f.write(reinterpret_cast<const char *>(&version), 1);
+            auto push_u8 = [&f](uint8_t v) { f.write(reinterpret_cast<const char *>(&v), 1); };
+            auto push_i32 = [&f](int32_t v) { f.write(reinterpret_cast<const char *>(&v), 4); };
+            auto push_str = [&f, &push_i32](const std::string &s) {
+                push_i32(static_cast<int32_t>(s.size()));
+                f.write(s.data(), static_cast<std::streamsize>(s.size()));
+            };
+            push_u8(1);
+            push_i32(9);
+            push_i32(9);
+            push_i32(1);
+            push_str("BTC");
+            push_i32(0);
+            push_str("sheet");
+        }
+        TransactionManagerState st;
+        CHECK(BinaryUtil::readStateFile(sub + "state", st) == BinaryUtil::kVersionV5);
+        CHECK(st.balanceSheetText == "sheet");
+        CHECK(!st.restoredBase);
+        CHECK(st.unbookedTransactions.empty());
+        CHECK(st.unbookedCardTransactions.empty());
+    }
+
+    SECTION("state v6: a truncated v6 tail is the corrupt verdict");
+    {
+        auto tm = buildTmFromCdcLines(loadFixture("cdc_crypto.csv"));
+        const std::string sub = fresh("short");
+        CHECK(tm->saveData(sub));
+        const auto size = std::filesystem::file_size(sub + "state");
+        std::filesystem::resize_file(sub + "state", size - 3);
+        TransactionManagerState st;
+        CHECK(BinaryUtil::readStateFile(sub + "state", st) == 0);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+// CDC exports whose native currency is not EUR book in EUR at the day's
+// rate once the app has handed the rates; without them the rows stay in
+// their native currency and FXNEEDS names it.
+void testNativeFx() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("fx: rate lookup reaches a week back, then a week ahead");
+    {
+        CHECK(TransactionParser::setFxRates({"USD;2024-03-01;0.92", "USD;2024-03-04;0.90",
+                                             "USD;2024-03-05;bad", "USD;2024-13-01;1", "USD;2024-03-06;-1"}) == 2);
+        auto on = [](int y, int m, int d) {
+            std::tm t{};
+            t.tm_year = y - 1900;
+            t.tm_mon = m - 1;
+            t.tm_mday = d;
+            return TransactionParser::fxRateOn("USD", t);
+        };
+        CHECK(on(2024, 3, 1) == 0.92);
+        CHECK(on(2024, 3, 2) == 0.92);    // weekend: Friday's close
+        CHECK(on(2024, 3, 4) == 0.90);
+        CHECK(on(2024, 3, 11) == 0.90);   // a week on
+        CHECK(on(2024, 3, 12) == 0.0);    // out of reach
+        CHECK(on(2024, 2, 25) == 0.92);   // before the table: the first rate within a week
+        CHECK(on(2024, 2, 20) == 0.0);
+        std::tm any{};
+        any.tm_year = 124;
+        any.tm_mday = 1;
+        CHECK(TransactionParser::fxRateOn("GBP", any) == 0.0);
+        CHECK(TransactionParser::setFxRates({}) == 0);
+        CHECK(on(2024, 3, 1) == 0.0);
+    }
+
+    SECTION("fx: a USD-native export books EUR at the day's rate, the native amount in the notes");
+    {
+        TransactionParser::setFxRates({"USD;2024-03-01;0.5", "USD;2024-03-04;0.8"});
+        const std::vector<std::string> lines{
+                CDC_HEADER,
+                cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
+                cdcLine("2024-03-02 10:00:00", "ETH", "1", "300", "crypto_purchase"),
+                cdcLine("2024-03-04 10:00:00", "BTC", "-0.005", "400", "crypto_viban_exchange"),
+        };
+        TransactionParser parser(lines);
+        parser.parseFromCsv(Mode::CDC);
+        const auto &rows = parser.getTransactions();
+        CHECK(rows.size() == 3);
+        CHECK(rows[0].getNativeAmount() == 300.0L);
+        CHECK(rows[0].getNotes() == "EUR (USD 600)");
+        CHECK(rows[1].getNativeAmount() == 150.0L);   // Saturday: Friday's rate
+        CHECK_NEAR(static_cast<double>(rows[2].getNativeAmount()), 320.0, 1e-9);
+        CHECK(rows[2].getNotes() == "EUR (USD 400)");
+        auto tm = buildTmFromCdcLines({lines.begin() + 1, lines.end()});
+        TransactionParser::setFxRates({});
+        CHECK_NEAR(static_cast<double>(tm->getWallets().at("ETH").getMoneySpent()), 150.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(tm->getWallets().at("BTC").getMoneySpent()), 300.0 - 320.0, 1e-9);
+    }
+
+    SECTION("fx: without a rate the rows stay native and FXNEEDS names the currency");
+    {
+        auto &dh = DataHolder::GetInstance();
+        CHECK(dh.query("FXSET;").at(0) == "0");
+        CHECK(initWithData({CDC_HEADER, cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
+                            cdcLine("2024-03-02 10:00:00", "ETH", "1", "300", "crypto_purchase")},
+                           Mode::CDC, "tests.log", 0));
+        CHECK(dh.query("FXNEEDS") == std::vector<std::string>{"USD;2"});
+        CHECK(dh.GetTransactionManager()->getTransactions()[0].getNativeAmount() == 600.0L);
+        // the tax overview converts the native rows itself
+        bool fxNeeded = false;
+        for (const auto &need: dh.query("TAXNEEDS")) fxNeeded |= need.rfind("FX;USD;", 0) == 0;
+        CHECK(fxNeeded);
+
+        // the rates arrive: the re-parse converts, nothing is left to fetch
+        CHECK(dh.query("FXSET;USD;2024-03-01;0.5|USD;2024-03-02;0.5").at(0) == "2");
+        CHECK(initWithData({CDC_HEADER, cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
+                            cdcLine("2024-03-02 10:00:00", "ETH", "1", "300", "crypto_purchase")},
+                           Mode::CDC, "tests.log", 0));
+        CHECK(dh.query("FXNEEDS").empty());
+        CHECK(dh.GetTransactionManager()->getTransactions()[0].getNativeAmount() == 300.0L);
+        // converted rows are EUR to the tax overview (no second conversion)
+        for (const auto &need: dh.query("TAXNEEDS")) CHECK(need.rfind("FX;", 0) != 0);
+        dh.query("FXSET;");
+    }
+}
+
+void testOpenPositions() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("query OPEN: a position moved out to 0 keeps its wallet but is not open");
+    {
+        auto &dh = DataHolder::GetInstance();
+        dh.query("FXSET;");
+        CHECK(initWithData({CDC_HEADER, cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
+                            cdcLine("2024-03-02 10:00:00", "ETH", "0.3", "300", "crypto_purchase"),
+                            cdcLine("2024-03-03 10:00:00", "ETH", "-0.1", "100", "crypto_withdrawal"),
+                            cdcLine("2024-03-04 10:00:00", "ETH", "-0.2", "200", "crypto_withdrawal")},
+                           Mode::CDC, "tests.log", 0));
+        CHECK(dh.GetTransactionManager()->getWallets().count("ETH") == 1);
+        CHECK(dh.query("OPEN") == std::vector<std::string>{"BTC"});
+    }
+}
+
+void testCdcSellBalances() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("cdc: a sale lowers the coin, the proceeds reach the cash wallet; a dust debit lowers the coin");
+    {
+        DataHolder::GetInstance().query("FXSET;");
+        auto tm = buildTmFromCdcLines({
+                "2024-03-02 10:00:00,Buy ETH,ETH,0.3,,,EUR,300,320,crypto_purchase,",
+                "2024-03-03 10:00:00,ETH -> EUR,ETH,-0.1,EUR,100,EUR,100,107,crypto_viban_exchange,",
+                "2024-03-04 10:00:00,ETH -> EUR,ETH,-0.2,EUR,250,EUR,250,267,crypto_viban_exchange,",
+                "2024-03-05 10:00:00,Buy DOGE,DOGE,10,,,EUR,1,1,crypto_purchase,",
+                "2024-03-06 10:00:00,Convert,DOGE,-4,,,EUR,0.4,0.4,dust_conversion_debited,",
+        });
+        const auto &w = tm->getWallets();
+        CHECK_NEAR(static_cast<double>(w.at("ETH").getBalance()), 0.0, 1e-12);
+        CHECK_NEAR(static_cast<double>(w.at("ETH").getMoneySpent()), 300.0 - 100.0 - 250.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(w.at("EUR").getBalance()), 350.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(w.at("DOGE").getBalance()), 6.0, 1e-12);
+        CHECK_NEAR(static_cast<double>(w.at("DOGE").getMoneySpent()), 0.6, 1e-9);
+        checkLedgersSurviveLoad(*tm, "cdcsell");
+    }
+}
+
+void testOwnExportRestore() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("own export: rows parse back with escaped text and empty fields");
+    {
+        CsvExport::Row row;
+        CHECK(CsvExport::parseRow(
+                "2026-03-04;16:20;Grocery Store Pay;; loyalty;card;Grocery Store Pay;; loyalty;10.5;VISA;VISA;"
+                "Grocery Store Pay;; loyalty;10.5;0;-10.5",
+                row));
+        CHECK(row.wallet == "Grocery Store Pay; loyalty");
+        CHECK(row.walletKind == "card");
+        CHECK(row.txKind == "Grocery Store Pay; loyalty");
+        CHECK(row.currency == "VISA");
+        CHECK(row.description == "Grocery Store Pay; loyalty");
+        CHECK(row.date.tm_hour == 16 && row.date.tm_min == 20);
+        CHECK_NEAR(row.spent, -10.5, 1e-12);
+
+        CHECK(CsvExport::parseRow("2026-03-05;;ETH;crypto;crypto_earn_interest_paid;1;ETH;ETH;;1;1;3000", row));
+        CHECK(row.wallet == "ETH");
+        CHECK(row.description.empty());
+        CHECK(row.date.tm_hour == 0 && row.date.tm_min == 0);
+        CHECK_NEAR(row.bonusDelta, 1.0, 1e-12);
+
+        CHECK(CsvExport::parseRow("2026-03-03;14:15;EUR;crypto;crypto_purchase;500;EUR;;a;;;500;0;500", row));
+        CHECK(row.description == "a;");
+
+        CHECK(!CsvExport::parseRow("2026-03-03;14:15;EUR;crypto;crypto_purchase;500;EUR;;x", row));
+        CHECK(!CsvExport::parseRow("2026-13-03;14:15;EUR;crypto;crypto_purchase;500;EUR;;x;1;0;1", row));
+        CHECK(!CsvExport::parseRow("2026-03-03;14:15;EUR;nowhere;crypto_purchase;500;EUR;;x;1;0;1", row));
+    }
+
+    SECTION("own export: a v3 row carries seconds and its percent-encoded tail");
+    {
+        CsvExport::Row row;
+        CHECK(CsvExport::parseRow("2026-03-04;16:20:07;Shop;; one;card;Shop;; one;10.5;EUR;;Shop;; one;"
+                                  "10.5;0;-10.5;7;25;USD;12.25;-10.5;0;1;Card%3B1;Food%3B Drink 100%25;1",
+                                  row, true));
+        CHECK(row.hasTail);
+        CHECK(row.date.tm_sec == 7);
+        CHECK(row.wallet == "Shop; one");
+        CHECK(row.description == "Shop; one");
+        CHECK(row.group == 7);
+        CHECK(row.typeOrdinal == 25);
+        CHECK(row.toCurrency == "USD");
+        CHECK(row.toAmount == 12.25L);
+        CHECK(row.nativeAmount == -10.5L);
+        CHECK(row.flags == 1);
+        CHECK(row.hash == "Card;1");
+        CHECK(row.notes == "Food; Drink 100%");
+        CHECK(row.primary);
+        // a raw ';' in the tail shifts the count: rejected, never misread
+        CHECK(!CsvExport::parseRow("2026-03-04;16:20;EUR;crypto;x;1;EUR;;d;1;0;1;1;0;;0;0;0;0;;a;b;1", row, true));
+        CHECK(!CsvExport::parseRow("2026-03-04;16:20:61;EUR;crypto;x;1;EUR;;d;1;0;1;1;0;;0;0;0;0;;;1", row, true));
+        CHECK(!CsvExport::parseRow("2026-03-04;16:20;EUR;crypto;x;1;EUR;;d;1;0;1;1;0;;0;0;0;0;;;2", row, true));
+    }
+
+    SECTION("own export: a v3 group without a primary copy lists its first copy once");
+    {
+        TransactionManager tm;
+        std::string section;
+        const size_t rows = tm.restoreOwnExport(
+                {CsvExport::kHeaderLine,
+                 "2026-03-02;09:00:30;BTC;crypto;Trade;0.5;BTC;BTC;buy;0.5;0;500;1;0;EUR;500;500;0;0;;;0",
+                 "2026-03-02;09:00:30;EUR;crypto;Trade;0.5;BTC;BTC;buy;-500;0;0;1;0;EUR;500;0;0;0;;;0",
+                 "2026-03-03;10:00;CRO;unbooked;lockup_lock;10;CRO;CRO;lock;0;0;0;2;8;;0;0;0;0;;EUR;1",
+                 CsvExport::kBalanceSheetMarker},
+                section);
+        CHECK(rows == 3);
+        CHECK(tm.getFailedLines() == 0);
+        CHECK(tm.getTransactions().size() == 2);
+        CHECK(tm.getWallets().size() == 2);   // the lockup books no wallet
+        CHECK(tm.getWallets().at("EUR").getBalance() == -500.0L);
+        size_t trades = 0, lockups = 0;
+        for (const auto &tx: tm.getTransactions()) {
+            if (tx.getTransactionType() == crypto_purchase && tx.getToAmount() == 500.0L &&
+                tx.getCurrencyType() == "BTC")
+                ++trades;
+            if (tx.getTransactionType() == lockup_lock) ++lockups;
+        }
+        CHECK(trades == 1);
+        CHECK(lockups == 1);
+    }
+
+    SECTION("own export: detected from its header (v1, v2 and v3)");
+    {
+        CHECK(TransactionParser::detectMode({CsvExport::kHeaderLine}) == Mode::OwnExport);
+        CHECK(TransactionParser::detectMode({CsvExport::kHeaderLineV2}) == Mode::OwnExport);
+        CHECK(TransactionParser::detectMode({CsvExport::kHeaderLineV1}) == Mode::OwnExport);
+    }
+
+    SECTION("own export: export -> restore -> export is the identity (CDC)");
+    {
+        auto lines = loadFixture("cdc_crypto.csv");
+        lines.push_back("2023-07-01 10:00:00,BTC -> EUR,BTC,-0.1,EUR,300,USD,320,320,crypto_viban_exchange,");
+        lines.push_back(cdcLine("2023-07-02 10:00:00", "DOGE", "-5", "1", "dust_conversion_debited"));
+        lines.push_back(cdcLine("2023-07-03 10:00:00", "ETH", "0.5", "900", "crypto_deposit"));
+        auto tm = buildTmFromCdcLines(lines);
+        checkExportRestores(*tm);
+    }
+
+    SECTION("own export: a file already inside a restore appends nothing");
+    {
+        auto lines = loadFixture("cdc_crypto.csv");
+        auto tm = buildTmFromCdcLines(lines);
+        BalanceSheet empty;
+        std::tm now{};
+        TransactionManager restored;
+        std::string section;
+        restored.restoreOwnExport(fileLines(CsvExport::buildCsvFile(*tm, empty, now)), section);
+        const auto before = restored.getWallets().at("BTC").getBalance();
+        TransactionParser again(lines);
+        again.parseFromCsv(Mode::CDC);
+        auto rows = again.getTransactions();
+        restored.appendTransactions(rows, Mode::CDC);
+        CHECK(restored.getWallets().at("BTC").getBalance() == before);
+        CHECK(restored.getDuplicateSkips() > 0);
+    }
+
+    SECTION("own export: export -> restore -> export is the identity (BlockPit)");
+    {
+        auto lines = loadFixture("blockpit_export.csv");
+        lines.push_back(bpLine("01.11.2026 10:00:00", "Bitpanda", "Trade", "BTC", "0.002", "EUR", "120"));
+        lines.push_back(bpLine("02.11.2026 10:00:00", "Kraken", "Trade", "EUR", "50", "ETH", "0.02",
+                               "KFEE", "300"));
+        auto tm = buildTmFromBlockPitLines(lines);
+        checkExportRestores(*tm);
+    }
+
+    SECTION("own export: export -> restore -> export is the identity (Curve card, 10k CDC)");
+    {
+        TransactionParser parser(loadFixture("curve_card.csv"));
+        parser.parseFromCsv(Mode::CurveCard);
+        TransactionManager card;
+        card.setTransactions(parser.getTransactions(), Mode::CurveCard);
+        card.processTransactions();
+        checkExportRestores(card);
+        auto big = buildTmFromCdcLines(loadFixture("blockpit_10k.csv"));
+        checkExportRestores(*big);
+    }
+
+    SECTION("own export: a v1 file restores the sheet section only");
+    {
+        TransactionManager tm;
+        std::string section;
+        const size_t rows = tm.restoreOwnExport(
+                {CsvExport::kHeaderLineV1,
+                 "2026-03-02;09:00;BTC;crypto;crypto_purchase;0.5;BTC;BTC;buy",
+                 CsvExport::kBalanceSheetMarker,
+                 "A;fx-2;House;REAL_ESTATE;350000;2025-06-15T14:05:09;-",
+                 "# exported 2026-04-01T12:00:00 by cdcsvparser"},
+                section);
+        CHECK(rows == 0);
+        CHECK(tm.getFailedLines() == 1);
+        CHECK(tm.isReady());
+        CHECK(tm.getWallets().empty());
+        CHECK(section == "A;fx-2;House;REAL_ESTATE;350000;2025-06-15T14:05:09;-");
+
+        TransactionManager other;
+        CHECK(other.restoreOwnExport({CDC_HEADER}, section) == 0);
+        CHECK(!other.isReady());
+    }
+
+    SECTION("own export: the C surface restores, the sheet only into an empty sheet");
+    {
+        auto &dh = DataHolder::GetInstance();
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        auto clearSheet = [&dh]() {
+            for (const std::string kind: {"L", "A", "G", "AL", "T", "CM", "BG", "W", "DD"}) {
+                for (std::string line: dh.sheetList(kind)) {
+                    if (line.rfind(kind + ";", 0) == 0) line.erase(0, kind.size() + 1);
+                    dh.sheetDelete(kind + line.substr(0, line.find(';')));
+                }
+            }
+        };
+        clearSheet();
+        CHECK(dh.getSheet().serialize(SheetSerde::todayWallClock()).empty());
+        const std::vector<std::string> file{
+                CsvExport::kHeaderLineV2,
+                "2026-03-02;09:00;BTC;crypto;crypto_purchase;0.5;BTC;BTC;buy;0.5;0;500",
+                CsvExport::kBalanceSheetMarker,
+                "A;fx-9;Car;VEHICLE;9000;2025-06-15T14:05:09;-",
+                "# exported 2026-04-01T12:00:00 by cdcsvparser"};
+        CHECK(initWithData(file, Mode::OwnExport, "tests.log", 0));
+        CHECK(dh.isInitialized());
+        CHECK(dh.sheetList("A").size() == 1);
+        CHECK_NEAR(static_cast<double>(dh.GetTransactionManager()->getWallets().at("BTC").getMoneySpent()),
+                   500.0, 1e-12);
+
+        // A re-parse (fast start) keeps what the user changed since.
+        CHECK(dh.sheetDelete("Afx-9"));
+        CHECK(dh.sheetSet("A;fx-8;Bike;VEHICLE;900;2025-06-15T14:05:09;-"));
+        CHECK(initWithData(file, Mode::OwnExport, "tests.log", 0));
+        const auto assets = dh.sheetList("A");
+        CHECK(assets.size() == 1);
+        CHECK(!assets.empty() && assets[0].rfind("A;fx-8;", 0) == 0);
+
+        CHECK(!appendWithData(file, Mode::OwnExport, "tests.log", 0));
+        clearSheet();
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+    }
+}
+
+static std::unique_ptr<TransactionManager> tmFromLines(const std::vector<std::string> &lines, Mode mode) {
+    auto tm = std::make_unique<TransactionManager>();
+    TransactionParser parser(lines);
+    parser.parseFromCsv(mode);
+    tm->setTransactions(parser.getTransactions(), mode);
+    tm->processTransactions();
+    return tm;
+}
+
+static bool hasLine(const std::vector<std::string> &lines, const std::string &line) {
+    return std::find(lines.begin(), lines.end(), line) != lines.end();
+}
+
+// Securities and the broker's income / tax rows: KESt 27.5 % on realized
+// gains (moving average per ISIN), dividends and interest; withheld from
+// 2025 on, owed before; the drill-down lists name the rows.
+void testTaxSecurities() {
+    SECTION("tax: securities realized at the moving average, dividends, interest, withheld vs owed");
+    {
+        int nextId = 900000;
+        auto row = [&nextId](const char *when, const char *currency, double amount, double native,
+                             const char *kind, const std::string &to = "", double toAmount = 0,
+                             const std::string &hash = "", const std::string &notes = "EUR") {
+            TransactionStruct s;
+            s.transactionId = nextId++;
+            s.transactionDate = TimestampConverter::stringToTm(when);
+            s.currencyType = currency;
+            s.amount = amount;
+            s.nativeAmount = native;
+            s.transactionTypeString = kind;
+            s.transactionType = ttConverter(kind);
+            s.toCurrencyType = to;
+            s.toAmount = toAmount;
+            s.transactionHash = hash;
+            s.notes = notes;
+            BaseTransaction tx;
+            tx.setTransactionData(s);
+            return tx;
+        };
+        const std::vector<BaseTransaction> rows{
+                row("2024-02-01 10:00:00", "IE00B4L5Y983", 10, 1000, "crypto_purchase"),
+                row("2024-06-01 10:00:00", "IE00B4L5Y983", 10, 1200, "crypto_purchase"),
+                row("2024-09-01 10:00:00", "IE00B4L5Y983", -5, -650, "crypto_viban_exchange", "EUR", 650),
+                row("2024-10-01 10:00:00", "EUR", 20, 0, "Trade Republic Ertrag"),
+                // a manual sale: its note is no currency
+                row("2025-03-01 10:00:00", "IE00B4L5Y983", -5, -500, "crypto_purchase", "", 0, "manual:x", "Apple"),
+                row("2025-03-02 10:00:00", "EUR", -5.5, -5.5, "Trade Republic Steuern"),
+                // From 2025 the broker credits interest net of the KESt:
+                // 7.25 received = 10 gross, 2.75 withheld.
+                row("2025-04-01 10:00:00", "EUR", 7.25, 0, "Trade Republic Zinsen"),
+                // A debit typed "Ertrag" (TR's "Dividend equivalent"): the KESt
+                // on a fund's deemed distribution, tax paid - no dividend.
+                row("2025-05-01 10:00:00", "EUR", -1.5, 0, "Trade Republic Ertrag"),
+        };
+        CHECK(Tax::needs(rows).empty());   // all EUR: nothing to price
+        const auto out = Tax::compute(rows, "");
+        auto has = [&out](const std::string &line) {
+            return std::find(out.begin(), out.end(), line) != out.end();
+        };
+        CHECK(has("TS;2024;100;0;20;0;120;33;0;OWED;1;0"));
+        CHECK(has("TS;2025;0;50;0;10;-40;0;9.75;WITHHELD;1;0"));
+        CHECK(has("TDF;2024;IE00B4L5Y983;-"));     // held at the end of 2024, nothing entered
+        CHECK(has("TSD;2024-09-01;IE00B4L5Y983;5;650;550;100"));
+        CHECK(has("TSD;2025-03-01;IE00B4L5Y983;5;500;550;-50"));
+        CHECK(has("TW;DEEMED;2024;0"));            // a fund held over the end of 2024
+        CHECK(!has("TW;DEEMED;2025;0"));           // the broker withholds from 2025
+        CHECK(has("TI;SSELL:2024;900002"));
+        CHECK(has("TI;SSELL:2025;900004"));
+        CHECK(has("TI;DIV:2024;900003"));
+        // Tax paid: the tax row, the interest's withheld share, the
+        // deemed-distribution KESt.
+        CHECK(has("TI;TAXPAID:2025;900005,900006,900007"));
+        CHECK(has("TI;INT:2025;900006"));
+        for (const auto &l: out) CHECK(l.rfind("TI;DIV:2025;", 0) != 0);
+        for (const auto &l: out) CHECK(l.rfind("TY;", 0) != 0);   // no crypto year
+
+        // The fund's deemed distribution for 2024 entered: taxed in 2024,
+        // the flag goes, and the basis of the 15 shares held rises by it
+        // (1650 + 30), so the 2025 sale is not taxed on it again.
+        const std::map<std::pair<int, std::string>, double> deemed2024{{{2024, "IE00B4L5Y983"}, 30.0}};
+        const std::map<std::pair<int, std::string>, double> deemed2023{{{2023, "IE00B4L5Y983"}, 99.0}};
+        const auto withDeemed = Tax::compute(rows, "", deemed2024);
+        auto hasD = [&withDeemed](const std::string &line) {
+            return std::find(withDeemed.begin(), withDeemed.end(), line) != withDeemed.end();
+        };
+        CHECK(hasD("TS;2024;100;0;20;0;150;41.25;0;OWED;1;30"));
+        CHECK(hasD("TDF;2024;IE00B4L5Y983;30"));
+        CHECK(!hasD("TW;DEEMED;2024;0"));
+        CHECK(hasD("TSD;2025-03-01;IE00B4L5Y983;5;500;560;-60"));
+        CHECK(hasD("TS;2025;0;60;0;10;-50;0;9.75;WITHHELD;1;0"));
+        // An entry for a fund not held at that year's end changes nothing.
+        CHECK(Tax::compute(rows, "", deemed2023) == out);
+    }
+
+    SECTION("tax: crypto rows name their figures for the drill-down");
+    {
+        auto tm = buildTmFromCdcLines({
+                cdcLine("2023-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase"),
+                cdcLine("2023-02-01 10:00:00", "BTC", "0.1", "0", "crypto_earn_interest_paid"),
+                "2023-03-01 10:00:00,BTC -> EUR,BTC,-0.5,EUR,300,EUR,300,300,crypto_viban_exchange,",
+                cdcLine("2023-04-01 10:00:00", "BTC", "1", "1", "mystery_kind"),
+        });
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        size_t refs = 0;
+        for (const auto &l: out) {
+            if (l.rfind("TI;SELL:2023;", 0) == 0 || l.rfind("TI;REWARD:2023;", 0) == 0 ||
+                l.rfind("TI;SKIPPED:unknown;", 0) == 0)
+                ++refs;
+        }
+        CHECK(refs == 3);
+    }
+}
+
+void testTaxOverview() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("tax: FIFO across Alt and Neu, moving-average Neu basis, rewards at 0 (hand fixture)");
+    {
+        // CDC with EUR natives: no prices needed.
+        auto tm = tmFromLines({
+                CDC_HEADER,
+                "2020-06-01 10:00:00,Buy,BTC,1,,,EUR,8000,8800,crypto_purchase,",
+                "2021-06-01 10:00:00,Buy,BTC,1,,,EUR,30000,33000,crypto_purchase,",
+                "2022-01-01 10:00:00,Buy,BTC,1,,,EUR,40000,44000,crypto_purchase,",
+                "2023-03-01 10:00:00,BTC -> EUR,BTC,-1.5,EUR,30000,EUR,30000,32000,crypto_viban_exchange,",
+                "2023-05-01 10:00:00,Earn,ETH,0.1,,,EUR,150,160,crypto_earn_interest_paid,",
+                "2024-02-01 10:00:00,BTC -> EUR,BTC,-1.5,EUR,60000,EUR,60000,64000,crypto_viban_exchange,",
+                "2024-03-01 10:00:00,ETH -> EUR,ETH,-0.1,EUR,300,EUR,300,320,crypto_viban_exchange,",
+        }, Mode::CDC);
+        CHECK(Tax::needs(tm->getTransactions()).empty());
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        // 2023: 1 Alt (tax-free, 20000 of the proceeds) + 0.5 Neu at the
+        // 35000 average (basis 17500, proceeds 10000 -> loss 7500).
+        CHECK(hasLine(out, "TY;2023;0;7500;20000;-7500;0;1;1"));
+        CHECK(hasLine(out, "TD;2023-03-01;BTC;1;20000;8000;12000;ALT"));
+        CHECK(hasLine(out, "TD;2023-03-01;BTC;0.5;10000;17500;-7500;NEU"));
+        // 2024: the 1.5 Neu left (basis 52500) for 60000 -> +7500; the
+        // reward ETH (basis 0) for 300 -> +300; 27.5 % of 7800 = 2145.
+        CHECK(hasLine(out, "TY;2024;7800;0;0;7800;2145;2;0"));
+        CHECK(hasLine(out, "TD;2024-02-01;BTC;1.5;60000;52500;7500;NEU"));
+        CHECK(hasLine(out, "TD;2024-03-01;ETH;0.1;300;0;300;NEU"));
+    }
+
+    SECTION("tax: USD natives convert at the day's rate; a sale beyond the lots is flagged");
+    {
+        auto tm = tmFromLines({
+                CDC_HEADER,
+                "2022-01-10 10:00:00,Buy,ETH,1,,,USD,3000,3000,crypto_purchase,",
+                "2022-06-10 10:00:00,ETH -> EUR,ETH,-1.5,EUR,3000,USD,3150,3150,crypto_viban_exchange,",
+        }, Mode::CDC);
+        const auto needs = Tax::needs(tm->getTransactions());
+        // The CDC row keeps no to-side: the sale's proceeds are its native
+        // (USD) amount too.
+        CHECK(needs == std::vector<std::string>({"FX;USD;2022-01-10", "FX;USD;2022-06-10"}));
+        const auto out = Tax::compute(tm->getTransactions(), "FX;USD;2022-01-10;0.9|FX;USD;2022-06-10;0.95");
+        // Cost 3000 USD * 0.9 = 2700; 1.5 sold of 1 held: the 0.5 beyond the
+        // lots has basis 0. Proceeds 3150 USD * 0.95 = 2992.5 -> gain 292.5.
+        CHECK(hasLine(out, "TD;2022-06-10;ETH;1.5;2992.5;2700;292.5;NEU"));
+        CHECK(hasLine(out, "TW;UNCOVERED;ETH;0.5"));
+        const auto noRate = Tax::compute(tm->getTransactions(), "FX;USD;2022-06-10;0.95");
+        CHECK(hasLine(noRate, "TW;NOPRICE;USD;2022-01-10"));
+        CHECK(!hasLine(noRate, "TW;NOPRICE;USD;2022-06-10"));
+    }
+
+    SECTION("tax: transfer in at market value, a swap turns Alt into Neu with its cost (BlockPit)");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.01.2020 10:00:00", "Kraken", "Deposit", "", "", "BTC", "1"),
+                bpLine("01.01.2023 10:00:00", "Kraken", "Trade", "BTC", "1", "ETH", "20"),
+                bpLine("01.01.2024 10:00:00", "Kraken", "Trade", "ETH", "20", "EUR", "30000"),
+        }, Mode::BlockPit);
+        const auto needs = Tax::needs(tm->getTransactions());
+        CHECK(hasLine(needs, "PX;BTC;2020-01-01"));
+        const auto out = Tax::compute(tm->getTransactions(), "PX;BTC;2020-01-01;6000");
+        // The Alt BTC (cost 6000 at arrival) became Neu ETH carrying 6000;
+        // sold for 30000 -> a taxable 24000 (no tax-free Alt left).
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;6000;24000;NEU"));
+        CHECK(hasLine(out, "TY;2024;24000;0;0;24000;6600;1;0"));
+    }
+
+    SECTION("tax: the query surface over the fixture exports");
+    {
+        auto &dh = DataHolder::GetInstance();
+        CHECK(initWithData(loadFixture("cdc_crypto.csv"), Mode::CDC, "tests.log", 0));
+        const auto needs = dh.query("TAXNEEDS");
+        CHECK(!needs.empty());   // the fixture's natives are USD
+        std::string prices;
+        for (const auto &n: needs) prices += (prices.empty() ? "" : "|") + n + ";0.9";
+        const auto out = dh.query("TAX;" + prices);
+        bool noprice = false;
+        for (const auto &l: out) noprice |= l.rfind("TW;NOPRICE;", 0) == 0;
+        CHECK(!noprice);
+        CHECK(initWithData(loadFixture("blockpit_export.csv"), Mode::BlockPit, "tests.log", 0));
+        CHECK(!dh.query("TAX;").empty());
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+    }
+}
+
+void testTradeRepublicStatement() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("trade republic: statement rows, signs from the running balance (synthetic fixture)");
+    {
+        const auto lines = loadFixture("tr_statement.txt");
+        CHECK(TransactionParser::detectMode(lines) == Mode::TradeRepublic);
+        const auto st = TrStatement::parseStatement(lines);
+        CHECK_NEAR(st.opening, 10.0, 1e-9);
+        CHECK(st.rows.size() == 11);
+        CHECK(st.failed == 0);
+        double in = 0, out = 0;
+        for (const auto &r: st.rows) (r.amount > 0 ? in : out) += r.amount;
+        CHECK_NEAR(in, 1704.46, 1e-9);
+        CHECK_NEAR(out, -1621.54, 1e-9);
+        if (st.rows.size() == 11) {
+            CHECK(st.rows[0].type == "Überweisung");
+            CHECK(st.rows[0].date.tm_mday == 2 && st.rows[0].date.tm_mon == 0 && st.rows[0].date.tm_year == 125);
+            CHECK(st.rows[5].type == "Kartentransaktion");
+            CHECK(st.rows[5].description == "CRV*AMZN Mktp DE");   // the glued page footer is gone
+            CHECK_NEAR(st.rows[5].amount, -25.54, 1e-9);
+            CHECK(st.rows[6].date.tm_mon == 2);                    // "März", after the page break
+            CHECK_NEAR(st.rows.back().balance, 92.92, 1e-9);
+        }
+        TrStatement::Trade t;
+        CHECK(TrStatement::parseTrade(st.rows[1].description, t));
+        CHECK(t.buy && t.isin == "LU1681043599" && t.quantity == 2.0);
+        CHECK(t.name == "Amundi Index Solutions - Amundi MSCI World UCITS ETF - EUR (C)");
+        CHECK(!TrStatement::parseTrade("Private Markets Kauforder", t));
+        // German grouping: the dot is the thousands separator.
+        CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 1.234,5", t));
+        CHECK(t.quantity == 1234.5);
+        CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 0,25", t));
+        CHECK(t.quantity == 0.25);
+        CHECK(TrStatement::parseTrade("Buy trade IE00B4L5Y983 iShares Core MSCI World, quantity: 1,234.5", t));
+        CHECK(t.quantity == 1234.5);
+        CHECK(TrStatement::mentionsIsin("Saveback IE00B4L5Y983 iShares Core MSCI World"));
+        CHECK(!TrStatement::mentionsIsin("Private Markets Kauforder"));
+        CHECK(TrStatement::cryptoSymbolOf("XF000BTC0017") == "BTC");
+        CHECK(TrStatement::cryptoSymbolOf("LU1681043599").empty());
+    }
+
+    SECTION("trade republic: the Android extractor's no-break spaces and padded page numbers");
+    {
+        // PdfBox writes "€\u00A0123,45" and "Seite   1 von 2", with trailing
+        // spaces on the date lines.
+        auto lines = loadFixture("tr_statement.txt");
+        for (auto &l: lines) {
+            for (size_t at = l.find("€ "); at != std::string::npos; at = l.find("€ ", at + 1))
+                l.replace(at, std::string("€ ").size(), "€\xC2\xA0");
+            const size_t seite = l.find("Seite ");
+            if (seite != std::string::npos) l.replace(seite, 6, "Seite   ");
+            if (l.size() <= 4) l += " ";
+        }
+        const auto st = TrStatement::parseStatement(lines);
+        CHECK(st.rows.size() == 11);
+        CHECK(st.failed == 0);
+        CHECK_NEAR(st.opening, 10.0, 1e-9);
+        CHECK(st.rows.size() == 11 && st.rows[5].description == "CRV*AMZN Mktp DE");
+    }
+
+    SECTION("trade republic: cash, crypto, card and positions booked; a second copy books nothing");
+    {
+        const auto lines = loadFixture("tr_statement.txt");
+        TransactionManager tm;
+        CHECK(tm.importTradeRepublic(lines) == 12);   // 11 rows + the opening balance
+        // A restart rebuilds the ledgers from the saved rows: the sale must
+        // replay as booked, or the ETF drops out of the daily series.
+        checkLedgersSurviveLoad(tm, "tr");
+        const auto &eur = tm.getWallets().at("EUR");
+        CHECK_NEAR(static_cast<double>(eur.getBalance()), 92.92, 1e-9);
+        // Money in and out (deposits, trades, card, payout) moves "spent";
+        // interest 0.46 + dividend 3 + bonus 1 do not: 92.92 - 4.46.
+        CHECK_NEAR(static_cast<double>(eur.getMoneySpent()), 88.46, 1e-9);
+        const auto &btc = tm.getWallets().at("BTC");
+        CHECK_NEAR(static_cast<double>(btc.getBalance()), 0.001, 1e-12);
+        CHECK_NEAR(static_cast<double>(btc.getMoneySpent()), 90.0, 1e-9);
+        CHECK(tm.getCardWallets().count("Trade Republic") == 1);
+        const auto spend = Spending::rowsFrom(tm.getCardTransactions());
+        CHECK(spend.size() == 1);
+        CHECK(!spend.empty() && std::fabs(spend[0].eur - 25.54) < 1e-9);
+        // The ETF is a wallet of its ISIN with one dated row per trade:
+        // 2 + 0.05 bought for 1030, 1 sold for 500 (the sale books its
+        // proceeds out of "spent", like a coin sold for EUR).
+        CHECK(tm.getWallets().count("LU1681043599") == 1);
+        if (tm.getWallets().count("LU1681043599") == 1) {
+            const auto &etf = tm.getWallets().at("LU1681043599");
+            CHECK_NEAR(static_cast<double>(etf.getBalance()), 1.05, 1e-12);
+            CHECK_NEAR(static_cast<double>(etf.getMoneySpent()), 530.0, 1e-9);
+            const auto rows = etf.getTransactions();
+            CHECK(rows.size() == 3);
+            CHECK(rows.size() == 3 && rows[0].getTransactionData().transactionDate.tm_mday == 3 &&
+                  rows[1].getTransactionData().transactionDate.tm_mon == 2);
+        }
+        // Securities are not crypto: no crypto line carries the ETF; its
+        // sale is a security disposal against the moving average
+        // (1030 / 2.05 per share).
+        bool etfInCrypto = false;
+        std::string sale;
+        for (const auto &l: Tax::compute(tm.getTransactions(), "")) {
+            if (l.find("LU1681043599") == std::string::npos) continue;
+            if (l.rfind("TSD;", 0) == 0) sale = l;
+            else if (l.rfind("TI;", 0) != 0 && l.rfind("TW;", 0) != 0) etfInCrypto = true;
+        }
+        CHECK(!etfInCrypto);
+        CHECK(sale.rfind("TSD;", 0) == 0 && sale.find(";LU1681043599;1;500;") != std::string::npos);
+        CHECK(tm.importTradeRepublic(lines) == 0);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 92.92, 1e-9);
+    }
+
+    SECTION("spent by part: a currency subset's own spent, daily and per slot");
+    {
+        const auto lines = loadFixture("tr_statement.txt");
+        auto tm = std::make_unique<TransactionManager>();
+        CHECK(tm->importTradeRepublic(lines) == 12);
+        auto sumOf = [](const std::vector<std::string> &rows) {
+            double sum = 0;
+            for (const auto &r: rows) sum += std::stod(r.substr(r.rfind(';') + 1));
+            return sum;
+        };
+        const auto crypto = tm->getSpentSeriesOf({"BTC"});
+        CHECK(crypto.size() == 1 && crypto[0] == "2025-02-06;90.000000");
+        // The ETF: 1000 + 30 bought, 500 sold -> 530, one line per trade day.
+        const auto etf = tm->getSpentSeriesOf({"LU1681043599"});
+        CHECK(etf.size() == 3);
+        CHECK_NEAR(sumOf(etf), 530.0, 1e-9);
+        // The parts add up to the wallets' own spent (the EUR buffer is never a part).
+        CHECK_NEAR(sumOf(tm->getSpentSeriesOf({"BTC", "LU1681043599"})), 620.0, 1e-9);
+        CHECK(tm->getSpentSeriesOf({"DOGE"}).empty());
+        const auto slots = tm->getSpentSeriesOf({"BTC"}, 3600);
+        CHECK(slots.size() == 1 && slots[0].rfind("2025-02-06 ", 0) == 0);
+
+        auto &dh = DataHolder::GetInstance();
+        dh.SetTransactionManager(std::move(tm));
+        CHECK(dh.query("SPENTBY;BTC") == crypto);
+        CHECK(dh.query("SPENTBY;BTC|LU1681043599").size() == 4);
+        CHECK(dh.query("SPENTBYSUB;3600;BTC") == slots);
+        CHECK(dh.query("SPENTBYSUB;x;BTC").empty());
+        CHECK(dh.query("SPENTBYSUB;BTC").empty());
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+    }
+
+    SECTION("trade republic: private-market orders become the buy of the asset sold later");
+    {
+        const auto lines = loadFixture("tr_private_markets.txt");
+        TransactionManager tm;
+        CHECK(tm.importTradeRepublic(lines) == 5);   // 4 rows + the opening balance
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 1011.29, 1e-9);
+        CHECK(tm.getWallets().count("LU3176111881") == 1);
+        if (tm.getWallets().count("LU3176111881") == 1) {
+            const auto &eltif = tm.getWallets().at("LU3176111881");
+            // Bought 1.01 for 1 + 101, sold for 103.29: closed, never negative.
+            CHECK_NEAR(static_cast<double>(eltif.getBalance()), 0.0, 1e-12);
+            CHECK_NEAR(static_cast<double>(eltif.getMoneySpent()), -1.29, 1e-9);
+            const auto rows = eltif.getTransactions();
+            CHECK(rows.size() == 2);
+            CHECK(rows.size() == 2 && rows[0].getTransactionData().transactionDate.tm_mday == 3 &&
+                  rows[0].getTransactionData().transactionDate.tm_mon == 0);
+        }
+        CHECK(tm.importTradeRepublic(lines) == 0);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("LU3176111881").getBalance()), 0.0, 1e-12);
+    }
+
+    SECTION("trade republic: the C surface starts a model and adds onto one");
+    {
+        auto &dh = DataHolder::GetInstance();
+        CHECK(initWithData(loadFixture("tr_statement.txt"), Mode::TradeRepublic, "tests.log", 0));
+        CHECK(dh.GetTransactionManager()->getWallets().count("LU1681043599") == 1);
+        CHECK(initWithData(loadFixture("cdc_crypto.csv"), Mode::CDC, "tests.log", 0));
+        CHECK(appendWithData(loadFixture("tr_statement.txt"), Mode::TradeRepublic, "tests.log", 0));
+        CHECK(dh.GetTransactionManager()->getWallets().count("EUR") == 1);
+        CHECK(dh.GetTransactionManager()->getWallets().count("LU1681043599") == 1);
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+    }
+}
+
+static SpendRow fireRow(int year, int month, double eur) {
+    SpendRow r;
+    r.merchant = "Shop";
+    r.key = "shop";
+    r.year = year;
+    r.month = month;
+    r.epochDay = Spending::epochDay(year, month, 1);
+    r.eur = eur;
+    return r;
+}
+
+static std::string firstWithPrefix(const std::vector<std::string> &lines, const std::string &prefix) {
+    for (const auto &l: lines) {
+        if (l.rfind(prefix, 0) == 0) return l;
+    }
+    return "";
+}
+
+static size_t countWithPrefix(const std::vector<std::string> &lines, const std::string &prefix) {
+    return std::count_if(lines.begin(), lines.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+}
+
+void testFire() {
+    std::tm today{};
+    today.tm_year = 2026 - 1900;
+    today.tm_mon = 2;
+    today.tm_mday = 15;
+
+    SECTION("fire: settings line serde and validation");
+    {
+        FireSettings s;
+        CHECK(Fire::lineOf(s) == "FI;4;-;-;5;15;-;-");
+        CHECK(Fire::parseLine("FI;3.5;2000;-;-1;0;1990;60", 2026, s));
+        CHECK(s.swrPct == 3.5 && s.expensesMonthly == 2000 && s.savingsMonthly < 0);
+        CHECK(s.realReturnPct == -1 && s.volatilityPct == 0 && s.birthYear == 1990 && s.retireAge == 60);
+        CHECK(Fire::lineOf(s) == "FI;3.5;2000;-;-1;0;1990;60");
+        FireSettings untouched;
+        CHECK(!Fire::parseLine("FI;0;-;-;5;15;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;25;-;-;5;15;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-5;-;5;15;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;2030;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;20", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;x", 2026, untouched));
+        CHECK(untouched.swrPct == 4.0);
+    }
+
+    SECTION("fire: the sheet keeps one settings line, delete resets it");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.listLines("FI", today).empty());
+        CHECK(sheet.setLine("FI;4;2500;-;5;15;1990;60"));
+        CHECK(sheet.setLine("FI;3;2500;-;5;15;1990;60"));
+        CHECK(sheet.listLines("FI", today) == std::vector<std::string>({"FI;3;2500;-;5;15;1990;60"}));
+        CHECK(!sheet.setLine("FI;3;2500"));
+        BalanceSheet back;
+        CHECK(back.parse(sheet.serialize(today)) == 0);
+        CHECK(back.fireSettings().swrPct == 3.0 && back.fireSettings().expensesMonthly == 2500);
+        CHECK(back.deleteEntry("FI"));
+        CHECK(back.listLines("FI", today).empty());
+        CHECK(back.fireSettings().swrPct == 4.0);
+        CHECK(!back.deleteEntry("FI"));
+    }
+
+    SECTION("fire: automatic expenses = the latest 12 months, annualized when shorter, at least 3");
+    {
+        std::vector<SpendRow> rows{fireRow(2023, 1, 999)};
+        for (int i = 0; i < 12; ++i) rows.push_back(fireRow(2023 + (i + 1) / 12, (i + 1) % 12 + 1, 200));
+        rows.push_back(fireRow(2024, 1, -100));
+        rows.push_back(fireRow(2024, 1, 100));
+        FireSettings s;
+        auto out = Fire::compute(s, 30000, rows, "", today);
+        CHECK(out[0] == "FI;4;-;-;5;15;-;-");
+        // 2023-02 .. 2024-01: 12 x 200, the refund nets out; 2400 / 4 % = 60000.
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;2400;AUTO;12;60000;0.5;-;NONE;", 0) == 0);
+
+        const std::vector<SpendRow> partial{fireRow(2024, 1, 300), fireRow(2024, 3, 300)};
+        out = Fire::compute(s, 30000, partial, "", today);
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;2400;AUTO;3;60000;", 0) == 0);
+
+        // Under three months of card spending: no automatic figure (one
+        // month annualized is not a year), the month count stays.
+        out = Fire::compute(s, 30000, {fireRow(2024, 1, 300), fireRow(2024, 2, 300)}, "", today);
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;-;NONE;2;-;", 0) == 0);
+        out = Fire::compute(s, 30000, {fireRow(2024, 3, 7)}, "", today);
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;-;NONE;1;-;", 0) == 0);
+
+        // Refunds only: no expenses, no FIRE number (never a 0 target).
+        out = Fire::compute(s, 30000, {fireRow(2024, 1, -50)}, "", today);
+        CHECK(firstWithPrefix(out, "FN;") == "FN;30000;-;NONE;1;-;-;-;NONE;-;-");
+        CHECK(countWithPrefix(out, "CO;") == 0);
+        CHECK(firstWithPrefix(out, "PJ;1;").substr(firstWithPrefix(out, "PJ;1;").size() - 2) == ";-");
+    }
+
+    SECTION("fire: the way there, Coast FIRE and the history");
+    {
+        FireSettings s;
+        CHECK(Fire::parseLine("FI;4;200;1000;0;0;1990;60", 2026, s));
+        // Series: 365 days, 3650 in total inflow -> 304.38 a month (overridden here).
+        const std::string series = "R;2026-01-01;100;50|R;2026-01-31;150;0|R;2026-02-10;170;20";
+        auto out = Fire::compute(s, 50000, {}, series, today);
+        // 2400 a year -> 60000; 50000 + 1000 a month at 0 % -> 10 months -> 2027-01.
+        CHECK(firstWithPrefix(out, "FN;") == "FN;50000;2400;MANUAL;0;60000;0.8333333333;1000;MANUAL;10;2027-01");
+        // 10000 short at 0 % over 24 years = 288 months -> 34.72 a month.
+        CHECK(firstWithPrefix(out, "CO;") == "CO;36;60;60000;0;34.72");
+        // Volatility 0: the spread collapses onto the deterministic way.
+        CHECK(firstWithPrefix(out, "PJ;1;") == "PJ;1;62000;62000;62000;62000;1");
+        CHECK(countWithPrefix(out, "PJ;") == 10);
+        CHECK(hasLine(out, "AH;2026-01;150"));
+        CHECK(hasLine(out, "AH;2026-02;170"));
+
+        CHECK(Fire::parseLine("FI;4;200;-;5;15;1990;60", 2026, s));
+        out = Fire::compute(s, 50000, {}, series, today);
+        // Auto saving: 70 over the 41 days of the series -> 70 / 41 * 30.4375.
+        CHECK(firstWithPrefix(out, "FN;").find(";51.97;AUTO;") != std::string::npos);
+        // Coast reached: growth alone gets there, no saving needed.
+        CHECK(firstWithPrefix(out, "CO;") == "CO;36;60;18604.07;1;0");
+        CHECK(Fire::compute(s, 50000, {}, series, today) == out);
+        // 10000 at 5 % a year (monthly compounding) grows short of 60000 in 24
+        // years: (60000 - 10000 g^288)(g - 1) / (g^288 - 1), g = 1.05^(1/12).
+        CHECK(firstWithPrefix(Fire::compute(s, 10000, {}, series, today), "CO;") == "CO;36;60;18604.07;0;50.81");
+        bool ordered = true;
+        for (const auto &line: out) {
+            if (line.rfind("PJ;", 0) != 0) continue;
+            const auto f = SheetSerde::splitLine(line);
+            ordered = ordered && std::stod(f[3]) < std::stod(f[4]) && std::stod(f[4]) < std::stod(f[5]);
+        }
+        CHECK(ordered);
+    }
+
+    SECTION("fire: out of reach within 100 years");
+    {
+        FireSettings s;
+        CHECK(Fire::parseLine("FI;4;5000;0;0;0;-;-", 2026, s));
+        const auto out = Fire::compute(s, 100, {}, "", today);
+        const auto fn = SheetSerde::splitLine(firstWithPrefix(out, "FN;"));
+        CHECK(fn.size() == 11 && fn[5] == "1500000" && std::fabs(std::stod(fn[6]) - 100.0 / 1500000) < 1e-12);
+        CHECK(fn.size() == 11 && fn[9] == "-" && fn[10] == "-");
+        CHECK(countWithPrefix(out, "PJ;") == 50);
+        CHECK(firstWithPrefix(out, "PJ;50;") == "PJ;50;100;100;100;100;0");
+    }
+}
+
+// DataHolder instances are independent cores: neither the manager nor
+// the sheet is shared, and a reset returns one to the never-initialized
+// state the process singleton starts in.
+void testDataHolderInstances() {
+    SECTION("DataHolder: instances do not share the manager or the sheet");
+    {
+        DataHolder a;
+        DataHolder b;
+        CHECK(!a.isInitialized());
+        bool threw = false;
+        try { a.GetTransactionManager(); } catch (const std::runtime_error &) { threw = true; }
+        CHECK(threw);                       // cold: no manager yet
+
+        a.SetTransactionManager(std::make_unique<TransactionManager>());
+        b.SetTransactionManager(std::make_unique<TransactionManager>());
+        CHECK(a.GetTransactionManager() != b.GetTransactionManager());
+        CHECK(a.GetTransactionManager() != DataHolder::GetInstance().GetTransactionManager());
+
+        CHECK(a.sheetSet("L;loan-a;Car;12000;4.5;2024-01-01;2029-01-01;223.71"));
+        CHECK(a.sheetList("L").size() == 1);
+        CHECK(b.sheetList("L").empty());
+        CHECK(b.getSheet().getLiabilities().empty());
+
+        a.resetForTests();
+        CHECK(!a.isInitialized());
+        CHECK(a.getSheet().getLiabilities().empty());
+        CHECK(a.sheetList("L").empty());    // no live core: empty, no throw
+    }
+}

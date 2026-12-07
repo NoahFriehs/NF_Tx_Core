@@ -14,6 +14,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(NF_TX_CORE_SOURCES
         BalanceSheet.cpp
+        BalanceSheetEval.cpp
         DataHolder.cpp
         ExportCsv.cpp
         FileLog.cpp
@@ -24,9 +25,13 @@ set(NF_TX_CORE_SOURCES
         ReturnMetrics.cpp
         Spending.cpp
         Tax.cpp
+        SheetSerde.cpp
         TradeRepublic.cpp
         Transaction/BaseTransaction.cpp
         TransactionManager.cpp
+        TransactionManagerImport.cpp
+        TransactionManagerSeries.cpp
+        TransactionManagerState.cpp
         TransactionParser.cpp
         Util/Util.cpp
         Util/CharUtil.cpp
@@ -48,7 +53,15 @@ if(NF_TX_CORE_BUILD_TESTS)
     # names: a C++-linkage (mangled) regression in those definitions fails
     # this target's link, the way the tester's plain-name dlsym would fail
     # at runtime. The JNI section stays out via its __ANDROID__ guard.
-    add_executable(NF_Tx_Core_Tests Tests/tests.cpp library.cpp)
+    add_executable(NF_Tx_Core_Tests
+            Tests/tests.cpp
+            Tests/test_basics.cpp
+            Tests/test_balance_sheet.cpp
+            Tests/test_series.cpp
+            Tests/test_import.cpp
+            Tests/test_spending.cpp
+            Tests/test_state.cpp
+            library.cpp)
     target_link_libraries(NF_Tx_Core_Tests PRIVATE NF_Tx_Core_core)
     target_compile_definitions(NF_Tx_Core_Tests PRIVATE
         NF_TX_CORE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests/fixtures")

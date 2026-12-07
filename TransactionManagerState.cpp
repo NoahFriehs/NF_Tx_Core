@@ -1,0 +1,334 @@
+// TransactionManager: save / load, the state blob and the restore-from-data setters.
+
+#include <set>
+#include <unordered_set>
+#include <stdexcept>
+#include <cstring>
+#include <algorithm>
+#include <filesystem>
+#include <functional>
+#include <iomanip>
+#include <sstream>
+#include <system_error>
+#include <ctime>
+#include <unordered_map>
+#include <unordered_set>
+#include "TransactionManager.h"
+#include "FileLog.h"
+#include "BinaryUtil.h"
+#include "ExportCsv.h"
+#include "TradeRepublic.h"
+#include "Util/Util.h"
+#include <cmath>
+#include <cstdlib>
+#include <cstdio>
+#include <map>
+
+bool TransactionManager::saveData(const std::string &dirPath) {
+    std::lock_guard<std::mutex> lock(mutex);
+    FileLog::i("TransactionManager", "Saving data to dir: " + dirPath);
+    saveDir_ = dirPath;   // the sheet auto-save target of later mutations
+
+    std::vector<WalletStruct> walletStructVector;
+    for (auto &[name, wallet]: wallets) {
+        walletStructVector.push_back(*wallet.getWalletStruct());
+    }
+    for (auto &[name, wallet]: outWallets) {
+        walletStructVector.push_back(*wallet.getWalletStruct());
+    }
+    std::vector<WalletStruct> cardWalletStructVector;
+    for (auto &[name, wallet]: cardWallets) {
+        cardWalletStructVector.push_back(*wallet.getWalletStruct());
+    }
+
+    auto state = getTransactionManagerState();
+    state.restoredBase = restoredBase_;
+    auto collectUnbooked = [](const std::vector<BaseTransaction> &bucket,
+                              std::initializer_list<const std::map<std::string, Wallet> *> stores,
+                              std::vector<TransactionStruct> &out) {
+        std::unordered_set<int> booked;
+        for (const auto *store: stores)
+            for (const auto &[key, wallet]: *store)
+                for (const auto &tx: wallet.getTransactions()) booked.insert(tx.getTransactionId());
+        for (const auto &tx: bucket) {
+            if (booked.count(tx.getTransactionId()) == 0) {
+                BaseTransaction row = tx;
+                out.push_back(row.getTransactionStruct());
+            }
+        }
+    };
+    collectUnbooked(transactions, {&wallets, &outWallets}, state.unbookedTransactions);
+    collectUnbooked(cardTransactions, {&cardWallets}, state.unbookedCardTransactions);
+
+    // The save layout writes <dirPath> + "wallets" | "cardWallets" | "state",
+    // so the directory (with a trailing slash) must exist. Creating it here
+    // (instead of relying on the caller) keeps every platform - including
+    // Android, where the directory is never created otherwise - working.
+    std::error_code ec;
+    std::filesystem::create_directories(dirPath, ec);
+    if (ec) {
+        FileLog::e("TransactionManager", "Could not create save dir " + dirPath + ": " + ec.message());
+        return false;
+    }
+
+    const bool ok = BinaryUtil::writeWalletStore(dirPath + "wallets", walletStructVector) &&
+                    BinaryUtil::writeWalletStore(dirPath + "cardWallets", cardWalletStructVector) &&
+                    BinaryUtil::writeStateFile(dirPath + "state", state);
+    if (!ok) {
+        FileLog::e("TransactionManager", "Saving data failed");
+        return false;
+    }
+    if (upgradedLegacy_) {
+        FileLog::i("TransactionManager",
+                   "Legacy save files upgraded to format v" +
+                           std::to_string(BinaryUtil::kVersionCurrent));
+        upgradedLegacy_ = false;
+    }
+    FileLog::i("TransactionManager", "Finished saving data");
+    return true;
+}
+
+void TransactionManager::loadData(const std::string &dirPath) {
+    std::lock_guard<std::mutex> lock(mutex);
+    FileLog::i("TransactionManager", "Loading data from dir: " + dirPath);
+    saveDir_ = dirPath;   // a loaded store becomes the auto-save target
+    clearAll();           // resets import state; the sheet transport survives it
+    upgradedLegacy_ = false;
+
+    std::vector<WalletStruct> walletStructVector;
+    std::vector<WalletStruct> cardWalletStructVector;
+    TransactionManagerState state;
+
+    // v3/v4 files are read as-is (the record layout follows each file's
+    // own version byte); legacy v2 files (same long double ABI) are
+    // converted, and any pre-v4 store is re-saved in v4 on the next store.
+    const int stateVersion = BinaryUtil::readStateFile(dirPath + "state", state);
+    const int walletVersion = BinaryUtil::readWalletStore(dirPath + "wallets", walletStructVector);
+    const int cardVersion = BinaryUtil::readWalletStore(dirPath + "cardWallets", cardWalletStructVector);
+
+    // A healthy store has ALL THREE files read clean (saveData writes the
+    // set atomically). Any other combination - a file missing, or a
+    // MID-RECORD failure (the reader returns 0 + an error log) - is an
+    // inconsistent store: treat it as absent instead of loading a
+    // half-state. The app's guarded re-import is the recovery (Room
+    // fallback + the fast-start re-parse).
+    if (stateVersion == 0 || walletVersion == 0 || cardVersion == 0) {
+        if (stateVersion > 0 || walletVersion > 0 || cardVersion > 0) {
+            FileLog::e("TransactionManager",
+                       "Save store inconsistent (versions state/wallets/cardWallets: " +
+                       std::to_string(stateVersion) + "/" + std::to_string(walletVersion) +
+                       "/" + std::to_string(cardVersion) + "); treating the store as absent");
+        }
+        setTransactionManagerState(TransactionManagerState());
+        FileLog::i("TransactionManager", "No usable save store; continuing with empty state");
+        return;
+    }
+
+    upgradedLegacy_ = stateVersion < BinaryUtil::kVersionCurrent ||
+                      walletVersion < BinaryUtil::kVersionCurrent ||
+                      cardVersion < BinaryUtil::kVersionCurrent;
+
+    setTransactionManagerState(state);
+    restoredBase_ = state.restoredBase;
+
+    if (hasTxData) {
+        // One row can sit in two wallets (a transfer in the inner and the
+        // outside wallet, an exchange in both currencies): the bucket keeps
+        // it once. The later copy wins - the outside wallets are stored
+        // after the inner ones, and their copy is the row as parsed (the
+        // inner copy of a transfer has its EUR value zeroed).
+        std::unordered_map<int, size_t> indexById;
+        for (auto &walletStruct: walletStructVector) {
+            Wallet wallet;
+            wallet.setWalletData(walletStruct);
+            if (!wallet.getIsOutWallet())
+                wallets.insert(std::pair<std::string, Wallet>(walletStruct.currencyType, wallet));
+            else
+                outWallets.insert(
+                        std::pair<std::string, Wallet>(walletStruct.currencyType, wallet));
+
+            for (auto &tx: wallet.getTransactions()) {
+                auto [it, fresh] = indexById.emplace(tx.getTransactionId(), transactions.size());
+                if (fresh) {
+                    transactions.push_back(tx);
+                } else {
+                    transactions[it->second] = tx;
+                }
+            }
+        }
+    }
+
+    if (hasCardTxData)
+        for (auto &walletStruct: cardWalletStructVector) {
+            Wallet wallet;
+            wallet.setWalletData(walletStruct);
+            cardWallets.insert(std::pair<std::string, Wallet>(walletStruct.currencyType, wallet));
+            auto txs = wallet.getTransactions();
+            cardTransactions.insert(cardTransactions.end(), txs.begin(), txs.end());
+        }
+
+    // Rows no wallet books (lockups, Earn program events, card types
+    // without a wallet) exist only in the bucket; the state file keeps
+    // them so the lists and the export do not lose them on a load.
+    auto restoreUnbooked = [](std::vector<BaseTransaction> &bucket,
+                              const std::vector<TransactionStruct> &rows) {
+        for (const auto &row: rows) {
+            BaseTransaction tx;
+            tx.fromTransactionStruct(row);
+            bucket.push_back(tx);
+        }
+    };
+    if (hasTxData) restoreUnbooked(transactions, state.unbookedTransactions);
+    if (hasCardTxData) restoreUnbooked(cardTransactions, state.unbookedCardTransactions);
+
+    // Multi-file append contract: the restored rows ARE the seen keys, so an
+    // append after a restore dedups against the restored content (this also
+    // covers the v2 -> v3 upgrade path, which goes through the same load).
+    registerAppendKeys(false, transactions);
+    registerAppendKeys(true, cardTransactions);
+
+    rebuildLedgers();
+
+    FileLog::i("TransactionManager", "Finished loading data");
+}
+
+TransactionManagerState TransactionManager::getTransactionManagerState() {
+    TransactionManagerState state;
+    state.hasCardTxData = hasCardTxData;
+    state.hasTxData = hasTxData;
+    state.isReadyFlag = isReadyFlag;
+    state.txIdCounter = BaseTransaction::getTxIdCounter();
+    state.walletIdCounter = Wallet::getWalletIdCounter();
+    state.currencies = currencies;
+    state.cardTxTypes = cardTxTypes;
+    state.balanceSheetText = balanceSheetText_;
+    return state;
+}
+
+void TransactionManager::setBalanceSheetText(const std::string &text) {
+    std::lock_guard<std::mutex> lock(mutex);
+    balanceSheetText_ = text;
+}
+
+std::string TransactionManager::getBalanceSheetText() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return balanceSheetText_;
+}
+
+std::string TransactionManager::getSaveDir() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return saveDir_;
+}
+
+void TransactionManager::setTransactionManagerState(const TransactionManagerState &state) {
+    BaseTransaction::setTxIdCounter(state.txIdCounter);
+    Wallet::setWalletIdCounter(state.walletIdCounter);
+    hasCardTxData = state.hasCardTxData;
+    hasTxData = state.hasTxData;
+    isReadyFlag = state.isReadyFlag;
+    currencies = state.currencies;
+    cardTxTypes = state.cardTxTypes;
+    balanceSheetText_ = state.balanceSheetText;
+}
+
+bool TransactionManager::checkSavedData(const std::string &dirPath) {
+    std::lock_guard<std::mutex> lock(mutex);
+    // Must use the same dirPath prefix that saveData/loadData write to.
+    return checkIfFileExists(dirPath + "wallets") &&
+           checkIfFileExists(dirPath + "cardWallets") &&
+           checkIfFileExists(dirPath + "state");
+}
+
+bool TransactionManager::checkIfFileExists(const std::string &file) {
+    std::ifstream f(file);
+    return f.good();
+}
+
+void TransactionManager::clearAll() {
+    FileLog::i("TransactionManager", "Clearing all data");
+    // Deliberately NOT touched here: balanceSheetText_ (the user-owned
+    // sheet - the restore sequence runs through this reset and must not
+    // wipe it) and saveDir_ (the auto-save target of the live store).
+    hasTxData = false;
+    hasCardTxData = false;
+
+    transactions.clear();
+    cardTransactions.clear();
+    appendCryptoKeys_.clear();
+    appendCardKeys_.clear();
+    appendedDuplicateSkips_ = 0;
+    restoredBase_ = false;
+    wallets.clear();
+    outWallets.clear();
+    cardWallets.clear();
+    currencies.clear();
+    cardTxTypes.clear();
+    isReadyFlag = false;
+    walletBalanceMap.clear();
+    cardWalletBalanceMap.clear();
+    walletsBalance.reset();
+    cardWalletsBalance.reset();
+
+    FileLog::i("TransactionManager", "Cleared all data");
+}
+
+void TransactionManager::setWalletData(const std::vector<WalletData> &_wallets) {
+    std::lock_guard<std::mutex> lock(mutex);
+    FileLog::i("TransactionManager", "Setting wallet data");
+    for (auto &walletData: _wallets) {
+        Wallet wallet;
+        wallet.setWalletData(walletData.getWalletStruct());
+        if (!wallet.getIsOutWallet())
+            wallets.insert(std::pair<std::string, Wallet>(walletData.currencyType, wallet));
+        else outWallets.insert(std::pair<std::string, Wallet>(walletData.currencyType, wallet));
+
+        auto txs = wallet.getTransactions();
+        transactions.insert(transactions.end(), txs.begin(), txs.end());
+    }
+    rebuildLedgers();
+}
+
+void TransactionManager::setCardWalletData(const std::vector<WalletData> &_cardWallets) {
+    std::lock_guard<std::mutex> lock(mutex);
+    FileLog::i("TransactionManager", "Setting card wallet data");
+    for (auto &walletData: _cardWallets) {
+        Wallet wallet;
+        wallet.setWalletData(walletData.getWalletStruct());
+        cardWallets.insert(std::pair<std::string, Wallet>(walletData.currencyType, wallet));
+        auto txs = wallet.getTransactions();
+        cardTransactions.insert(cardTransactions.end(), txs.begin(), txs.end());
+    }
+    rebuildLedgers();
+}
+
+void TransactionManager::setTransactionData(const std::vector<TransactionData> &txData) {
+    std::lock_guard<std::mutex> lock(mutex);
+    FileLog::i("TransactionManager", "Setting transaction data");
+    for (auto &tx: txData) {
+        BaseTransaction transaction;
+        transaction.setTransactionData(tx.getTransactionStruct());
+        transactions.push_back(transaction);
+    }
+}
+
+void TransactionManager::setCardTransactionData(const std::vector<TransactionData> &txData) {
+    std::lock_guard<std::mutex> lock(mutex);
+    FileLog::i("TransactionManager", "Setting card transaction data");
+    for (auto &tx: txData) {
+        BaseTransaction transaction;
+        transaction.setTransactionData(tx.getTransactionStruct());
+        cardTransactions.push_back(transaction);
+    }
+}
+
+// Unlocked helper: DataHolder serializes all TransactionManager access,
+// and the TM mutex is already held by several TM methods, so locking
+// again here would deadlock.
+void TransactionManager::checkTransactionManagerState() {
+    if (!wallets.empty() || !outWallets.empty() || !transactions.empty()) {
+        hasTxData = true;
+    }
+    if (!cardWallets.empty() || !cardTransactions.empty()) {
+        hasCardTxData = true;
+    }
+}

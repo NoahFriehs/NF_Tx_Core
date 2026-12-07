@@ -1,0 +1,818 @@
+// Core unit tests: CSV export, return metrics, mode detection, spending, watchlist, manual entry.
+
+#include "test_util.h"
+
+void testCsvExport() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("csv export: the byte-frozen contract (header, rows, sheet, stamp)");
+    {
+        // The full fixture state: rows in ALL THREE wallet maps (the
+        // withdrawal lands in the inner AND the outside wallet, a
+        // same-name/timestamp tie), an escaped ';' in both free-text
+        // columns, a midnight timestamp, an empty description, and one
+        // sheet entry per collection.
+        auto tm = std::make_unique<TransactionManager>();
+        std::vector<std::string> cryptoLines{
+                CDC_HEADER,
+                cdcLine("2026-03-01 00:00:00", "BTC", "-0.5", "-500", "crypto_withdrawal",
+                        "Exchange out"),
+                cdcLine("2026-03-02 09:00:00", "BTC", "0.5", "500", "crypto_purchase",
+                        "Coinbase; buy"),
+                cdcLine("2026-03-05 08:00:00", "ETH", "1", "3000",
+                        "crypto_earn_interest_paid", ""),
+                // crypto_purchase on the internal EUR buffer: the row joins
+                // the wallet (a supercharger_deposit would not - the export
+                // is the per-wallet state, exactly what the core shows).
+                cdcLine("2026-03-03 14:15:00", "EUR", "500", "500", "crypto_purchase",
+                        "Salary in"),
+        };
+        TransactionParser cryptoParser(cryptoLines);
+        cryptoParser.parseFromCsv(Mode::CDC);
+        tm->setTransactions(cryptoParser.getTransactions(), Mode::CDC);
+
+        // Card: no header (the parser skips it only when it matches).
+        TransactionParser cardParser({
+                "2026-03-04 16:20:00,Grocery Store Pay; loyalty,VISA,10.50,,,,-10.50,0,",
+                "2026-03-01 11:11:11,EUR -> EUR,EUR,25,,,,25,0,",
+        });
+        cardParser.parseFromCsv(Mode::Card);
+        tm->setTransactions(cardParser.getTransactions(), Mode::Card);
+        tm->processTransactions();
+
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("L;fx-1;Mortgage;100000;4.8;2025-01-01;-;800"));
+        CHECK(sheet.setLine("A;fx-2;House;REAL_ESTATE;350000;2025-06-15T14:05:09;-"));
+        CHECK(sheet.setLine("G;fx-3;Target;1000;-;NET_WORTH"));
+
+        // The Pinned instant: the liability trailer and the export stamp
+        // share it, so the WHOLE file is byte-deterministic (the hand
+        // value: n=15 months, i=0.004, P=100000, M=800 ->
+        // 100000*1.004^15 - 800*(1.004^15-1)/0.004 = 93829.052746... ->
+        // 93829.05275 at 10 significant digits).
+        std::tm now{};
+        now.tm_year = 2026 - 1900;
+        now.tm_mon = 3;
+        now.tm_mday = 1;
+        now.tm_hour = 12;
+        now.tm_min = 0;
+        now.tm_sec = 0;
+
+        CHECK(std::string(CsvExport::kHeaderLine) ==
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent;group;type;to_currency;to_amount;native_amount;amount_bonus;flags;hash;notes;primary");
+        CHECK(std::string(CsvExport::kHeaderLineV2) ==
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent");
+        CHECK(std::string(CsvExport::kHeaderLineV1) ==
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description");
+
+        const std::string file = CsvExport::buildCsvFile(*tm, sheet, now);
+
+        // The WHOLE file, byte-exact. Row order = (wallet name, date,
+        // time); the inner/outside tie of the withdrawal keeps the
+        // collection order (crypto inner before outside); a midnight
+        // timestamp renders an empty time, held seconds HH:MM:SS; the
+        // withdrawal's two copies share group 1 and the outside copy (the
+        // row as parsed) is the primary one; the sheet section rides the
+        // line serde (L with the core-computed trailer); the stamp is
+        // the pinned instant.
+        const std::string expected =
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent;group;type;to_currency;to_amount;native_amount;amount_bonus;flags;hash;notes;primary\n"
+              "2026-03-01;;BTC;crypto;crypto_withdrawal;-0.5;BTC;BTC;Exchange out;-0.5;0;0;1;9;;0;0;0;0;;USD;0\n"
+              "2026-03-01;;BTC;outside;crypto_withdrawal;-0.5;BTC;BTC;Exchange out;0.5;0;500;1;9;;0;-500;0;0;;USD;1\n"
+              "2026-03-02;09:00;BTC;crypto;crypto_purchase;0.5;BTC;BTC;Coinbase;; buy;0.5;0;500;2;0;;0;500;0;0;;USD;1\n"
+              "2026-03-05;08:00;ETH;crypto;crypto_earn_interest_paid;1;ETH;ETH;;1;1;3000;3;6;;0;3000;1;0;;USD;1\n"
+              "2026-03-03;14:15;EUR;crypto;crypto_purchase;500;EUR;;Salary in;500;0;500;4;0;;0;500;0;0;;USD;1\n"
+              "2026-03-01;11:11:11;EUR -> EUR;card;EUR -> EUR;25;EUR;;EUR -> EUR;25;0;25;5;25;;0;25;0;0;;;1\n"
+              // The card wallet name is the payment text itself (the wallet
+              // map key), so it - and the tx_kind - carry the escaped ';';
+              // the card's "currency" column holds the CARD name (VISA),
+              // which is not fiat, so the symbol column repeats it.
+              "2026-03-04;16:20;Grocery Store Pay;; loyalty;card;Grocery Store Pay;; loyalty;10.5;VISA;VISA;Grocery Store Pay;; loyalty;10.5;0;-10.5;6;25;;0;-10.5;0;0;;;1\n"
+              "# balance sheet\n"
+              "L;fx-1;Mortgage;100000;4.8;2025-01-01;-;800;bal;93829.05275\n"
+              "A;fx-2;House;REAL_ESTATE;350000;2025-06-15T14:05:09;-\n"
+              "G;fx-3;Target;1000;-;NET_WORTH\n"
+              "# exported 2026-04-01T12:00:00 by cdcsvparser\n";
+        CHECK(file == expected);
+    }
+
+    SECTION("csv export: empty state is header + marker + stamp only");
+    {
+        TransactionManager tm;
+        BalanceSheet sheet;
+        std::tm now{};
+        now.tm_year = 2027 - 1900;
+        now.tm_mon = 11;
+        now.tm_mday = 31;
+        now.tm_hour = 23;
+        now.tm_min = 59;
+        now.tm_sec = 59;
+        CHECK(CsvExport::buildCsvFile(tm, sheet, now) ==
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent;group;type;to_currency;to_amount;native_amount;amount_bonus;flags;hash;notes;primary\n"
+              "# balance sheet\n"
+              "# exported 2027-12-31T23:59:59 by cdcsvparser\n");
+    }
+
+    SECTION("csv export: the C surface rides the live holder state");
+    {
+        auto &dh = DataHolder::GetInstance();
+        // Sanitize the holder's sheet (the earlier tests leave it in
+        // their own states): every entry of every active kind goes.
+        for (const std::string kind: {"L", "A", "G"}) {
+            for (const auto &line: dh.sheetList(kind)) {
+                const size_t semi = line.find(';');
+                CHECK(semi != std::string::npos);
+                if (semi == std::string::npos) continue;
+                CHECK(dh.sheetDelete(kind + line.substr(1, semi - 1)));
+            }
+            CHECK(dh.sheetList(kind).empty());
+        }
+
+        // A live but never-processed manager: no rows, an empty sheet ->
+        // exactly the three skeleton lines (the stamp value is the wall
+        // clock, so the structure - not the value - is pinned here).
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        const std::string file = exportCsv();   // the plain C surface
+        std::vector<std::string> lines;
+        {
+            size_t start = 0;
+            while (true) {
+                const size_t end = file.find('\n', start);
+                if (end == std::string::npos) break;
+                lines.push_back(file.substr(start, end - start));
+                start = end + 1;
+            }
+            CHECK(file.substr(file.size() - 1) == "\n");   // trailing newline
+        }
+        CHECK(lines.size() == 3);
+        CHECK(lines[0] ==
+              "date;time;wallet;wallet_kind;tx_kind;amount;currency;symbol;description;balance_delta;bonus_delta;spent;group;type;to_currency;to_amount;native_amount;amount_bonus;flags;hash;notes;primary");
+        CHECK(lines[1] == "# balance sheet");
+        CHECK(lines[2].size() == 45);   // "# exported " + ISO-8601 (19) + " by cdcsvparser"
+        CHECK(lines[2].rfind("# exported ", 0) == 0);
+        CHECK(lines[2].ends_with(" by cdcsvparser"));
+
+        // Leave the C surface on a never-ready manager again.
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+    }
+}
+
+
+// --------------------------------------------------- return-metric tests ---
+//
+// The TWR + MWR/IRR contract of the core's pure return metric, pinned
+// against hand-computed fixtures (every expected figure derived
+// independently of the code under test): the chain-of-periods TWR, the
+// bisection MWR (the window-rate equation V_end = V_0*x + the grown
+// post-start flows), the 365-geometric annualization, and the honesty
+// markers (<30-day span, all-zero CF stream, non-computable periods).
+
+//! The TWR / MWR (and benchmark) lines without the PNL line - the
+//! fixtures below pin the rates; PNL has its own checks.
+static std::string rates(const std::string &result) {
+    std::string out;
+    size_t start = 0;
+    while (start <= result.size()) {
+        const size_t nl = result.find('\n', start);
+        const std::string line = result.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        if (line.rfind("PNL;", 0) != 0) out += (out.empty() ? "" : "\n") + line;
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+    }
+    return out;
+}
+
+void testReturnMetrics() {
+    SECTION("portfolio-return metric: hand-computed TWR + MWR/IRR fixtures");
+
+    // Two-deposit drift: +10 % price, a 50 EUR deposit mid-way, +10 % on
+    // both blocks. Hand: TWR = 1.1 * 1.0 * 1.1 - 1 = 0.21 exactly; the
+    // MWR root of 176 - 100x - 50*sqrt(x) = 0 is x = 1.21 exactly (the
+    // quadratic in y = sqrt(x): 50y^2 - 25y - 88 = 0), so both metrics
+    // agree here by construction.
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;100;0\n"
+                  "R;2023-02-10;110;0\n"
+                  "R;2023-02-20;160;50\n"
+                  "R;2023-04-11;176;0")) == "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100"));
+
+    // Public-market equivalent: the same series with a benchmark close
+    // per day (flat 10, then 12 at the end = +20 %). Hand: 10 units at
+    // inception, 5 more with the deposit, 15 x 12 = 180 at the end.
+    // BTWR = the benchmark's price return 12/10 - 1 = 0.20, annualized
+    // 1.2^(365/100) - 1 = 0.9454; BMWR roots 180 - 100x - 50*sqrt(x) = 0
+    // at x = 1.2426 (the later 50 EUR earned the same 20 % in half the time).
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;100;0;10\n"
+                  "R;2023-02-10;110;0;10\n"
+                  "R;2023-02-20;160;50;10\n"
+                  "R;2023-04-11;176;0;12")) ==
+           "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100\n"
+           "BTWR;0.2000;0.9454;3;0\nBMWR;0.2426;1.2098;100"));
+    // A missing close ("-") carries the last one; none on the first day
+    // = no benchmark lines at all.
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;100;0;10\n"
+                  "R;2023-02-10;110;0;-\n"
+                  "R;2023-02-20;160;50;-\n"
+                  "R;2023-04-11;176;0;12")) ==
+           "TWR;0.2100;1.0052;3;0\nMWR;0.2100;1.0052;100\n"
+           "BTWR;0.2000;0.9454;3;0\nBMWR;0.2426;1.2098;100"));
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;100;0;-\n"
+                  "R;2023-04-11;121;0;12")) == "TWR;0.2100;1.0052;1;0\nMWR;INSUFFICIENT;100"));
+    // Taking out more than the benchmark position holds: negative, marked.
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;100;0;10\n"
+                  "R;2023-02-10;50;-60;5\n"
+                  "R;2023-04-01;55;0;5"))
+                   .find("\nBTWR;INSUFFICIENT;1;1;VALUATION\nBMWR;INSUFFICIENT;90;VALUATION") != std::string::npos));
+    // A malformed close drops the line like any other malformed field
+    // (the window then starts on the 2nd: 99 days, no benchmark lines).
+    const std::string droppedClose = rates(computeReturns(
+            "R;2023-01-01;100;100;abc\n"
+            "R;2023-01-02;100;0\n"
+            "R;2023-04-11;121;0"));
+    CHECK(droppedClose.rfind("TWR;0.2100;", 0) == 0);
+    CHECK(droppedClose.find("\nMWR;INSUFFICIENT;99") != std::string::npos);
+    CHECK(droppedClose.find("BTWR") == std::string::npos);
+
+    // Mid-hold withdrawal: +15 % price, a 15 EUR withdrawal, then a
+    // smaller drift. Hand: TWR = 1.15 * 1.0 * (224.0601/215) - 1
+    // = 0.1985 (four decimals); the MWR equation 224.0601 - 200x +
+    // 15*x^(1/3) = 0 was built to root at x ~= 1.2 (r ~= 0.2), which a
+    // withdrawal must pull ABOVE the TWR - the metrics diverge and each
+    // pins its own figure.
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;200;0\n"
+                  "R;2023-01-31;230;0\n"
+                  "R;2023-03-02;215;-15\n"
+                  "R;2023-04-01;224.0601;0")) == "TWR;0.1985;1.0838;3;0\nMWR;0.2000;1.0947;90"));
+
+    // Zero-CF drift: the all-zero flow stream -> the MWR line carries the
+    // marker (the IRR carries nothing beyond the TWR), while the TWR
+    // degrades to the price return: 54/50 - 1 = 0.08 exactly.
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;50;0\n"
+                  "R;2023-02-10;60;0\n"
+                  "R;2023-04-01;54;0")) == "TWR;0.0800;0.3663;2;0\nMWR;INSUFFICIENT;90"));
+
+    // Single deposit at inception (the deposit rides the inception
+    // value; V_0 already values it, so the post-start CF stream is
+    // empty): the MWR reduces to x = V_end/V_0 and MUST equal the TWR
+    // (121/100 - 1 = 0.21, the convergence the metric must show).
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;100;100\n"
+                  "R;2023-04-11;121;0")) == "TWR;0.2100;1.0052;1;0\nMWR;0.2100;1.0052;100"));
+
+    // Two-year annualization: +20 % per 365 days over exactly 730 days.
+    // Hand: absolute = 1.44 - 1 = 0.44, annualized = sqrt(1.44) - 1
+    // = 0.20 EXACTLY (the 365-geometric over 730 days is a square
+    // root); the all-zero CF stream keeps the MWR marked.
+    CHECK((rates(computeReturns(
+                  "R;2022-01-01;100;0\n"
+                  "R;2023-01-01;120;0\n"
+                  "R;2024-01-01;144;0")) == "TWR;0.4400;0.2000;2;0\nMWR;INSUFFICIENT;730"));
+
+    // Valuation guard, negative value: a day valued below zero is the
+    // partial-export signal (negative balances) - neither metric is
+    // backed, both carry the VALUATION reason; the counts stay honest
+    // (one computable period, two skipped).
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;-5;0\n"
+                  "R;2023-01-11;-2;0\n"
+                  "R;2023-01-31;30;37\n"
+                  "R;2023-03-22;45;0")) ==
+           "TWR;INSUFFICIENT;1;2;VALUATION\nMWR;INSUFFICIENT;80;VALUATION"));
+
+    // Valuation guard, unvalued share: no negative day, but two of the
+    // three periods start at V = 0 (> 25 %) - marked the same way.
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;0;0\n"
+                  "R;2023-01-11;0;0\n"
+                  "R;2023-01-21;100;100\n"
+                  "R;2023-03-22;110;0")) ==
+           "TWR;INSUFFICIENT;1;2;VALUATION\nMWR;INSUFFICIENT;80;VALUATION"));
+
+    // Exactly 25 % unvalued (one of four periods) is still numbered:
+    // TWR = 1.1 * 1.1 * 1.0 - 1 = 0.21 over 60 days; with V_0 = 0 the
+    // MWR solves 121 = 100 * x^(50/60), x = 1.21^1.2.
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;0;0\n"
+                  "R;2023-01-11;100;100\n"
+                  "R;2023-01-21;110;0\n"
+                  "R;2023-02-10;121;0\n"
+                  "R;2023-03-02;121;0")) == "TWR;0.2100;2.1887;3;1\nMWR;0.2570;3.0210;60"));
+
+    // Sub-30-day window: neither metric may emit a percentage (no
+    // silent, no unqualified figures) - both lines carry the marker,
+    // the counts stay honest (two computable periods, 20-day span).
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;100;0\n"
+                  "R;2023-01-11;110;10\n"
+                  "R;2023-01-21;130;0")) == "TWR;INSUFFICIENT;2;0\nMWR;INSUFFICIENT;20"));
+
+    // Malformed lines (foreign prefix, impossible calendar day 2023-02-
+    // 30, a short line, a non-numeric value) are skipped, not fatal: the
+    // metric runs over the three valid lines (span 96, TWR = 1.3 - 1
+    // = 0.30 exactly).
+    CHECK((rates(computeReturns(
+                  "R;2023-01-01;100;0\n"
+                  "not-a-metrics-line\n"
+                  "R;2023-02-30;105;0\n"
+                  "R;2023-01-05\n"
+                  "R;2023-01-06;abc;0\n"
+                  "R;2023-01-07;110;10\n"
+                  "R;2023-04-07;143;0")) == "TWR;0.3000;1.7116;2;0\nMWR;0.3019;1.7270;96"));
+
+    // Empty input has no honest number: the result is empty (the caller
+    // shows its own not-ready state), not a marker pair.
+    CHECK(computeReturns("").empty());
+
+    // One line is a zero-day window: the metrics are INSUFFICIENT with
+    // the honest zero counts (no period, no span).
+    CHECK((rates(computeReturns("R;2023-01-01;100;0")) ==
+            "TWR;INSUFFICIENT;0;0\nMWR;INSUFFICIENT;0"));
+
+    SECTION("portfolio-return metric: the window's profit in EUR (PNL)");
+    // Two-deposit drift: 176 - 100 - 50 = 26 EUR earned.
+    CHECK(computeReturns("R;2023-01-01;100;0\nR;2023-02-10;110;0\nR;2023-02-20;160;50\nR;2023-04-11;176;0")
+                  .find("\nPNL;26.00") != std::string::npos);
+    // Withdrawal: 224.0601 - 200 + 15 = 39.06; a short window still has one.
+    CHECK(computeReturns("R;2023-01-01;200;0\nR;2023-01-31;230;0\nR;2023-03-02;215;-15\nR;2023-04-01;224.0601;0")
+                  .find("\nPNL;39.06") != std::string::npos);
+    CHECK(computeReturns("R;2023-01-01;100;0\nR;2023-01-05;90;0").find("\nPNL;-10.00") != std::string::npos);
+    // The PNL sits between the portfolio's and the benchmark's lines.
+    CHECK(computeReturns("R;2023-01-01;100;0;10\nR;2023-04-11;121;0;12")
+                  .find("MWR;INSUFFICIENT;100\nPNL;21.00\nBTWR;") != std::string::npos);
+}
+
+void testUtf16Boundary() {
+    SECTION("JNI boundary: UTF-8 <-> UTF-16 keeps 4-byte characters intact");
+
+    // Plain ASCII, a 2-byte and a 3-byte character.
+    CHECK(utf16ToUtf8(utf8ToUtf16("Depot")) == "Depot");
+    CHECK(utf8ToUtf16("\xC3\xA4") == std::u16string(u"ä"));
+    CHECK(utf16ToUtf8(utf8ToUtf16("\xE2\x82\xAC 5")) == "\xE2\x82\xAC 5");
+
+    // U+1F680 (rocket): one 4-byte UTF-8 sequence = one surrogate pair.
+    const std::string rocket = "\xF0\x9F\x9A\x80";
+    const std::u16string pair = utf8ToUtf16(rocket);
+    CHECK(pair.size() == 2);
+    CHECK(pair[0] == 0xD83D && pair[1] == 0xDE80);
+    CHECK(utf16ToUtf8(pair) == rocket);
+
+    // A label as the app sends it: emoji next to the sheet escape rule.
+    const std::string label = "L;id-1;Car \xF0\x9F\x9A\x97;;loan;1000;0;2024-01-01;2025-01-01;10";
+    CHECK(utf16ToUtf8(utf8ToUtf16(label)) == label);
+
+    // Modified UTF-8 left in older saves (the surrogates as two 3-byte
+    // sequences) decodes to the same pair, so it re-encodes as standard.
+    const std::string cesu = "\xED\xA0\xBD\xED\xBA\x80";
+    CHECK(utf8ToUtf16(cesu) == pair);
+    CHECK(utf16ToUtf8(utf8ToUtf16(cesu)) == rocket);
+
+    // Modified UTF-8 NUL, malformed bytes and lone surrogates degrade
+    // without throwing.
+    CHECK(utf8ToUtf16(std::string("\xC0\x80", 2)) == std::u16string(1, u'\0'));
+    CHECK(utf8ToUtf16("a\xFFz") == std::u16string(u"a�z"));
+    CHECK(utf8ToUtf16("\xF0\x9F") == std::u16string(u"��"));
+    const char16_t lone[] = {u'x', 0xD83D, u'y'};
+    CHECK(utf16ToUtf8(lone, 3) == "x\xEF\xBF\xBDy");
+    CHECK(utf8ToUtf16("").empty());
+}
+
+void testDetectMode() {
+    SECTION("detectMode: the file content picks the parse mode");
+    CHECK(detectMode(loadFixture("blockpit_export.csv")) == Mode::BlockPit);
+    CHECK(detectMode(loadFixture("kraken_trades.csv")) == Mode::Kraken);
+    CHECK(detectMode(loadFixture("curve_card.csv")) == Mode::CurveCard);
+    // The shared Crypto.com header: the first data line decides.
+    CHECK(detectMode(loadFixture("cdc_crypto.csv")) == Mode::CDC);
+    CHECK(detectMode(loadFixture("cdc_card.csv")) == Mode::Card);
+
+    // BOM + CRLF on the header, blank lines before the first row.
+    const std::string bom = "\xEF\xBB\xBF";
+    CHECK(detectMode({bom + CDC_HEADER + "\r", "", "  ",
+                      "2023-05-10 08:00:00,Card purchase,EUR,-5,,,EUR,-5,-5.4,0,"}) == Mode::Card);
+    CHECK(detectMode({CDC_HEADER,
+                      cdcLine("2023-05-10 08:00:00", "BTC", "2.5", "100", "crypto_purchase")}) == Mode::CDC);
+    // Header only: the crypto default.
+    CHECK(detectMode({CDC_HEADER}) == Mode::CDC);
+    // Undecided: empty, blank, unknown header.
+    CHECK(detectMode({}) == -1);
+    CHECK(detectMode({"   "}) == -1);
+    CHECK(detectMode({"a,b,c", "1,2,3"}) == -1);
+}
+
+static SpendRow spendRow(const std::string &merchant, int y, int m, int d, double eur) {
+    SpendRow r;
+    r.merchant = merchant;
+    r.key = Spending::merchantKey(merchant);
+    r.year = y;
+    r.month = m;
+    r.epochDay = Spending::epochDay(y, m, d);
+    r.eur = eur;
+    return r;
+}
+
+void testCurveTwelveColumns() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("curve: the current export layout (Export Format .. Fees, header mapped by name)");
+    // The header exactly as a 2026 Curve export carries it (14 columns).
+    const std::vector<std::string> data = {
+            "Export Format,Date (YYYY-MM-DD as UTC),Time (HH:MM:SS as UTC),Merchant,"
+            "Txn Amount (Funding Card),Txn Currency (Funding Card),Txn Amount (Foreign Spend),"
+            "Txn Currency (Foreign Spend),Card Name,Card Last 4 Digits,Type,Category,Notes,Fees",
+            // Notes and Fees empty: both trailing fields are dropped by the split.
+            "v2,2026-04-01,09:30:00,BILLA,42.50,EUR,42.50,EUR,Curve Blue,1111,Approved,Groceries,,",
+            "v2,2026-04-02,18:05,Ristorante,125.00,EUR,118.00,USD,Curve Blue,1111,Approved,Eating Out,Dinner,0.00",
+            "v2,2026-04-03,10:00:00,Shop,10.00,EUR,10.00,EUR,Curve Blue,1111,Declined,Shopping,,",
+            // Too short for its trailing commas: a broken row.
+            "v2,2026-04-04,10:00:00,Shop,10.00,EUR",
+    };
+    CHECK(TransactionParser::detectMode(data) == static_cast<int>(Mode::CurveCard));
+    TransactionParser parser(data);
+    parser.parseFromCsv(Mode::CurveCard);
+    CHECK(parser.getFailedLines() == 1);
+    CHECK(parser.getTransactions().size() == 3);
+    const TransactionData second = parser.getTransactions()[1].getTransactionData();
+    CHECK(second.description == "Ristorante");
+    CHECK(second.transactionDate.tm_hour == 18 && second.transactionDate.tm_min == 5);
+    CHECK(second.notes == "Eating Out: Dinner");
+    CHECK(parser.getTransactions()[2].isExcludedFromTotals());
+    CHECK(initWithData(data, static_cast<int>(Mode::CurveCard), "tests.log", 0));
+    CHECK((coreQuery("SPEND;2026-04") == std::vector<std::string>{"CAT;GROCERIES;42.5;1", "CAT;DINING;125;1"}));
+}
+
+void testSpending() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("spending: merchant keys and the category table");
+    CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify ab");
+    CHECK(Spending::merchantKey("Refund: Billa 12") == "billa 12");
+    // Per-payment references do not split a merchant.
+    CHECK(Spending::merchantKey("PAYPAL *NETFLIX 1111111111") == "paypal netflix");
+    CHECK(Spending::merchantKey("AMZN Mktp DE*A1B2C3D4") == "amzn mktp de");
+    CHECK(Spending::merchantKey("BILLA DANKT #1234") == "billa dankt");
+    CHECK(Spending::merchantKey("A1 Telekom") == "a1 telekom");
+    CHECK(Spending::merchantKey("123456") == "123456");   // nothing left: the text stays
+    CHECK(Spending::displayMerchant("Crv*PAYPAL *Spotify AB 1111111111") == "PAYPAL Spotify AB");
+    // Card-text shapes with synthetic ids: reference suffixes, order ids, prefixes.
+    CHECK(Spending::displayMerchant("Spotify P4X7Q1Z8") == "Spotify");
+    CHECK(Spending::displayMerchant("Interspar dankt 1234567") == "Interspar dankt");
+    CHECK(Spending::displayMerchant("Ebay O*1-1234567-8") == "Ebay O");
+    CHECK(Spending::displayMerchant("Example Foods At Example_foods_") == "Example Foods At Example_foods_");
+    CHECK(Spending::displayMerchant("Sp Sample Foods Gmbh") == "Sample Foods Gmbh");
+    CHECK(Spending::merchantKey("Spotify P4X7Q1Z8") == Spending::merchantKey("Spotify P9K2M5R3"));
+    CHECK(Spending::categorize("Sp Fitnessland", "") == SpendCategory::Health);
+    CHECK(Spending::categorize("Interspar dankt 1234567", "") == SpendCategory::Groceries);
+    CHECK(Spending::categorize("Crv*SPOTIFY AB", "") == SpendCategory::Subscriptions);
+    CHECK(Spending::categorize("BP Tankstelle Wien", "") == SpendCategory::Transport);
+    CHECK(Spending::categorize("BPOST shop", "") == SpendCategory::Shopping);   // "bp" is a whole word only
+    CHECK(Spending::categorize("Amazon Prime*AB12", "") == SpendCategory::Subscriptions);
+    CHECK(Spending::categorize("AMAZON MKTP DE", "") == SpendCategory::Shopping);
+    CHECK(Spending::categorize("BILLA DANKT 1234", "") == SpendCategory::Groceries);
+    CHECK(Spending::categorize("Random Holding LLC", "") == SpendCategory::Other);
+    CHECK(Spending::categorize("Ristorante Milano", "Travel") == SpendCategory::Travel);   // the export wins
+    SpendCategory parsed;
+    CHECK(spendCategoryFromToken("DINING", parsed) && parsed == SpendCategory::Dining);
+    CHECK(!spendCategoryFromToken("dining", parsed));
+    int y, m, d;
+    Spending::civilFromEpochDay(Spending::epochDay(2024, 2, 29), y, m, d);
+    CHECK(y == 2024 && m == 2 && d == 29);
+    CHECK(Spending::epochDay(1970, 1, 1) == 0);
+
+    SECTION("spending: per category from the card fixtures (both sign conventions)");
+    CHECK(initWithData(loadFixture("curve_card.csv"), static_cast<int>(Mode::CurveCard), "tests.log", 0));
+    // REFUNDED / Declined rows are excluded; Curve books payments positive,
+    // in the funding EUR (the 118 USD lunch cost 125 EUR).
+    CHECK((coreQuery("SPEND;2026-03") == std::vector<std::string>{
+            "CAT;GROCERIES;57.75;2", "CAT;DINING;25;1", "CAT;SHOPPING;1234.56;1", "CAT;TRAVEL;125;1"}));
+    CHECK((coreQuery("MONTHS") == std::vector<std::string>{"2026-03"}));
+    CHECK(coreQuery("SPEND;2026-13").empty());
+    CHECK(coreQuery("NOPE").empty());
+    CHECK(coreQuery("CATEGORIES").size() == 11);
+
+    CHECK(initWithData(loadFixture("cdc_card.csv"), static_cast<int>(Mode::Card), "tests.log", 0));
+    CHECK((coreQuery("SPEND;2024-04") == std::vector<std::string>{
+            "CAT;GROCERIES;52;2", "CAT;DINING;15;1", "CAT;SUBSCRIPTIONS;5;1"}));
+
+    SECTION("spending: a merchant override re-files every view");
+    CHECK(sheetSet("CM;o1;Cafeteria;GROCERIES"));
+    CHECK((coreQuery("SPEND;2024-04") == std::vector<std::string>{
+            "CAT;GROCERIES;67;3", "CAT;SUBSCRIPTIONS;5;1"}));
+    const auto merchantsApril = coreQuery("MERCHANTS;2024-04");
+    CHECK(merchantsApril.size() == 4);
+    CHECK(merchantsApril[0] == "MER;Groceries;GROCERIES;42;1;0");
+    CHECK(std::find(merchantsApril.begin(), merchantsApril.end(),
+                    "MER;Cafeteria;GROCERIES;15;1;1") != merchantsApril.end());
+    // A second override for the same merchant replaces the first.
+    CHECK(sheetSet("CM;o2;CAFETERIA;HEALTH"));
+    CHECK(sheetList("CM").size() == 1);
+    CHECK(!sheetSet("CM;o3;Cafeteria;FOOD"));
+    CHECK(sheetDelete("CMo2"));
+    CHECK(coreQuery("SPEND;2024-04")[1] == "CAT;DINING;15;1");
+
+    SECTION("spending: recurring payments");
+    {
+        std::vector<SpendRow> rows;
+        for (int month = 1; month <= 5; ++month) rows.push_back(spendRow("NETFLIX.COM", 2026, month, 3, 12.99));
+        for (int week = 0; week < 4; ++week) rows.push_back(spendRow("Gym Club", 2026, 5, 1 + 7 * week, 9.90));
+        rows.push_back(spendRow("Random Shop", 2026, 1, 5, 20.0));
+        rows.push_back(spendRow("Random Shop", 2026, 3, 20, 80.0));
+        rows.push_back(spendRow("Random Shop", 2026, 4, 2, 15.0));
+        // Monthly with one odd amount among 4 (allowed), and a stale one.
+        for (int month = 1; month <= 4; ++month) {
+            rows.push_back(spendRow("Strom AG", 2026, month, 10, month == 2 ? 140.0 : 60.0));
+        }
+        for (int month = 1; month <= 3; ++month) rows.push_back(spendRow("Old Mag", 2025, month, 1, 5.0));
+        // A subscription whose text changes per payment: still one merchant.
+        rows.push_back(spendRow("PAYPAL *SPOTIFY 1111111", 2026, 3, 15, 10.99));
+        rows.push_back(spendRow("PAYPAL *SPOTIFY 2222222", 2026, 4, 15, 10.99));
+        rows.push_back(spendRow("PAYPAL *SPOTIFY 3333333", 2026, 5, 15, 10.99));
+        const long long today = Spending::epochDay(2026, 5, 25);
+        const auto rec = Spending::recurring(rows, {}, today);
+        // Judged where the data ends: half a year later the same rows still
+        // show their subscriptions (the export simply stops in May).
+        CHECK(Spending::recurring(rows, {}, Spending::epochDay(2026, 11, 30)).size() == 4);
+
+        // A delivery every ~6 weeks with changing baskets (the yfood shape,
+        // 11 payments): a DAYS rhythm with a variable amount.
+        std::vector<SpendRow> orders;
+        long long day = Spending::epochDay(2025, 1, 10);
+        const int gapsDays[] = {41, 43, 42, 40, 44, 42, 41, 43, 42, 42};
+        const double amounts[] = {59.9, 72.5, 59.9, 88.0, 64.2, 59.9, 99.0, 59.9, 92.3, 61.0, 70.4};
+        for (int i = 0; i < 11; ++i) {
+            int y, m, dd;
+            Spending::civilFromEpochDay(day, y, m, dd);
+            orders.push_back(spendRow("yfood.eu", y, m, dd, amounts[i]));
+            if (i < 10) day += gapsDays[i];
+        }
+        const auto deliveries = Spending::recurring(orders, {}, day + 5);
+        CHECK(deliveries.size() == 1);
+        CHECK(deliveries.size() == 1 && deliveries[0].find(";DAYS;") != std::string::npos &&
+              deliveries[0].substr(deliveries[0].size() - 5) == ";42;1");
+        // The varying basket shows its average (787 / 11), not the median 64.2.
+        CHECK(deliveries.size() == 1 && deliveries[0].find(";71.55;DAYS;") != std::string::npos);
+        // Month by month, gap months as 0, one category or all of them.
+        CHECK((Spending::history(rows, {}, false, SpendCategory::Subscriptions) == std::vector<std::string>{
+                "HIS;2025-01;0", "HIS;2025-02;0", "HIS;2025-03;0", "HIS;2025-04;0", "HIS;2025-05;0",
+                "HIS;2025-06;0", "HIS;2025-07;0", "HIS;2025-08;0", "HIS;2025-09;0", "HIS;2025-10;0",
+                "HIS;2025-11;0", "HIS;2025-12;0", "HIS;2026-01;12.99", "HIS;2026-02;12.99",
+                "HIS;2026-03;23.98", "HIS;2026-04;23.98", "HIS;2026-05;23.98"}));
+        const auto allMonths = Spending::history(rows, {}, true, SpendCategory::Other);
+        CHECK(allMonths.size() == 17);
+        CHECK(allMonths.front() == "HIS;2025-01;5");
+        CHECK(allMonths.back() == "HIS;2026-05;63.58");
+        CHECK(Spending::history({}, {}, true, SpendCategory::Other).empty());
+        CHECK(rec.size() == 4);
+        CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4;30;0");
+        CHECK(rec[1] == "REC;Gym Club;ENTERTAINMENT;9.9;WEEKLY;2026-05-22;2026-05-29;4;7;0");
+        CHECK(rec[2] == "REC;NETFLIX.COM;SUBSCRIPTIONS;12.99;MONTHLY;2026-05-03;2026-06-03;5;30;0");
+        CHECK(rec[3] == "REC;PAYPAL SPOTIFY;SUBSCRIPTIONS;10.99;MONTHLY;2026-05-15;2026-06-15;3;30;0");
+    }
+
+    SECTION("spending: budgets and their 80/100 % alerts (once per month and level)");
+    {
+        const std::tm today = SheetSerde::todayWallClock();
+        char stamp[40];
+        std::snprintf(stamp, sizeof(stamp), "%04d-%02d-01T09:00:00", today.tm_year + 1900, today.tm_mon + 1);
+        char month[24];
+        std::snprintf(month, sizeof(month), "%04d-%02d", today.tm_year + 1900, today.tm_mon + 1);
+        CHECK(sheetSet("BG;b1;GROCERIES;100"));
+        CHECK(!sheetSet("BG;b2;GROCERIES;0"));
+        CHECK(sheetSet(std::string("T;s1;") + stamp + ";SPEND;Billa;0;85;-"));
+        CHECK((coreQuery(std::string("BUDGETS;") + month) ==
+               std::vector<std::string>{"BUD;b1;GROCERIES;100;85;85"}));
+        CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;GROCERIES;80;85;100"}));
+        // The month in one go: spending vs the previous month, its
+        // categories, its budgets, and the crypto side.
+        const auto wrap = coreQuery(std::string("WRAPUP;") + month);
+        CHECK(!wrap.empty() && wrap[0].rfind("WSP;85;1;", 0) == 0);
+        CHECK(std::find(wrap.begin(), wrap.end(), "CAT;GROCERIES;85;1") != wrap.end());
+        CHECK(std::find(wrap.begin(), wrap.end(), "BUD;b1;GROCERIES;100;85;85") != wrap.end());
+        CHECK(std::find_if(wrap.begin(), wrap.end(),
+                           [](const std::string &l) { return l.rfind("WCR;", 0) == 0; }) != wrap.end());
+        CHECK(coreQuery("WRAPUP;2026-13").empty());
+        // The history ends with the category's budget; ALL carries none.
+        const auto groceries = coreQuery("HISTORY;GROCERIES");
+        CHECK(!groceries.empty() && groceries.back() == "LIM;100");
+        CHECK(groceries.size() >= 2 && groceries[groceries.size() - 2] == std::string("HIS;") + month + ";85");
+        const auto everything = coreQuery("HISTORY;ALL");
+        CHECK(!everything.empty() && everything.back().rfind("HIS;", 0) == 0);
+        CHECK(coreQuery("HISTORY;groceries").empty());
+        CHECK(alertCheck().empty());
+        CHECK(sheetSet(std::string("T;s2;") + stamp + ";SPEND;Spar;0;20;-"));
+        CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;GROCERIES;100;105;100"}));
+        CHECK(alertCheck().empty());
+        // The latch is saved with the sheet and survives a parse round trip.
+        const std::string text = DataHolder::GetInstance().getSheet().serialize(today);
+        CHECK(text.find(std::string("BX;b1;") + month + ";100") != std::string::npos);
+        BalanceSheet copy;
+        CHECK(copy.parse(text) == 0);
+        CHECK(copy.budgetLatch("b1", month) == 100);
+        CHECK(!sheetSet(std::string("BX;b1;") + month + ";80"));   // core-owned
+        // Deleting the budget drops its latch on the next pass.
+        CHECK(sheetDelete("Ts1"));
+        CHECK(sheetDelete("Ts2"));
+        CHECK(sheetDelete("BGb1"));
+        CHECK(alertCheck().empty());
+        CHECK(DataHolder::GetInstance().getSheet().serialize(today).find("BX;") == std::string::npos);
+    }
+}
+
+void testWatchlist() {
+    SECTION("watchlist: the W kind (validated upsert, delete, saved with the sheet)");
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("W;w1;BTC;2026-01-15"));
+    CHECK(sheet.setLine("W;w2;EUNL.DE;2026-02-01"));
+    CHECK(!sheet.setLine("W;w3;btc;2026-01-15"));         // lower case
+    CHECK(!sheet.setLine("W;w3;BTC;2026-02-30"));         // no such day
+    CHECK(!sheet.setLine("W;w3;BTC"));                    // short
+    CHECK(!sheet.setLine("W;w3;TOOLONGSYMBOL12345;2026-01-01"));
+    CHECK(sheet.setLine("W;w1;ETH;2026-03-01"));          // upsert by id
+    const std::tm now = SheetSerde::todayWallClock();
+    CHECK((sheet.listLines("W", now) == std::vector<std::string>{"W;w1;ETH;2026-03-01", "W;w2;EUNL.DE;2026-02-01"}));
+    BalanceSheet copy;
+    CHECK(copy.parse(sheet.serialize(now)) == 0);
+    CHECK(copy.getWatchlist().size() == 2 && copy.getWatchlist()[1].symbol == "EUNL.DE");
+    CHECK(sheet.deleteEntry("Ww1"));
+    CHECK(!sheet.deleteEntry("Ww1"));
+    CHECK(sheet.getWatchlist().size() == 1);
+}
+
+void testWrapUpCrypto() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("wrap-up: the crypto side of a month from the wallet ledgers");
+    CHECK(initWithData(loadFixture("cdc_crypto.csv"), static_cast<int>(Mode::CDC), "tests.log", 0));
+    const auto wrap = coreQuery("WRAPUP;2024-01");
+    // No card rows: zero spending. Purchases 231.03 + 12.37 + 99.41 (the
+    // three rewards are not money put in); BTC 0.0001 + 0.0003, CRO 420 +
+    // 3.51 + 282.30 - 38.90, ETH the reward.
+    CHECK(!wrap.empty() && wrap[0] == "WSP;0;0;0");
+    CHECK(wrap.size() == 5);
+    CHECK(wrap.size() == 5 && wrap[1].rfind("WCR;342.81;", 0) == 0 && wrap[1].substr(wrap[1].size() - 2) == ";3");
+    CHECK(wrap.size() == 5 && wrap[2] == "WMV;BTC;0.0004");
+    CHECK(wrap.size() == 5 && wrap[3] == "WMV;CRO;666.91");
+    CHECK(wrap.size() == 5 && wrap[4] == "WMV;ETH;0.0005");
+}
+
+void testLoadKeepsEachRowOnce() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("load: a row stored in two wallets is listed once, as parsed");
+    const std::string dir =
+            (std::filesystem::temp_directory_path() / "nf_tx_core_tests_once").string() + "/";
+    std::filesystem::remove_all(dir);
+    CHECK(initWithData(loadFixture("cdc_crypto.csv"), static_cast<int>(Mode::CDC), "tests.log", 0));
+    const size_t parsed = getTransactionsAsStrings().size();
+    CHECK(save(dir));
+    loadData(dir);
+    // The fixture parses 16 rows; 5 are kinds no wallet books (lockup,
+    // supercharger, earn program, platform deposit) - the state file
+    // keeps those - so all 16 come back, each ONCE (the withdrawal and
+    // the exchange sit in two wallets and used to come back twice).
+    CHECK(parsed == 16);
+    CHECK(getTransactionsAsStrings().size() == 16);
+    bool withdrawalNative = false;
+    for (const auto &tx: DataHolder::GetInstance().GetTransactionManager()->getTransactions()) {
+        if (tx.getTransactionType() == crypto_withdrawal) {
+            withdrawalNative = std::fabs(static_cast<double>(tx.getNativeAmount()) - 14.19) < 1e-9;
+        }
+    }
+    CHECK(withdrawalNative);
+    std::filesystem::remove_all(dir);
+}
+
+static const Wallet &liveWallet(const std::string &currency) {
+    return DataHolder::GetInstance().GetTransactionManager()->getWallets().at(currency);
+}
+
+void testManualEntry() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("manual: serde (the T line) + validation");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("T;m1;2024-03-01T10:30:00;BUY;BTC;0.5;40000;dca"));
+        CHECK(sheet.setLine("T;m2;2024-03-02T08:00:00;SPEND;Cafe;;Bar;0;4.5;-"));
+        CHECK(sheet.getManualTxs().size() == 2);
+        CHECK(sheet.getManualTxs()[1].symbol == "Cafe;Bar");
+        CHECK(sheet.getManualTxs()[1].amount == 4.5);   // SPEND: the EUR amount is the row
+        CHECK(sheet.getManualTxs()[1].note.empty());
+        CHECK(BalanceSheet::lineOf(sheet.getManualTxs()[0]) ==
+              "T;m1;2024-03-01T10:30:00;BUY;BTC;0.5;40000;dca");
+        CHECK(BalanceSheet::lineOf(sheet.getManualTxs()[1]) ==
+              "T;m2;2024-03-02T08:00:00;SPEND;Cafe;;Bar;4.5;4.5;-");
+
+        // Rejected: unknown type, zero crypto amount, zero SPEND EUR, a
+        // non-alphanumeric symbol, a bad time, a wrong field count.
+        CHECK(!sheet.setLine("T;b1;2024-03-01T10:30:00;SWAP;BTC;1;1;-"));
+        CHECK(!sheet.setLine("T;b2;2024-03-01T10:30:00;BUY;BTC;0;1;-"));
+        CHECK(!sheet.setLine("T;b3;2024-03-01T10:30:00;SPEND;Cafe;0;0;-"));
+        CHECK(!sheet.setLine("T;b4;2024-03-01T10:30:00;BUY;BT-C;1;1;-"));
+        CHECK(!sheet.setLine("T;b5;2024-02-30T10:30:00;BUY;BTC;1;1;-"));
+        CHECK(!sheet.setLine("T;b6;2024-03-01T10:30:00;BUY;BTC;1;1"));
+        CHECK(!sheet.setLine("T;b7;2024-03-01T10:30:00;BUY;BTC;1;-1;-"));
+        CHECK(sheet.getManualTxs().size() == 2);
+
+        // Upsert in place, delete by "T"+id, the save text round-trips.
+        CHECK(sheet.setLine("T;m1;2024-03-01T10:30:00;SELL;BTC;0.25;20000;-"));
+        CHECK(sheet.getManualTxs()[0].type == ManualType::Sell);
+        BalanceSheet copy;
+        CHECK(copy.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0);
+        CHECK(copy.getManualTxs().size() == 2);
+        CHECK(sheet.deleteEntry("Tm2"));
+        CHECK(!sheet.deleteEntry("Tm2"));
+        CHECK(sheet.listLines("T", SheetSerde::todayWallClock()).size() == 1);
+    }
+
+    SECTION("manual: rows mirror into the ledger; edit and delete restore the pre-state");
+    {
+        const int cdc = static_cast<int>(Mode::CDC);
+        CHECK(initWithData(APPEND_FILE_A, cdc, "tests.log", 0));
+        calculateBalances();
+        auto *tm = DataHolder::GetInstance().GetTransactionManager();
+        const auto preWallets = getWalletsAsStrings();
+        const size_t preTx = getTransactionsAsStrings().size();
+        const size_t preOut = tm->getOutWallets().size();
+
+        CHECK(sheetSet("T;m1;2023-06-01T12:00:00;BUY;BTC;0.5;40;dca"));
+        CHECK(getTransactionsAsStrings().size() == preTx + 1);
+        CHECK_NEAR(liveWallet("BTC").getBalance(), 1.5, 1e-12);
+        CHECK_NEAR(liveWallet("BTC").getMoneySpent(), 140.0, 1e-12);
+
+        // An edit replaces the row (never a second one).
+        CHECK(sheetSet("T;m1;2023-06-01T12:00:00;BUY;BTC;1;90;dca"));
+        CHECK(getTransactionsAsStrings().size() == preTx + 1);
+        CHECK_NEAR(liveWallet("BTC").getBalance(), 2.0, 1e-12);
+        CHECK_NEAR(liveWallet("BTC").getMoneySpent(), 190.0, 1e-12);
+
+        // Every crypto kind on ETH (pre: 2 ETH, 200 EUR).
+        CHECK(sheetSet("T;m2;2023-06-02T12:00:00;TRANSFER_OUT;ETH;0.5;100;-"));
+        CHECK(sheetSet("T;m3;2023-06-03T12:00:00;REWARD;ETH;0.1;20;-"));
+        CHECK(sheetSet("T;m4;2023-06-04T12:00:00;SELL;ETH;0.2;50;-"));
+        CHECK(sheetSet("T;m5;2023-06-05T12:00:00;TRANSFER_IN;SOL;3;0;-"));
+        CHECK_NEAR(liveWallet("ETH").getBalance(), 1.4, 1e-12);
+        // The reward's EUR value books like a CDC reward row (into spent).
+        CHECK_NEAR(liveWallet("ETH").getMoneySpent(), 170.0, 1e-12);
+        CHECK_NEAR(liveWallet("ETH").getBonusBalance(), 0.1, 1e-12);
+        CHECK_NEAR(liveWallet("SOL").getBalance(), 3.0, 1e-12);
+        CHECK(tm->getOutWallets().size() == preOut + 2);   // ETH + SOL outside sides
+        CHECK(getTransactionsAsStrings().size() == preTx + 5);
+        bool tagged = false;
+        for (const auto &tx: tm->getTransactions()) {
+            if (tx.getTransactionHash() == "manual:m4") tagged = true;
+        }
+        CHECK(tagged);
+
+        // SPEND goes to the card bucket.
+        CHECK(sheetSet("T;m6;2023-06-06T09:00:00;SPEND;Supermarket;0;12.5;-"));
+        CHECK(getCardTransactionsAsStrings().size() == 1);
+        CHECK_NEAR(std::fabs(getTotalMoneySpentCard()), 12.5, 1e-9);
+
+        // Deleting every manual entry restores the wallets byte for byte.
+        for (const char *id: {"Tm1", "Tm2", "Tm3", "Tm4", "Tm5", "Tm6"}) CHECK(sheetDelete(id));
+        CHECK(getTransactionsAsStrings().size() == preTx);
+        CHECK(getCardTransactionsAsStrings().empty());
+        CHECK(tm->getOutWallets().size() == preOut);
+        CHECK(getWalletsAsStrings() == preWallets);
+    }
+
+    SECTION("manual: rows survive a re-import and a save/load (never doubled)");
+    {
+        const int cdc = static_cast<int>(Mode::CDC);
+        CHECK(sheetSet("T;r1;2023-06-01T12:00:00;BUY;BTC;1;90;-"));
+        CHECK(initWithData(APPEND_FILE_A, cdc, "tests.log", 0));
+        const size_t withManual = getTransactionsAsStrings().size();
+        CHECK(withManual == APPEND_FILE_A.size());   // 2 file rows + 1 manual
+        CHECK_NEAR(liveWallet("BTC").getBalance(), 2.0, 1e-12);
+        CHECK(appendWithData(APPEND_FILE_B, cdc, "tests.log", 0));
+        CHECK(sheetList("T").size() == 1);
+
+        const std::string dir =
+                (std::filesystem::temp_directory_path() / "nf_tx_core_tests_manual").string() + "/";
+        std::filesystem::remove_all(dir);
+        const size_t beforeSave = getTransactionsAsStrings().size();
+        CHECK(save(dir));
+        loadData(dir);
+        CHECK(getTransactionsAsStrings().size() == beforeSave);
+        CHECK(sheetList("T").size() == 1);
+        CHECK(sheetDelete("Tr1"));
+        CHECK(getTransactionsAsStrings().size() == beforeSave - 1);
+        std::filesystem::remove_all(dir);
+    }
+
+    SECTION("manual: a manual-only user gets a live ledger");
+    {
+        DataHolder::GetInstance().SetTransactionManager(std::make_unique<TransactionManager>());
+        CHECK(!DataHolder::GetInstance().isInitialized());
+        CHECK(sheetSet("T;o1;2024-01-01T00:00:00;BUY;ADA;100;30;-"));
+        CHECK(DataHolder::GetInstance().isInitialized());
+        CHECK(getTransactionsAsStrings().size() == 1);
+        CHECK_NEAR(liveWallet("ADA").getBalance(), 100.0, 1e-12);
+        CHECK(sheetDelete("To1"));
+        CHECK(getTransactionsAsStrings().empty());
+    }
+}
+
+// A save carries no wallet ledgers: the load rebuilds them from each stored
+// row's apply path, and the rebuilt ledgers must equal what the live import
+// booked (else every per-wallet series is empty after a plain load).
