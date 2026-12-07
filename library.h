@@ -113,6 +113,10 @@ std::vector<std::string> getDailySeries();
 //! format.
 std::vector<std::string> getDailyWalletSeries();
 
+//! \brief Returns the coin movements booked without a cost, see
+//! TransactionManager::getUncostedLegs() for the line format.
+std::vector<std::string> getUncostedLegs();
+
 //! \brief Returns the money-spent series bucketed into fixed
 //! [windowSeconds] slots, optionally starting at [fromEpoch] (epoch
 //! seconds, 0 = unlimited); see TransactionManager::getSubDailySpentSeries()

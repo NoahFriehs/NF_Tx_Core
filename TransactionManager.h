@@ -233,6 +233,15 @@ public:
     std::vector<std::string> getDailyWalletSeries() const;
 
     //!
+    //! Coin movements the ledger booked WITHOUT a cost (deposits,
+    //! withdrawals, transfers: balance moved, spent and bonus did not), per
+    //! inner non-fiat wallet and day, netted, oldest first:
+    //!   "CURRENCY;YYYY-MM-DD;qty"   qty signed (in > 0, out < 0)
+    //! A consumer prices each line at that day's close to give the moved
+    //! coins a cost basis; the core has no historical prices for that.
+    std::vector<std::string> getUncostedLegs() const;
+
+    //!
     //! Money spent (the same inner-wallet accounting as getDailySeries)
     //! bucketed into fixed [windowSeconds] slots from the epoch (UTC): one
     //! line per slot that has activity, oldest first:

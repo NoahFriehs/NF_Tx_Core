@@ -247,6 +247,10 @@ std::vector<std::string> getDailyWalletSeries() {
     return DataHolder::GetInstance().GetTransactionManager()->getDailyWalletSeries();
 }
 
+std::vector<std::string> getUncostedLegs() {
+    return DataHolder::GetInstance().GetTransactionManager()->getUncostedLegs();
+}
+
 std::vector<std::string> getSubDailySpentSeries(int windowSeconds, long long fromEpoch) {
     return DataHolder::GetInstance().GetTransactionManager()
         ->getSubDailySpentSeries(windowSeconds, fromEpoch);
@@ -697,6 +701,18 @@ Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_getDailyWa
         return stringsToJArray(env, getDailyWalletSeries());
     } catch (const std::exception &e) {
         FileLog::e("library", "JNI getDailyWalletSeries failed: " + std::string(e.what()));
+        return nullptr;
+    }
+}
+
+extern "C"
+JNIEXPORT jobjectArray JNICALL
+Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_getUncostedLegs(
+        JNIEnv *env, jclass) {
+    try {
+        return stringsToJArray(env, getUncostedLegs());
+    } catch (const std::exception &e) {
+        FileLog::e("library", "JNI getUncostedLegs failed: " + std::string(e.what()));
         return nullptr;
     }
 }

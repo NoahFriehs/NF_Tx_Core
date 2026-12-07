@@ -950,6 +950,32 @@ void testSubDailyWalletSeriesEurScope() {
             "EUR;2023-03-05 06:00;-30.000000;0.000000"})));
 }
 
+void testUncostedLegs() {
+    SECTION("getUncostedLegs: coin movements booked without a cost, per wallet and day");
+    std::vector<std::string> data{
+            CDC_HEADER,
+            cdcLine("2023-04-01 12:34:56", "BTC", "1.0", "100", "crypto_purchase"),
+            cdcLine("2023-04-02 09:00:00", "ETH", "2.0", "50", "crypto_deposit"),
+            cdcLine("2023-04-03 08:00:00", "LUNA", "3.0", "5", "crypto_earn_interest_paid"),
+            cdcLine("2023-04-05 09:00:00", "BTC", "-0.5", "100", "crypto_withdrawal"),
+            cdcLine("2023-04-05 10:00:00", "BTC", "-0.25", "40", "crypto_withdrawal"),
+            cdcLine("2023-04-06 10:00:00", "ETH", "0.5", "20", "crypto_deposit"),
+            cdcLine("2023-04-06 11:00:00", "ETH", "-0.5", "20", "crypto_withdrawal"),
+            "2023-04-07 11:00:00,eur buy,EUR,-30,CRO,1.5,USD,30,30,viban_purchase,",
+    };
+    auto tm = buildTmFromCdcLines(data);
+    // The purchase, the reward and the EUR-funded buy carry a cost or are
+    // income; the deposits and withdrawals book a zero cost on the inner
+    // wallet. Same-day legs net; a day that nets to zero emits nothing.
+    CHECK((tm->getUncostedLegs() == std::vector<std::string>({
+            "ETH;2023-04-02;2.000000",
+            "BTC;2023-04-05;-0.750000",
+    })));
+    CHECK(buildTmFromCdcLines({CDC_HEADER,
+                               cdcLine("2023-04-01 12:34:56", "BTC", "1.0", "100", "crypto_purchase")})
+                  ->getUncostedLegs().empty());
+}
+
 void testDailyWalletSeriesEdges() {
     SECTION("getDailyWalletSeries edges: single day, same-day ties, zero-net day, no activity");
     // Single-day wallet: exactly one point, the inception-referenced value.

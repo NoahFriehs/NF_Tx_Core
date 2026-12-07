@@ -51,6 +51,7 @@ void testSubDailySeries();
 void testSubDailyOpeningLine();
 void testDailyWalletSeries();
 void testDailyWalletSeriesEdges();
+void testUncostedLegs();
 void testDailyWalletSeriesEurScope();
 void testSubDailyWalletSeriesEurScope();
 void testParseBudget();
@@ -130,6 +131,7 @@ int main() {
     testSubDailyOpeningLine();
     testDailyWalletSeries();
     testDailyWalletSeriesEdges();
+    testUncostedLegs();
     testDailyWalletSeriesEurScope();
     testSubDailyWalletSeriesEurScope();
     testParseBudget();

@@ -39,6 +39,7 @@ static void checkLedgersSurviveLoad(TransactionManager &tm, const char *name) {
     compare(tm.getCardWallets(), loaded.getCardWallets());
     CHECK(!loaded.getDailyWalletSeries().empty() || tm.getDailyWalletSeries().empty());
     CHECK(loaded.getDailyWalletSeries() == tm.getDailyWalletSeries());
+    CHECK(loaded.getUncostedLegs() == tm.getUncostedLegs());
     // Every distinct row of the bucket survives, also rows sharing an id.
     auto rowsOf = [](const std::vector<BaseTransaction> &bucket) {
         std::multiset<std::string> keys;

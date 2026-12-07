@@ -1,6 +1,7 @@
 // TransactionManager: the money-spent, daily and sub-daily series.
 
 #include <set>
+#include <cmath>
 #include <unordered_set>
 #include <stdexcept>
 #include <cstring>
@@ -241,6 +242,34 @@ std::vector<std::string> TransactionManager::getDailyWalletSeries() const {
             rows.push_back(cur + ";" + pair.first + ";"
                             + dailyValue(static_cast<double>(runningBalance[cur])) + ";"
                             + dailyValue(static_cast<double>(runningBonus[cur])));
+        }
+    }
+    return rows;
+}
+
+std::vector<std::string> TransactionManager::getUncostedLegs() const {
+    std::map<std::string, std::map<std::string, long double>> byDay; // day -> currency -> qty
+    for (const auto &entry: wallets) {
+        if (BaseTransaction::isFiatCurrency(entry.first)) continue; // cash is not invested
+        const std::vector<LedgerDelta> ledger = entry.second.getLedger();
+        const auto &txs = entry.second.getTransactions();
+        if (ledger.size() != txs.size()) continue; // buildWindowState logs this case
+        for (size_t i = 0; i < txs.size(); ++i) {
+            const auto &date = txs[i].getTransactionData().transactionDate;
+            if (date.tm_year <= 0) continue;
+            const LedgerDelta &delta = ledger[i];
+            if (delta.spent != 0.0L) continue;
+            const long double qty = delta.balance - delta.bonus; // a reward is income, not a move
+            if (qty == 0.0L) continue;
+            byDay[dayKey(date)][entry.first] += qty;
+        }
+    }
+    std::vector<std::string> rows;
+    for (const auto &day: byDay) {
+        for (const auto &leg: day.second) {
+            if (std::fabs(static_cast<double>(leg.second)) < 1e-12) continue; // netted out
+            rows.push_back(leg.first + ";" + day.first + ";"
+                           + dailyValue(static_cast<double>(leg.second)));
         }
     }
     return rows;
