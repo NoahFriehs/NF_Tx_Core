@@ -134,10 +134,15 @@ void TransactionManager::loadData(const std::string &dirPath) {
     if (hasTxData) {
         // One row can sit in two wallets (a transfer in the inner and the
         // outside wallet, an exchange in both currencies): the bucket keeps
-        // it once. The later copy wins - the outside wallets are stored
-        // after the inner ones, and their copy is the row as parsed (the
-        // inner copy of a transfer has its EUR value zeroed).
+        // it once: the copy most like the row as parsed. A copy in its own
+        // currency's wallet beats one booked into another wallet (a trade's
+        // fiat side), a copy with its to-side beats the stored legs that
+        // zero it (a swap's debit, a fee settled in a third token); among
+        // equals the later copy wins - the outside wallets are stored after
+        // the inner ones, and their copy is the row as parsed (the inner
+        // copy of a transfer has its EUR value zeroed).
         std::unordered_map<int, size_t> indexById;
+        std::unordered_map<int, int> scoreById;
         for (auto &walletStruct: walletStructVector) {
             Wallet wallet;
             wallet.setWalletData(walletStruct);
@@ -148,11 +153,16 @@ void TransactionManager::loadData(const std::string &dirPath) {
                         std::pair<std::string, Wallet>(walletStruct.currencyType, wallet));
 
             for (auto &tx: wallet.getTransactions()) {
+                const int score = (tx.getCurrencyType() == walletStruct.currencyType ? 2 : 0) +
+                                  (tx.getToAmount() > 0.0L ? 1 : 0);
                 auto [it, fresh] = indexById.emplace(tx.getTransactionId(), transactions.size());
+                int &held = scoreById[tx.getTransactionId()];
                 if (fresh) {
                     transactions.push_back(tx);
-                } else {
+                    held = score;
+                } else if (score >= held) {
                     transactions[it->second] = tx;
+                    held = score;
                 }
             }
         }

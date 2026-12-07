@@ -314,6 +314,19 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
     // here until a sale of more than the statement holds names the asset.
     std::vector<const TrStatement::Row *> privateOrders;
     std::map<std::string, double> held;
+    // An asset this statement buys is no private-market position: an
+    // oversale of it stays uncovered instead of consuming the orders.
+    std::set<std::string> boughtHere;
+    for (const auto &row: rows) {
+        TrStatement::Trade t;
+        if (row.hasTrade) t = row.trade;
+        else if (row.type != "Handel" || !TrStatement::parseTrade(row.description, t)) continue;
+        if (!t.buy) continue;
+        const std::string coin = TrStatement::cryptoSymbolOf(t.isin);
+        boughtHere.insert(coin.empty() ? t.isin : coin);
+    }
+    const std::string kOpeningKind = "Trade Republic Opening balance";
+    int openingId = -1;
     for (const auto &row: rows) {
         if (!csv && exportTo != 0 && dayOf(row.date) >= exportFrom && dayOf(row.date) <= exportTo) {
             ++covered;
@@ -336,6 +349,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
             getOrCreateWallet(wallets, "EUR").addTransaction(cash);
             transactions.push_back(cash);
             appendCryptoKeys_.insert(appendKeyOf(cash, restoredBase_));
+            if (kind == kOpeningKind) openingId = cash.getTransactionId();
             ++booked;
         }
 
@@ -370,9 +384,12 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         // the per-day quantity from the wallet ledger).
         const std::string crypto = TrStatement::cryptoSymbolOf(trade.isin);
         const std::string asset = crypto.empty() ? trade.isin : crypto;
-        if (!trade.buy && held[asset] + 1e-9 < trade.quantity && !privateOrders.empty()) {
+        if (!trade.buy && held[asset] + 1e-9 < trade.quantity && !privateOrders.empty() &&
+            boughtHere.count(asset) == 0) {
             // The sale names what the private-market orders bought: book
             // them as its buy, dated at the first order, at their summed cost.
+            FileLog::w("TransactionManager", "Trade Republic: " + std::to_string(privateOrders.size()) +
+                                             " private-market order(s) booked as the buy of " + trade.isin);
             double cost = 0;
             for (const auto *order: privateOrders) cost += std::fabs(order->amount);
             const double quantity = trade.quantity - std::max(0.0, held[asset]);
@@ -406,6 +423,38 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         transactions.push_back(tx);
         if (std::find(currencies.begin(), currencies.end(), asset) == currencies.end()) currencies.push_back(asset);
     }
+
+    // A statement's opening balance is the money held before it: only the
+    // earliest one is new money, every later one repeats the cash the
+    // statements before it already booked (in any import order).
+    auto isOpening = [&](const BaseTransaction &tx) {
+        return tagged(tx, kStatementTag) && tx.getTransactionTypeString() == kOpeningKind;
+    };
+    long firstRowDay = 0;
+    int keepId = -1;
+    long keepDay = 0;
+    for (const auto &tx: transactions) {
+        if (!tagged(tx, kStatementTag) && !tagged(tx, kExportTag)) continue;
+        const long d = dayOf(tx.getTransactionData().transactionDate);
+        if (isOpening(tx)) {
+            if (keepId < 0 || d < keepDay) {
+                keepId = tx.getTransactionId();
+                keepDay = d;
+            }
+        } else if (firstRowDay == 0 || d < firstRowDay) {
+            firstRowDay = d;
+        }
+    }
+    if (keepId >= 0 && firstRowDay != 0 && firstRowDay < keepDay) keepId = -1;
+    bool ownOpeningDropped = false;
+    removeTransactionsWhere(
+            [&](const BaseTransaction &tx) {
+                if (!isOpening(tx) || tx.getTransactionId() == keepId) return false;
+                if (tx.getTransactionId() == openingId) ownOpeningDropped = true;
+                return true;
+            },
+            "repeating an earlier Trade Republic statement's cash as an opening balance");
+    if (ownOpeningDropped) --booked;
 
     hasTxData = hasTxData || booked > 0;
     if (std::find(currencies.begin(), currencies.end(), "EUR") == currencies.end()) currencies.push_back("EUR");

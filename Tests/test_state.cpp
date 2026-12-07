@@ -39,6 +39,18 @@ static void checkLedgersSurviveLoad(TransactionManager &tm, const char *name) {
     compare(tm.getCardWallets(), loaded.getCardWallets());
     CHECK(!loaded.getDailyWalletSeries().empty() || tm.getDailyWalletSeries().empty());
     CHECK(loaded.getDailyWalletSeries() == tm.getDailyWalletSeries());
+    // Every distinct row of the bucket survives, also rows sharing an id.
+    auto rowsOf = [](const std::vector<BaseTransaction> &bucket) {
+        std::multiset<std::string> keys;
+        for (const auto &tx: bucket)
+            keys.insert(std::to_string(tx.getTransactionId()) + "|" + tx.getCurrencyType() + "|" +
+                        SheetSerde::formatDecimalSigned(static_cast<double>(tx.getAmount())) + "|" +
+                        tx.getTransactionTypeString());
+        return keys;
+    };
+    CHECK(rowsOf(loaded.getTransactions()) == rowsOf(tm.getTransactions()));
+    // The tax overview reads the bucket: a reload must not change it.
+    CHECK(Tax::compute(loaded.getTransactions(), "") == Tax::compute(tm.getTransactions(), ""));
     std::filesystem::remove_all(dir);
 }
 
@@ -538,6 +550,17 @@ void testOwnExportRestore() {
         checkExportRestores(*tm);
     }
 
+    SECTION("own export: a description spanning lines survives export -> restore -> export");
+    {
+        auto tm = buildTmFromCdcLines({
+                CDC_HEADER,
+                "2022-01-10 10:00:00,\"Buy\nsecond line\",BTC,0.1,,,EUR,3000,3000,crypto_purchase,",
+                "2022-01-11 10:00:00,Buy,ETH,1,,,EUR,2000,2000,crypto_purchase,",
+        });
+        CHECK(tm->getTransactions().size() == 2);
+        checkExportRestores(*tm);
+    }
+
     SECTION("own export: a file already inside a restore appends nothing");
     {
         auto lines = loadFixture("cdc_crypto.csv");
@@ -598,6 +621,19 @@ void testOwnExportRestore() {
         TransactionManager other;
         CHECK(other.restoreOwnExport({CDC_HEADER}, section) == 0);
         CHECK(!other.isReady());
+    }
+
+    SECTION("own export: a file that restores nothing keeps the current model");
+    {
+        auto &dh = DataHolder::GetInstance();
+        CHECK(initWithData(loadFixture("cdc_crypto.csv"), Mode::CDC, "tests.log", 0));
+        const size_t walletsBefore = dh.GetTransactionManager()->getWallets().size();
+        CHECK(walletsBefore > 0);
+        CHECK(!initWithData({CsvExport::kHeaderLine, CsvExport::kBalanceSheetMarker,
+                             "# exported 2026-04-01T12:00:00 by cdcsvparser"},
+                            Mode::OwnExport, "tests.log", 0));
+        CHECK(dh.GetTransactionManager()->getWallets().size() == walletsBefore);
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
     }
 
     SECTION("own export: the C surface restores, the sheet only into an empty sheet");
@@ -851,6 +887,11 @@ void testTaxOverview() {
         const auto noRate = Tax::compute(tm->getTransactions(), "FX;USD;2022-06-10;0.95");
         CHECK(hasLine(noRate, "TW;NOPRICE;USD;2022-01-10"));
         CHECK(!hasLine(noRate, "TW;NOPRICE;USD;2022-06-10"));
+        // A year valued with a missing price is flagged, complete ones are not.
+        CHECK(hasLine(noRate, "TW;INCOMPLETE;2022;1"));
+        CHECK(!hasLine(out, "TW;INCOMPLETE;2022;1"));
+        const auto noRates = Tax::compute(tm->getTransactions(), "");
+        CHECK(hasLine(noRates, "TW;INCOMPLETE;2022;2"));
     }
 
     SECTION("tax: transfer in at market value, a swap turns Alt into Neu with its cost (BlockPit)");
@@ -997,6 +1038,31 @@ void testTradeRepublicStatement() {
         CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 92.92, 1e-9);
     }
 
+    SECTION("trade republic: consecutive statements book only the earliest opening, in either order");
+    {
+        const auto q1 = loadFixture("tr_statement.txt");
+        const auto q2 = loadFixture("tr_statement_q2.txt");
+        for (const bool q1First: {true, false}) {
+            TransactionManager tm;
+            const size_t first = tm.importTradeRepublic(q1First ? q1 : q2);
+            const size_t second = tm.importTradeRepublic(q1First ? q2 : q1);
+            // q1: 11 rows + its opening; q2: 2 rows, its opening (q1's
+            // closing) is dropped - when q2 came first, by q1's import.
+            CHECK(first == (q1First ? 12u : 3u));
+            CHECK(second == (q1First ? 2u : 12u));
+            const auto &eur = tm.getWallets().at("EUR");
+            CHECK_NEAR(static_cast<double>(eur.getBalance()), 180.92, 1e-9);
+            CHECK_NEAR(static_cast<double>(eur.getMoneySpent()), 88.46 + 100.0 - 12.0, 1e-9);
+            size_t openings = 0;
+            for (const auto &tx: tm.getTransactions())
+                openings += tx.getTransactionTypeString() == "Trade Republic Opening balance";
+            CHECK(openings == 1);
+            CHECK(tm.importTradeRepublic(q2) == 0);
+            CHECK(tm.importTradeRepublic(q1) == 0);
+            CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 180.92, 1e-9);
+        }
+    }
+
     SECTION("spent by part: a currency subset's own spent, daily and per slot");
     {
         const auto lines = loadFixture("tr_statement.txt");
@@ -1048,6 +1114,19 @@ void testTradeRepublicStatement() {
         }
         CHECK(tm.importTradeRepublic(lines) == 0);
         CHECK_NEAR(static_cast<double>(tm.getWallets().at("LU3176111881").getBalance()), 0.0, 1e-12);
+    }
+
+    SECTION("trade republic: a private-market order never becomes the buy of an unrelated oversold stock");
+    {
+        TransactionManager tm;
+        CHECK(tm.importTradeRepublic(loadFixture("tr_private_unrelated.txt")) == 5);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 1030.0, 1e-9);
+        CHECK(tm.getWallets().count("LU1681043599") == 1);
+        if (tm.getWallets().count("LU1681043599") == 1) {
+            const auto &etf = tm.getWallets().at("LU1681043599");
+            CHECK(etf.getTransactions().size() == 2);   // the buy and the sale, nothing invented
+            CHECK_NEAR(static_cast<double>(etf.getBalance()), -1.0, 1e-12);
+        }
     }
 
     SECTION("trade republic: the C surface starts a model and adds onto one");

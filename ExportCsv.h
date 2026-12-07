@@ -27,7 +27,8 @@
 //                 that is not byte-stable between two exports)
 // Every line - including the last - ends with '\n'. The single escape
 // rule of the sheet serde (';' -> ';;') applies to every free-text
-// column (wallet, tx_kind, description).
+// column (wallet, tx_kind, description); a line break inside one of them
+// goes out as %0D / %0A (nothing else is percent-encoded in the head).
 //
 // v2 appends what each row did to its wallet (the wallet ledger:
 // balance_delta;bonus_delta;spent, shortest exact form), which makes the

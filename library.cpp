@@ -62,10 +62,16 @@ bool initWithData(const std::vector<std::string> &data, int mode,
         // into their wallets with the deltas they carry.
         auto restoredManager = std::make_unique<TransactionManager>();
         std::string sheetSection;
-        restoredManager->restoreOwnExport(data, sheetSection);
+        const size_t restored = restoredManager->restoreOwnExport(data, sheetSection);
         TransactionManager::setParseBudgetMs(0);
         if (!restoredManager->isReady()) {
             FileLog::e("library", "initWithData: not an export of this app");
+            return false;
+        }
+        // A file with no rows and no sheet lines would replace the model
+        // (and the next save) with nothing: keep the current one.
+        if (restored == 0 && sheetSection.empty()) {
+            FileLog::e("library", "initWithData: the export restores nothing, keeping the current model");
             return false;
         }
         dataHolder.SetTransactionManager(std::move(restoredManager));

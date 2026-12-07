@@ -61,7 +61,9 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 //!       withheld has no deemed distribution entered), NETSALE (year, count -
 //!       statement sales (hash "trs:") with a gain in a withholding year
 //!       without a broker tax row that day: the statement shows proceeds
-//!       after any tax withheld, the gain may be understated)
+//!       after any tax withheld, the gain may be understated), INCOMPLETE
+//!       (year, count - the year's figures value that many missing prices
+//!       (NOPRICE) at 0 €)
 //!   "TI;<ref>;<id,id,...>" the rows behind a figure, for the drill-down:
 //!       SELL:<year>, REWARD:<year> (crypto), SSELL:<year>, DIV:<year>,
 //!       INT:<year>, TAXPAID:<year> (securities / broker), SKIPPED:<kind>,

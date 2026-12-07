@@ -86,6 +86,32 @@ std::string decodeTail(const std::string &s) {
     return out;
 }
 
+//! A line break inside a head text column would split the row: it goes
+//! out as %0D / %0A. Only these two are encoded, so a '%' that files
+//! written before the encoding carry still reads back as itself.
+std::string encodeLineBreaks(const std::string &s) {
+    std::string out;
+    for (char c: s) {
+        if (c == '\n') out += "%0A";
+        else if (c == '\r') out += "%0D";
+        else out += c;
+    }
+    return out;
+}
+
+std::string decodeLineBreaks(const std::string &s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size() && s[i + 1] == '0' && (s[i + 2] == 'A' || s[i + 2] == 'D')) {
+            out += s[i + 2] == 'A' ? '\n' : '\r';
+            i += 2;
+            continue;
+        }
+        out += s[i];
+    }
+    return out;
+}
+
 //! The 12 v2 columns of one row.
 std::string headColumns(const TransactionData &d, const std::string &txKind,
                         const std::string &walletName, const char *kind, const LedgerDelta &delta) {
@@ -108,10 +134,10 @@ std::string headColumns(const TransactionData &d, const std::string &txKind,
     const std::string symbol =
             BaseTransaction::isFiatCurrency(d.currencyType) ? std::string() : d.currencyType;
 
-    return std::string(dateBuf) + ";" + timeBuf + ";" + SheetSerde::escapeField(walletName) + ";" +
-           kind + ";" + SheetSerde::escapeField(txKind) + ";" +
+    return std::string(dateBuf) + ";" + timeBuf + ";" + SheetSerde::escapeField(encodeLineBreaks(walletName)) + ";" +
+           kind + ";" + SheetSerde::escapeField(encodeLineBreaks(txKind)) + ";" +
            SheetSerde::formatDecimalSigned(static_cast<double>(d.amount)) + ";" + d.currencyType + ";" +
-           symbol + ";" + SheetSerde::escapeField(d.description) + ";" + formatExact(delta.balance) + ";" +
+           symbol + ";" + SheetSerde::escapeField(encodeLineBreaks(d.description)) + ";" + formatExact(delta.balance) + ";" +
            formatExact(delta.bonus) + ";" + formatExact(delta.spent);
 }
 
@@ -405,11 +431,11 @@ bool parseRow(const std::string &line, Row &out, bool withTail) {
     out.date.tm_hour = hh;
     out.date.tm_min = mm;
     out.date.tm_sec = ss;
-    out.wallet = joinUnescaped(t, 2, k);
+    out.wallet = decodeLineBreaks(joinUnescaped(t, 2, k));
     out.walletKind = t[k];
-    out.txKind = joinUnescaped(t, k + 1, m);
+    out.txKind = decodeLineBreaks(joinUnescaped(t, k + 1, m));
     out.currency = t[m + 1];
-    out.description = joinUnescaped(t, m + 3, n - 3);
+    out.description = decodeLineBreaks(joinUnescaped(t, m + 3, n - 3));
     return !out.wallet.empty();
 }
 
