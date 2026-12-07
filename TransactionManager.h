@@ -236,9 +236,11 @@ public:
     //! Coin movements the ledger booked WITHOUT a cost (deposits,
     //! withdrawals, transfers: balance moved, spent and bonus did not), per
     //! inner non-fiat wallet and day, netted, oldest first:
-    //!   "CURRENCY;YYYY-MM-DD;qty"   qty signed (in > 0, out < 0)
-    //! A consumer prices each line at that day's close to give the moved
-    //! coins a cost basis; the core has no historical prices for that.
+    //!   "CURRENCY;YYYY-MM-DD;unvaluedQty;eur"
+    //! [eur] = the export's own EUR value of the rows that carry one, signed
+    //! like the movement (in > 0, out < 0); [unvaluedQty] = the signed qty
+    //! of the rows without one, which a consumer prices at that day's close
+    //! (the core has no historical prices).
     std::vector<std::string> getUncostedLegs() const;
 
     //!

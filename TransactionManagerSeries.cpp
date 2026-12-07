@@ -248,7 +248,15 @@ std::vector<std::string> TransactionManager::getDailyWalletSeries() const {
 }
 
 std::vector<std::string> TransactionManager::getUncostedLegs() const {
-    std::map<std::string, std::map<std::string, long double>> byDay; // day -> currency -> qty
+    // The wallet keeps a deposit / withdrawal with its native zeroed (it is
+    // not money spent); the parsed row still has the export's EUR value.
+    std::map<std::pair<int, std::string>, long double> exportEur;
+    for (const auto &tx: transactions) {
+        exportEur.emplace(std::make_pair(tx.getTransactionId(), tx.getCurrencyType()),
+                          std::fabs(tx.getNativeAmount()));
+    }
+    struct Leg { long double unvalued = 0.0L; long double eur = 0.0L; };
+    std::map<std::string, std::map<std::string, Leg>> byDay; // day -> currency -> leg
     for (const auto &entry: wallets) {
         if (BaseTransaction::isFiatCurrency(entry.first)) continue; // cash is not invested
         const std::vector<LedgerDelta> ledger = entry.second.getLedger();
@@ -261,15 +269,23 @@ std::vector<std::string> TransactionManager::getUncostedLegs() const {
             if (delta.spent != 0.0L) continue;
             const long double qty = delta.balance - delta.bonus; // a reward is income, not a move
             if (qty == 0.0L) continue;
-            byDay[dayKey(date)][entry.first] += qty;
+            Leg &leg = byDay[dayKey(date)][entry.first];
+            const auto value = exportEur.find(std::make_pair(txs[i].getTransactionId(), entry.first));
+            if (value != exportEur.end() && value->second > 0.0L) {
+                leg.eur += qty < 0 ? -value->second : value->second;
+            } else {
+                leg.unvalued += qty;
+            }
         }
     }
     std::vector<std::string> rows;
     for (const auto &day: byDay) {
-        for (const auto &leg: day.second) {
-            if (std::fabs(static_cast<double>(leg.second)) < 1e-12) continue; // netted out
-            rows.push_back(leg.first + ";" + day.first + ";"
-                           + dailyValue(static_cast<double>(leg.second)));
+        for (const auto &[currency, leg]: day.second) {
+            if (std::fabs(static_cast<double>(leg.unvalued)) < 1e-12 &&
+                std::fabs(static_cast<double>(leg.eur)) < 1e-9) continue; // netted out
+            rows.push_back(currency + ";" + day.first + ";"
+                           + dailyValue(static_cast<double>(leg.unvalued)) + ";"
+                           + dailyValue(static_cast<double>(leg.eur)));
         }
     }
     return rows;

@@ -967,9 +967,19 @@ void testUncostedLegs() {
     // The purchase, the reward and the EUR-funded buy carry a cost or are
     // income; the deposits and withdrawals book a zero cost on the inner
     // wallet. Same-day legs net; a day that nets to zero emits nothing.
+    // Every CDC row carries its EUR value: the legs need no price (the
+    // qty without a value is 0). Signed like the qty.
     CHECK((tm->getUncostedLegs() == std::vector<std::string>({
-            "ETH;2023-04-02;2.000000",
-            "BTC;2023-04-05;-0.750000",
+            "ETH;2023-04-02;0.000000;50.000000",
+            "BTC;2023-04-05;0.000000;-140.000000",
+    })));
+    // A deposit without an EUR value: its qty is left for the app to price.
+    CHECK((buildTmFromCdcLines({CDC_HEADER,
+                                cdcLine("2023-04-02 09:00:00", "ETH", "2.0", "0", "crypto_deposit"),
+                                cdcLine("2023-04-03 09:00:00", "ETH", "1.0", "30", "crypto_deposit")})
+                   ->getUncostedLegs() == std::vector<std::string>({
+            "ETH;2023-04-02;2.000000;0.000000",
+            "ETH;2023-04-03;0.000000;30.000000",
     })));
     CHECK(buildTmFromCdcLines({CDC_HEADER,
                                cdcLine("2023-04-01 12:34:56", "BTC", "1.0", "100", "crypto_purchase")})
