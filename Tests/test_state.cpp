@@ -654,15 +654,16 @@ static bool hasLine(const std::vector<std::string> &lines, const std::string &li
 }
 
 // Securities and the broker's income / tax rows: KESt 27.5 % on realized
-// gains (moving average per ISIN), dividends and interest; withheld from
-// 2025 on, owed before; the drill-down lists name the rows.
+// gains (moving average per ISIN) and dividends, 25 % on interest; withheld
+// from 2025 on, owed before; the drill-down lists name the rows.
 void testTaxSecurities() {
     SECTION("tax: securities realized at the moving average, dividends, interest, withheld vs owed");
     {
         int nextId = 900000;
         auto row = [&nextId](const char *when, const char *currency, double amount, double native,
                              const char *kind, const std::string &to = "", double toAmount = 0,
-                             const std::string &hash = "", const std::string &notes = "EUR") {
+                             const std::string &hash = "", const std::string &notes = "EUR",
+                             const std::string &description = "") {
             TransactionStruct s;
             s.transactionId = nextId++;
             s.transactionDate = TimestampConverter::stringToTm(when);
@@ -675,6 +676,7 @@ void testTaxSecurities() {
             s.toAmount = toAmount;
             s.transactionHash = hash;
             s.notes = notes;
+            s.description = description;
             BaseTransaction tx;
             tx.setTransactionData(s);
             return tx;
@@ -687,12 +689,18 @@ void testTaxSecurities() {
                 // a manual sale: its note is no currency
                 row("2025-03-01 10:00:00", "IE00B4L5Y983", -5, -500, "crypto_purchase", "", 0, "manual:x", "Apple"),
                 row("2025-03-02 10:00:00", "EUR", -5.5, -5.5, "Trade Republic Steuern"),
-                // From 2025 the broker credits interest net of the KESt:
-                // 7.25 received = 10 gross, 2.75 withheld.
-                row("2025-04-01 10:00:00", "EUR", 7.25, 0, "Trade Republic Zinsen"),
+                // From 2025 the statement shows interest net of the 25 % KESt:
+                // 7.50 received = 10 gross, 2.50 withheld.
+                row("2025-04-01 10:00:00", "EUR", 7.5, 0, "Trade Republic Zinsen"),
                 // A debit typed "Ertrag" (TR's "Dividend equivalent"): the KESt
-                // on a fund's deemed distribution, tax paid - no dividend.
-                row("2025-05-01 10:00:00", "EUR", -1.5, 0, "Trade Republic Ertrag"),
+                // on a fund's deemed distribution - 2.75 tax = 10 deemed income,
+                // which also raises the fund's basis.
+                row("2025-05-01 10:00:00", "EUR", -2.75, 0, "Trade Republic Ertrag", "", 0, "", "EUR",
+                    "Dividend equivalent for ISIN IE00B4L5Y983"),
+                // A statement sale with a gain: its proceeds are net of the tax.
+                row("2025-06-01 10:00:00", "IE00B4L5Y983", -1, -150, "crypto_viban_exchange", "EUR", 150),
+                // A net dividend: 7.25 received = 10 gross at 27.5 %.
+                row("2025-07-01 10:00:00", "EUR", 7.25, 0, "Trade Republic Ertrag"),
         };
         CHECK(Tax::needs(rows).empty());   // all EUR: nothing to price
         const auto out = Tax::compute(rows, "");
@@ -700,20 +708,24 @@ void testTaxSecurities() {
             return std::find(out.begin(), out.end(), line) != out.end();
         };
         CHECK(has("TS;2024;100;0;20;0;120;33;0;OWED;1;0"));
-        CHECK(has("TS;2025;0;50;0;10;-40;0;9.75;WITHHELD;1;0"));
+        // kest = 27.5 % of (39 - 50 + 10 + 10) + 25 % of 10; withheld =
+        // 5.50 + 2.50 + 2.75 + 2.75.
+        CHECK(has("TS;2025;39;50;10;10;19;4.975;13.5;WITHHELD;2;10"));
+        CHECK(has("TSD;2025-06-01;IE00B4L5Y983;1;150;111;39"));
+        CHECK(has("TW;NETSALE;2025;1"));
         CHECK(has("TDF;2024;IE00B4L5Y983;-"));     // held at the end of 2024, nothing entered
         CHECK(has("TSD;2024-09-01;IE00B4L5Y983;5;650;550;100"));
         CHECK(has("TSD;2025-03-01;IE00B4L5Y983;5;500;550;-50"));
         CHECK(has("TW;DEEMED;2024;0"));            // a fund held over the end of 2024
         CHECK(!has("TW;DEEMED;2025;0"));           // the broker withholds from 2025
         CHECK(has("TI;SSELL:2024;900002"));
-        CHECK(has("TI;SSELL:2025;900004"));
+        CHECK(has("TI;SSELL:2025;900004,900008"));
         CHECK(has("TI;DIV:2024;900003"));
         // Tax paid: the tax row, the interest's withheld share, the
-        // deemed-distribution KESt.
-        CHECK(has("TI;TAXPAID:2025;900005,900006,900007"));
+        // deemed-distribution KESt, the dividend's withheld share.
+        CHECK(has("TI;TAXPAID:2025;900005,900006,900007,900009"));
         CHECK(has("TI;INT:2025;900006"));
-        for (const auto &l: out) CHECK(l.rfind("TI;DIV:2025;", 0) != 0);
+        CHECK(has("TI;DIV:2025;900009"));
         for (const auto &l: out) CHECK(l.rfind("TY;", 0) != 0);   // no crypto year
 
         // The fund's deemed distribution for 2024 entered: taxed in 2024,
@@ -729,9 +741,47 @@ void testTaxSecurities() {
         CHECK(hasD("TDF;2024;IE00B4L5Y983;30"));
         CHECK(!hasD("TW;DEEMED;2024;0"));
         CHECK(hasD("TSD;2025-03-01;IE00B4L5Y983;5;500;560;-60"));
-        CHECK(hasD("TS;2025;0;60;0;10;-50;0;9.75;WITHHELD;1;0"));
+        CHECK(hasD("TS;2025;37;60;10;10;7;2.5;13.5;WITHHELD;2;10"));
         // An entry for a fund not held at that year's end changes nothing.
         CHECK(Tax::compute(rows, "", deemed2023) == out);
+    }
+
+    SECTION("tax: the transaction export's gross income with its own tax rows");
+    {
+        int nextId = 910000;
+        auto row = [&nextId](const char *when, const char *currency, double amount, double native,
+                             const char *kind, const std::string &to = "", double toAmount = 0) {
+            TransactionStruct s;
+            s.transactionId = nextId++;
+            s.transactionDate = TimestampConverter::stringToTm(when);
+            s.currencyType = currency;
+            s.amount = amount;
+            s.nativeAmount = native;
+            s.transactionTypeString = kind;
+            s.transactionType = ttConverter(kind);
+            s.toCurrencyType = to;
+            s.toAmount = toAmount;
+            s.notes = "EUR";
+            BaseTransaction tx;
+            tx.setTransactionData(s);
+            return tx;
+        };
+        const std::vector<BaseTransaction> rows{
+                row("2025-01-10 10:00:00", "IE00BK5BQT80", 10, 1000, "crypto_purchase"),
+                row("2025-02-01 10:00:00", "EUR", 10, 0, "Trade Republic Zinsen (brutto)"),
+                row("2025-02-01 10:00:00", "EUR", -2.5, -2.5, "Trade Republic Steuern"),
+                row("2025-03-01 10:00:00", "EUR", 10, 0, "Trade Republic Ertrag (brutto)"),
+                row("2025-03-01 10:00:00", "EUR", -2.75, -2.75, "Trade Republic Steuern"),
+                row("2025-04-01 10:00:00", "IE00BK5BQT80", -5, -600, "crypto_viban_exchange", "EUR", 600),
+                row("2025-04-01 10:00:00", "EUR", -27.5, -27.5, "Trade Republic Steuern"),
+        };
+        const auto out = Tax::compute(rows, "");
+        auto has = [&out](const std::string &line) {
+            return std::find(out.begin(), out.end(), line) != out.end();
+        };
+        // Nothing grossed up a second time; what was withheld is the KESt.
+        CHECK(has("TS;2025;100;0;10;10;120;32.75;32.75;WITHHELD;1;0"));
+        for (const auto &l: out) CHECK(l.rfind("TW;NETSALE;", 0) != 0);
     }
 
     SECTION("tax: crypto rows name their figures for the drill-down");

@@ -15,6 +15,9 @@ namespace {
 // Neuvermögen begins on this day (KryptowährungsVO).
 constexpr long kNeuFromDay = 18687;   // 2021-03-01
 constexpr double kRate = 0.275;
+// Interest on bank deposits (the broker's cash account) is taxed at 25 %
+// and securities losses do not offset it.
+constexpr double kInterestRate = 0.25;
 // Trade Republic withholds the Austrian KESt from this year on.
 constexpr int kWithheldFromYear = 2025;
 
@@ -56,6 +59,13 @@ struct Event {
     double value = 0;
     std::string valueCur;
     std::string skipped;   // the row kind, for Kind::Skip
+    //! Broker income as the statement shows it: net of the withheld KESt
+    //! (the PDF) or gross with its own tax row (the transaction export).
+    bool net = false;
+    //! A broker tax row of its own ("Steuern"), not a deemed-distribution tax.
+    bool brokerTaxRow = false;
+    //! The KESt withheld on a fund's deemed distribution.
+    bool deemedTax = false;
 };
 
 bool isIsin(const std::string &c) {
@@ -141,10 +151,31 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
     // A debit typed "Ertrag" (TR's "Dividend equivalent") is the KESt the
     // broker withholds on a fund's deemed distribution - tax paid, not a
     // negative dividend.
-    if (broker == "Ertrag" && amount < 0) return {make(Kind::TaxPaid, "EUR", 0, -amount, "EUR")};
-    if (broker == "Ertrag") return {make(Kind::Dividend, "EUR", 0, amount, "EUR")};
-    if (broker == "Zinsen") return {make(Kind::Interest, "EUR", 0, amount, "EUR")};
-    if (broker == "Steuern") return {make(Kind::TaxPaid, "EUR", 0, -amount, "EUR")};
+    if (broker == "Ertrag" && amount < 0) {
+        // "Dividend equivalent for ISIN IE00...": the fund it was for.
+        static const std::regex isinIn("[A-Z]{2}[A-Z0-9]{9}[0-9]");
+        std::smatch m;
+        const std::string fund = std::regex_search(d.description, m, isinIn) ? m.str() : "EUR";
+        Event x = make(Kind::TaxPaid, fund, 0, -amount, "EUR");
+        x.deemedTax = true;
+        return {x};
+    }
+    // "(brutto)": the transaction export's gross income, its tax a row of its own.
+    if (broker == "Ertrag" || broker == "Ertrag (brutto)") {
+        Event x = make(Kind::Dividend, "EUR", 0, amount, "EUR");
+        x.net = broker == "Ertrag";
+        return {x};
+    }
+    if (broker == "Zinsen" || broker == "Zinsen (brutto)") {
+        Event x = make(Kind::Interest, "EUR", 0, amount, "EUR");
+        x.net = broker == "Zinsen";
+        return {x};
+    }
+    if (broker == "Steuern") {
+        Event x = make(Kind::TaxPaid, "EUR", 0, -amount, "EUR");
+        x.brokerTaxRow = true;
+        return {x};
+    }
 
     switch (tx.getTransactionType()) {
         case crypto_purchase:
@@ -290,7 +321,7 @@ struct Position {
     double qty = 0, cost = 0;
 };
 
-//! The securities side of a year (KESt 27.5 % on all of it).
+//! The securities side of a year (KESt 27.5 %, interest 25 %).
 struct SecYear {
     double gains = 0, losses = 0, dividends = 0, interest = 0, withheld = 0, deemed = 0;
     int disposals = 0;
@@ -372,6 +403,11 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     // that year and raises the fund's basis, so a later sale does not tax
     // it again; a fund without one flags the year.
     std::set<int> deemedYears;
+    // Sales with a gain in a withholding year, and the days a broker tax
+    // row was booked: a gain without one came from the statement, whose
+    // proceeds are already net of the tax.
+    std::vector<std::pair<int, long>> taxedSales;
+    std::set<long> taxRowDays;
     std::vector<std::string> deemedFunds;
     int lastYear = 0;
     auto closeYearsBefore = [&](int year) {
@@ -423,6 +459,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     if (e.qty - sold > 1e-9) uncovered[e.coin] += e.qty - sold;
                     const double gain = proceeds - basis;
                     if (gain >= 0) sy.gains += gain; else sy.losses += -gain;
+                    if (gain > 0.005 && year >= kWithheldFromYear) taxedSales.push_back({year, e.day});
                     ++sy.disposals;
                     secDisposals.push_back("TSD;" + day + ";" + e.coin + ";" + num(e.qty) + ";" + num(proceeds) +
                                            ";" + num(basis) + ";" + num(gain));
@@ -431,25 +468,31 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     break;
                 }
                 case Kind::Dividend:
-                    sy.dividends += e.value;
-                    note("DIV:" + y4, e.id);
-                    break;
-                case Kind::Interest:
-                    if (year >= kWithheldFromYear) {
-                        // The withholding broker credits interest NET of the
-                        // KESt (no tax row of its own): gross it up, the
+                case Kind::Interest: {
+                    const bool interest = e.kind == Kind::Interest;
+                    double gross = e.value;
+                    if (e.net && year >= kWithheldFromYear) {
+                        // The statement credits the income NET of the KESt
+                        // (no tax row of its own): gross it up, the
                         // difference is tax already paid.
-                        const double gross = e.value / (1.0 - kRate);
-                        sy.interest += gross;
+                        gross = e.value / (1.0 - (interest ? kInterestRate : kRate));
                         sy.withheld += gross - e.value;
                         note("TAXPAID:" + y4, e.id);
-                    } else {
-                        sy.interest += e.value;
                     }
-                    note("INT:" + y4, e.id);
+                    (interest ? sy.interest : sy.dividends) += gross;
+                    note((interest ? "INT:" : "DIV:") + y4, e.id);
                     break;
+                }
                 case Kind::TaxPaid:
                     sy.withheld += e.value;
+                    // The KESt withheld on a deemed distribution stands for
+                    // the distribution itself: count the income it taxed.
+                    if (e.deemedTax && year >= kWithheldFromYear) {
+                        sy.deemed += e.value / kRate;
+                        // Taxed now, so a later sale must not tax it again.
+                        if (p.qty > 1e-9) p.cost += e.value / kRate;
+                    }
+                    if (e.brokerTaxRow) taxRowDays.insert(e.day);
                     note("TAXPAID:" + y4, e.id);
                     break;
                 default:
@@ -558,15 +601,22 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     out.insert(out.end(), disposals.begin(), disposals.end());
     for (const auto &[year, sy]: secYears) {
         const double net = sy.gains - sy.losses + sy.dividends + sy.interest + sy.deemed;
+        const double taxed = sy.gains - sy.losses + sy.dividends + sy.deemed;
+        const double kest = std::max(0.0, taxed) * kRate + std::max(0.0, sy.interest) * kInterestRate;
         out.push_back("TS;" + std::to_string(year) + ";" + num(sy.gains) + ";" + num(sy.losses) + ";" +
                       num(sy.dividends) + ";" + num(sy.interest) + ";" + num(net) + ";" +
-                      num(std::max(0.0, net) * kRate) + ";" + num(sy.withheld) + ";" +
+                      num(kest) + ";" + num(sy.withheld) + ";" +
                       (year >= kWithheldFromYear ? "WITHHELD" : "OWED") + ";" + std::to_string(sy.disposals) + ";" +
                       num(sy.deemed));
     }
     out.insert(out.end(), secDisposals.begin(), secDisposals.end());
     out.insert(out.end(), deemedFunds.begin(), deemedFunds.end());
     for (const int year: deemedYears) out.push_back("TW;DEEMED;" + std::to_string(year) + ";0");
+    std::map<int, int> netSales;
+    for (const auto &[year, day]: taxedSales)
+        if (taxRowDays.count(day) == 0) ++netSales[year];
+    for (const auto &[year, count]: netSales)
+        out.push_back("TW;NETSALE;" + std::to_string(year) + ";" + std::to_string(count));
     for (const auto &[coin, qty]: uncovered) out.push_back("TW;UNCOVERED;" + coin + ";" + num(qty));
     for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);
     for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));
