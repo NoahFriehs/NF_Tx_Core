@@ -14,6 +14,7 @@
 #include "Wallet/WalletBalance.h"
 #include "Price/AssetValue.h"
 #include "Enums.h"
+#include "MappedCsv.h"
 
 class TransactionManager {
 public:
@@ -110,6 +111,13 @@ public:
     //! statement) or skipped (statement after export). Returns the rows
     //! booked.
     size_t importTradeRepublic(const std::vector<std::string> &lines);
+
+    //! Books a CSV read through a mapping profile (MappedCsv::parse) into
+    //! this manager, fresh or not: the cash leg into a wallet of its
+    //! currency (when the profile books cash), an asset leg into its coin /
+    //! ISIN wallet, a card payment also into the card part. A row already
+    //! booked by an earlier file is skipped. Returns the rows booked.
+    size_t importMapped(const std::vector<std::string> &lines, const MappedCsv::Profile &profile);
 
     size_t getFailedLines() const { return failedLines; }
 

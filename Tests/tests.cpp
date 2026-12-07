@@ -90,6 +90,7 @@ void testTaxSecurities();
 void testTradeRepublicStatement();
 void testTradeRepublicExport();
 void testFire();
+void testMappedCsv();
 
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
@@ -170,6 +171,7 @@ int main() {
     testTradeRepublicStatement();
     testTradeRepublicExport();
     testFire();
+    testMappedCsv();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

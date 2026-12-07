@@ -1,0 +1,335 @@
+// Core unit tests: the mapped CSV import (profiles, parsing, booking, the sheet store).
+
+#include "test_util.h"
+#include <algorithm>
+#include <sstream>
+#include "../MappedCsv.h"
+
+using MappedCsv::Kind;
+
+static MappedCsv::Profile brokerProfile() {
+    MappedCsv::Profile p;
+    p.id = "u-broker";
+    p.name = "Broker";
+    p.delimiter = ';';
+    p.decimal = ',';
+    p.dateFormat = "%d.%m.%Y";
+    p.columns = {{"date", "Datum"}, {"kind", "Typ"}, {"isin", "ISIN"}, {"name", "Bezeichnung"},
+                 {"quantity", "Stück"}, {"price", "Kurs"}, {"amount", "Betrag"}, {"fee", "Gebühr"},
+                 {"tax", "Steuer"}, {"currency", "Währung"}, {"id", "Referenz"}};
+    p.kinds = {{"Einzahlung", Kind::Deposit}, {"Kauf", Kind::Buy}, {"Verkauf", Kind::Sell},
+               {"Ausschüttung", Kind::Dividend}, {"Zinsen", Kind::Interest}, {"Steuer", Kind::Tax},
+               {"Gebühr", Kind::Fee}};
+    p.sign = MappedCsv::Sign::ByKind;
+    p.target = MappedCsv::Target::Securities;
+    p.signature = "datum;typ;isin;bezeichnung;stück;kurs;betrag;gebühr;steuer;währung;referenz";
+    return p;
+}
+
+static MappedCsv::Profile exchangeProfile() {
+    MappedCsv::Profile p;
+    p.id = "u-exchange";
+    p.name = "Exchange";
+    p.delimiter = ',';
+    p.decimal = '.';
+    p.columns = {{"date", "Date"}, {"kind", "Type"}, {"asset", "Asset"}, {"quantity", "Quantity"},
+                 {"amount", "EUR Amount"}, {"fee", "Fee"}, {"id", "TxID"}};
+    p.kinds = {{"Deposit", Kind::Deposit}, {"Buy", Kind::Buy}, {"Reward", Kind::Reward}, {"Sell", Kind::Sell},
+               {"Withdrawal", Kind::Withdrawal}, {"Send", Kind::TransferOut}};
+    p.sign = MappedCsv::Sign::AsIs;
+    p.target = MappedCsv::Target::Crypto;
+    return p;
+}
+
+static MappedCsv::Profile bankProfile() {
+    MappedCsv::Profile p;
+    p.id = "u-bank";
+    p.name = "Bank";
+    p.delimiter = ';';
+    p.decimal = ',';
+    p.dateFormat = "%d.%m.%Y";
+    p.headerRows = 2;
+    p.signature = "buchungsdatum;empfänger;verwendungszweck;betrag (eur)";
+    p.columns = {{"date", "Buchungsdatum"}, {"description", "Empfänger"}, {"amount", "Betrag (EUR)"}};
+    p.defaultKind = Kind::Card;
+    p.target = MappedCsv::Target::Card;
+    p.bookCash = false;
+    return p;
+}
+
+static void testMappedSerde() {
+    SECTION("mapped: profile line round trip, escapes, unknown keys, rejects");
+    MappedCsv::Profile p = brokerProfile();
+    p.name = "A;B|C=D%E";
+    p.extra["zz"] = "later;field";
+    const std::string line = MappedCsv::toLine(p);
+    CHECK(line.rfind("MP;u-broker;", 0) == 0);
+    // Exactly the three separators of the shape: every value is encoded.
+    CHECK(std::count(line.begin(), line.end(), ';') == 3);
+    MappedCsv::Profile back;
+    CHECK(MappedCsv::fromLine(line, back));
+    CHECK(back.name == "A;B|C=D%E");
+    CHECK(back.columns == p.columns);
+    CHECK(back.kinds.size() == p.kinds.size());
+    CHECK(back.extra.at("zz") == "later;field");
+    CHECK(back.delimiter == ';' && back.decimal == ',' && back.dateFormat == "%d.%m.%Y");
+    CHECK(back.sign == MappedCsv::Sign::ByKind && back.target == MappedCsv::Target::Securities);
+    CHECK(MappedCsv::toLine(back) == line);
+
+    MappedCsv::Profile tab;
+    tab.id = "t1";
+    tab.name = "Tab";
+    tab.delimiter = '\t';
+    tab.columns = {{"date", "When"}};
+    MappedCsv::Profile tabBack;
+    CHECK(MappedCsv::fromLine(MappedCsv::toLine(tab), tabBack) && tabBack.delimiter == '\t');
+
+    MappedCsv::Profile bad;
+    CHECK(!MappedCsv::fromLine("MP;u1;Name;d=,|kd=BUY", bad));                    // no date column
+    CHECK(!MappedCsv::fromLine("MP;u1;Name;c.date=D|k.x=NOPE", bad));             // unknown kind token
+    CHECK(!MappedCsv::fromLine("MP;bad id;Name;c.date=D", bad));                  // id charset
+    CHECK(!MappedCsv::fromLine("MP;u1;;c.date=D", bad));                          // empty name
+    CHECK(!MappedCsv::fromLine("MP;u1;Name", bad));                               // shape
+    CHECK(!MappedCsv::fromLine("MP;u1;Name;c.date=D|df=dd.mm", bad));             // date format
+    CHECK(MappedCsv::fromLine("MP;u1;Name;c.date=D", bad) && bad.target == MappedCsv::Target::Securities);
+}
+
+static void testMappedNumbersAndDates() {
+    SECTION("mapped: number and date parsing");
+    double v = 0;
+    CHECK(MappedCsv::parseNumber("1.234,56", 0, v) && std::fabs(v - 1234.56) < 1e-9);
+    CHECK(MappedCsv::parseNumber("1,234.56", 0, v) && std::fabs(v - 1234.56) < 1e-9);
+    CHECK(MappedCsv::parseNumber("12,50-", 0, v) && std::fabs(v + 12.5) < 1e-9);
+    CHECK(MappedCsv::parseNumber("(3.00)", 0, v) && std::fabs(v + 3.0) < 1e-9);
+    CHECK(MappedCsv::parseNumber("\xE2\x82\xAC 1 234,5", 0, v) && std::fabs(v - 1234.5) < 1e-9);
+    CHECK(MappedCsv::parseNumber("1.234.567", 0, v) && std::fabs(v - 1234567.0) < 1e-9);
+    CHECK(MappedCsv::parseNumber("-0.5 EUR", 0, v) && std::fabs(v + 0.5) < 1e-9);
+    CHECK(MappedCsv::parseNumber("1.234", ',', v) && std::fabs(v - 1234.0) < 1e-9);
+    CHECK(MappedCsv::parseNumber("1.234", '.', v) && std::fabs(v - 1.234) < 1e-12);
+    CHECK(!MappedCsv::parseNumber("abc", 0, v));
+    CHECK(!MappedCsv::parseNumber("1-2", 0, v));
+    CHECK(!MappedCsv::parseNumber("", 0, v));
+    CHECK(!MappedCsv::parseNumber("1,2,3", ',', v));
+
+    std::tm t{};
+    CHECK(MappedCsv::parseDate("29.02.2024 10:05", "auto", t) && t.tm_mday == 29 && t.tm_hour == 10 &&
+          t.tm_min == 5);
+    CHECK(!MappedCsv::parseDate("2025-02-29", "auto", t));
+    CHECK(MappedCsv::parseDate("2025-01-02T03:04:05.123Z", "auto", t) && t.tm_sec == 5 && t.tm_year == 125);
+    CHECK(MappedCsv::parseDate("12/31/2025", "%m/%d/%Y", t) && t.tm_mon == 11 && t.tm_mday == 31);
+    CHECK(!MappedCsv::parseDate("31/12/2025", "%m/%d/%Y", t));
+    CHECK(!MappedCsv::parseDate("", "auto", t));
+    CHECK(!MappedCsv::parseDate("2025-01-0", "%Y-%m-%d", t));
+}
+
+static void testMappedBroker() {
+    SECTION("mapped: broker export - trades, income with its tax, fees, a failed row");
+    const auto lines = loadFixture("mapped_broker.csv");
+    if (lines.empty()) return;
+    const MappedCsv::Profile p = brokerProfile();
+    const MappedCsv::Result r = MappedCsv::parse(lines, p);
+    CHECK(r.header == 0);
+    CHECK(r.rows.size() == 7);
+    CHECK(r.errors.size() == 1 && r.errors[0].line == 8 && r.errors[0].reason == "date");
+    // "Depotgebühr" holds "Gebühr"; "Verkauf" is not a "Kauf".
+    CHECK(r.rows[6].kind == Kind::Fee);
+    CHECK(r.rows[3].kind == Kind::Sell && std::fabs(r.rows[3].quantity + 4.0) < 1e-12);
+
+    TransactionManager tm;
+    CHECK(tm.importMapped(lines, p) == 7);
+    CHECK(tm.getFailedLines() == 1);
+    tm.calculateWalletBalances();
+    const auto &eur = tm.getWallets().at("EUR");
+    // 1000 - 801 + 12.50 - 3.44 + 349 + 2 - 0.55 - 5
+    CHECK_NEAR(static_cast<double>(eur.getBalance()), 553.51, 1e-9);
+    // Deposits, trades and fees move "spent"; income and tax do not.
+    CHECK_NEAR(static_cast<double>(eur.getMoneySpent()), 543.0, 1e-9);
+    const auto &etf = tm.getWallets().at("IE00B4L5Y983");
+    CHECK_NEAR(static_cast<double>(etf.getBalance()), 6.0, 1e-12);
+    CHECK_NEAR(static_cast<double>(etf.getMoneySpent()), 452.0, 1e-9);
+    size_t taxRows = 0;
+    for (const auto &tx: tm.getTransactions()) {
+        CHECK(tx.getTransactionHash().rfind("mp:u-broker:", 0) == 0);
+        if (tx.getTransactionHash() == "mp:u-broker:TAX:R3") ++taxRows;
+    }
+    CHECK(taxRows == 1);
+    const auto &rows = tm.getTransactions();
+    CHECK(std::any_of(rows.begin(), rows.end(), [](const BaseTransaction &tx) {
+        return tx.getTransactionTypeString() == "Broker Ausschüttung";
+    }));
+
+    // The same file again: every row is already booked.
+    CHECK(tm.importMapped(lines, p) == 0);
+    CHECK(tm.getDuplicateSkips() == 7);
+
+    // A restart keeps the rows and their tags.
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_mapped").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(tm.saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+    loaded.calculateWalletBalances();
+    CHECK(loaded.getTransactions().size() == tm.getTransactions().size());
+    CHECK_NEAR(static_cast<double>(loaded.getWallets().at("EUR").getBalance()), 553.51, 1e-9);
+    CHECK_NEAR(static_cast<double>(loaded.getWallets().at("IE00B4L5Y983").getBalance()), 6.0, 1e-12);
+    std::filesystem::remove_all(dir);
+}
+
+static void testMappedExchange() {
+    SECTION("mapped: exchange export - quoted cells, rewards, transfers, the sign as in the file");
+    const auto lines = loadFixture("mapped_exchange.csv");
+    if (lines.empty()) return;
+    const MappedCsv::Profile p = exchangeProfile();
+    TransactionManager tm;
+    CHECK(tm.importMapped(lines, p) == 6);
+    CHECK(tm.getFailedLines() == 0);
+    tm.calculateWalletBalances();
+    const auto &w = tm.getWallets();
+    CHECK_NEAR(static_cast<double>(w.at("EUR").getBalance()), 258.25, 1e-9);
+    CHECK_NEAR(static_cast<double>(w.at("EUR").getMoneySpent()), 258.25, 1e-9);
+    CHECK_NEAR(static_cast<double>(w.at("BTC").getBalance()), 0.003, 1e-12);
+    CHECK_NEAR(static_cast<double>(w.at("BTC").getMoneySpent()), 141.75, 1e-9);
+    CHECK_NEAR(static_cast<double>(w.at("ETH").getBalance()), 0.006, 1e-12);
+    CHECK_NEAR(static_cast<double>(w.at("ETH").getBonusBalance()), 0.01, 1e-12);
+    CHECK_NEAR(static_cast<double>(w.at("ETH").getMoneySpent()), 0.0, 1e-12);
+    const MappedCsv::Result r = MappedCsv::parse(lines, p);
+    CHECK(r.ignored == 1);
+    CHECK(r.rows[4].kind == Kind::Withdrawal && std::fabs(r.rows[4].cash + 100.0) < 1e-9);
+}
+
+static void testMappedBank() {
+    SECTION("mapped: bank file - title block, card target, a summary row fails");
+    const auto lines = loadFixture("mapped_bank.csv");
+    if (lines.empty()) return;
+    const MappedCsv::Profile p = bankProfile();
+    CHECK(MappedCsv::findHeader(lines, p, false) == 2);
+    TransactionManager tm;
+    CHECK(tm.importMapped(lines, p) == 3);
+    CHECK(tm.getFailedLines() == 1);
+    CHECK(tm.getWallets().empty());
+    tm.calculateWalletBalances();
+    CHECK(tm.getCardWallets().count("Bank") == 1);
+    CHECK_NEAR(static_cast<double>(tm.getCardWallets().at("Bank").getBalance()), -1242.96, 1e-9);
+    // (The quoted "Kartenzahlung; online" cell would shift the amount column if split.)
+
+    // A header that differs is no match for the detection, but an explicit import reads the fixed row.
+    std::vector<std::string> other = lines;
+    other[2] = "Datum;Empfänger;Zweck;Betrag";
+    CHECK(MappedCsv::findHeader(other, p, false) == -1);
+    CHECK(MappedCsv::findHeader(other, p, true) == 2);
+}
+
+static void testMappedPreview() {
+    SECTION("mapped: the preview lines");
+    const auto lines = loadFixture("mapped_broker.csv");
+    if (lines.empty()) return;
+    const auto out = previewMapped(lines, MappedCsv::toLine(brokerProfile()));
+    CHECK(!out.empty() && out.front() == "SIG;1");
+    CHECK(out.size() > 1 && out[1] == "HDR;" + MappedCsv::encode(brokerProfile().signature));
+    CHECK(out.back() == "SUM;7;1;0;1;2025-01-02;2025-05-05");
+    CHECK(std::count_if(out.begin(), out.end(), [](const std::string &l) { return l.rfind("ROW;", 0) == 0; }) == 7);
+    CHECK(std::find(out.begin(), out.end(), "ERR;8;date") != out.end());
+    CHECK(std::find(out.begin(), out.end(),
+                    "ROW;2025-01-03 00:00:00;BUY;IE00B4L5Y983;10;-800;1;0;EUR;iShares Core MSCI World") != out.end());
+    CHECK(previewMapped(lines, "MP;x") == std::vector<std::string>{"BAD"});
+    // Nothing to read: no header at the profile's row.
+    const auto empty = previewMapped({}, MappedCsv::toLine(brokerProfile()));
+    CHECK(empty.size() == 2 && empty[0] == "SIG;0" && empty[1] == "SUM;0;0;0;0;;");
+}
+
+static void testMappedFlatex() {
+    SECTION("mapped: the provisional flatex built-in, detected by its columns");
+    const auto lines = loadFixture("flatex_depot.csv");
+    if (lines.empty()) return;
+    CHECK(TransactionParser::detectMode(lines) == -1);
+    CHECK(detectMode(lines) == Mode::Custom);
+    const MappedCsv::Profile *flatex = MappedCsv::matchBuiltin(lines);
+    CHECK(flatex != nullptr && flatex->id == "flatex-depot" && !flatex->verified);
+    CHECK(mappedBuiltins().size() == MappedCsv::builtins().size());
+    // The known families keep their mode.
+    CHECK(detectMode(loadFixture("kraken_trades.csv")) == Mode::Kraken);
+    CHECK(detectMode({"a,b,c", "1,2,3"}) == -1);
+
+    // No profile line: the built-in found by the header books the file.
+    CHECK(initWithData(lines, Mode::Custom, "tests.log", 0));
+    TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
+    tm->calculateWalletBalances();
+    const auto &db = tm->getWallets().at("DE0005140008");
+    CHECK_NEAR(static_cast<double>(db.getBalance()), 15.0, 1e-12);
+    CHECK_NEAR(static_cast<double>(db.getMoneySpent()), 150.0, 1e-9);   // 20 x 10.50 - 5 x 12.00
+    CHECK(tm->getWallets().count("EUR") == 0);                            // no cash in the depot export
+    CHECK(tm->getWallets().count("IE00B4L5Y983") == 0);                   // accumulation: ignored
+    clearAll();
+}
+
+static void testMappedLibraryAndSheet() {
+    SECTION("mapped: library dispatch, append, the sheet store and the own export");
+    const auto broker = loadFixture("mapped_broker.csv");
+    const auto exchange = loadFixture("mapped_exchange.csv");
+    if (broker.empty() || exchange.empty()) return;
+    std::vector<std::string> data = {MappedCsv::toLine(brokerProfile())};
+    data.insert(data.end(), broker.begin(), broker.end());
+    CHECK(initWithData(data, Mode::Custom, "tests.log", 0));
+    std::vector<std::string> more = {MappedCsv::toLine(exchangeProfile())};
+    more.insert(more.end(), exchange.begin(), exchange.end());
+    CHECK(appendWithData(more, Mode::Custom, "tests.log", 0));
+    // The same file again appends nothing but is no failure.
+    CHECK(appendWithData(more, Mode::Custom, "tests.log", 0));
+    TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
+    tm->calculateWalletBalances();
+    CHECK_NEAR(static_cast<double>(tm->getWallets().at("EUR").getBalance()), 553.51 + 258.25, 1e-9);
+    CHECK(tm->getWallets().count("BTC") == 1 && tm->getWallets().count("IE00B4L5Y983") == 1);
+    // A malformed profile line and an unknown file fail clean.
+    CHECK(!appendWithData({"MP;broken", "a;b"}, Mode::Custom, "tests.log", 0));
+    CHECK(!appendWithData({"a,b,c", "1,2,3"}, Mode::Custom, "tests.log", 0));
+
+    // The profile store.
+    const std::string line = MappedCsv::toLine(bankProfile());
+    CHECK(sheetSet(line));
+    CHECK(sheetSet(MappedCsv::toLine(exchangeProfile())));
+    CHECK(!sheetSet("MP;u-x;Name;kd=BUY"));
+    auto listed = sheetList("MP");
+    CHECK(listed.size() == 2 && listed[0] == line);
+    MappedCsv::Profile renamed = bankProfile();
+    renamed.name = "Giro";
+    CHECK(sheetSet(MappedCsv::toLine(renamed)));          // upsert by id, the position kept
+    listed = sheetList("MP");
+    CHECK(listed.size() == 2 && listed[0] == MappedCsv::toLine(renamed));
+
+    // The own export carries the profiles; its restore brings them back.
+    const std::string file = exportCsv();
+    CHECK(file.find(MappedCsv::toLine(renamed)) != std::string::npos);
+    std::vector<std::string> exportLines;
+    {
+        std::istringstream in(file);
+        std::string l;
+        while (std::getline(in, l)) exportLines.push_back(l);
+    }
+    CHECK(sheetDelete("MPu-bank"));
+    CHECK(!sheetDelete("MPu-bank"));
+    CHECK(sheetList("MP").size() == 1);
+    // (A restore only fills an empty sheet.)
+    CHECK(sheetDelete("MPu-exchange"));
+    CHECK(sheetList("MP").empty());
+    CHECK(initWithData(exportLines, Mode::OwnExport, "tests.log", 0));
+    CHECK(sheetList("MP").size() == 2);
+    clearAll();
+
+    BalanceSheet sheet;
+    CHECK(sheet.setLine(MappedCsv::toLine(renamed)));
+    BalanceSheet copy;
+    CHECK(copy.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0);
+    CHECK(copy.listLines("MP", SheetSerde::todayWallClock()) == sheet.listLines("MP", SheetSerde::todayWallClock()));
+}
+
+void testMappedCsv() {
+    testMappedSerde();
+    testMappedNumbersAndDates();
+    testMappedBroker();
+    testMappedExchange();
+    testMappedBank();
+    testMappedPreview();
+    testMappedFlatex();
+    testMappedLibraryAndSheet();
+}

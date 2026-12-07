@@ -451,7 +451,8 @@ public:
     //! The watchlist line (kind "W"):
     //!   W;<id>;<symbol>;<added YYYY-MM-DD>
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S", "T", "CM", "BG" and "W" ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
+    //! "L", "A", "G", "AL", "S", "T", "CM", "BG", "W", "DD" and "MP" (a mapping
+    //! profile, MappedCsv::toLine) ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
     //! returns false.
@@ -557,6 +558,9 @@ private:
     std::vector<Budget> budgets_;
     std::vector<WatchItem> watchlist_;
     std::vector<DeemedDistribution> deemed_;
+    //! The user's mapping profiles (kind "MP"), stored as their normalized
+    //! lines (MappedCsv::toLine), id -> line in stored order.
+    std::vector<std::pair<std::string, std::string>> mappedProfiles_;
     FireSettings fire_;
     bool fireSet_ = false;
     std::map<std::string, int> budgetLatches_;

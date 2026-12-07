@@ -1,6 +1,7 @@
 // See BalanceSheet.h for the contract.
 
 #include "BalanceSheet.h"
+#include "MappedCsv.h"
 
 #include <algorithm>
 #include <cctype>
@@ -653,6 +654,22 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
+    if (kind == "MP") {
+        MappedCsv::Profile profile;
+        if (!MappedCsv::fromLine(line, profile)) {
+            FileLog::w("BalanceSheet", "setLine rejected a mapping profile line");
+            return false;
+        }
+        const std::string normalized = MappedCsv::toLine(profile);
+        auto it = std::find_if(mappedProfiles_.begin(), mappedProfiles_.end(),
+                               [&](const auto &p) { return p.first == profile.id; });
+        if (it != mappedProfiles_.end()) {
+            it->second = normalized;
+        } else {
+            mappedProfiles_.emplace_back(profile.id, normalized);
+        }
+        return true;
+    }
     if (kind == "W") {
         std::string id;
         WatchItem w;
@@ -713,6 +730,14 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
     }
     // The two-char kinds first ("CM", "BG", "DD"); no single-char kind
     // starts with 'C', 'B' or 'D'.
+    if (kindId.size() > 2 && kindId.compare(0, 2, "MP") == 0) {
+        const std::string pid = kindId.substr(2);
+        auto it = std::find_if(mappedProfiles_.begin(), mappedProfiles_.end(),
+                               [&](const auto &p) { return p.first == pid; });
+        if (it == mappedProfiles_.end()) return false;
+        mappedProfiles_.erase(it);
+        return true;
+    }
     if (kindId.size() > 2 && kindId.compare(0, 2, "DD") == 0) {
         const std::string did = kindId.substr(2);
         auto it = std::find_if(deemed_.begin(), deemed_.end(),
@@ -910,6 +935,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &w: watchlist_) lines.push_back(watchLine(w));
     } else if (kind == "DD") {
         for (const auto &d: deemed_) lines.push_back(deemedLine(d));
+    } else if (kind == "MP") {
+        for (const auto &p: mappedProfiles_) lines.push_back(p.second);
     } else if (kind == "T") {
         lines.reserve(manualTxs_.size());
         for (const auto &t: manualTxs_) lines.push_back(lineOf(t));
@@ -960,6 +987,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
         if (!text.empty()) text += '\n';
         text += deemedLine(d);
     }
+    for (const auto &p: mappedProfiles_) {
+        if (!text.empty()) text += '\n';
+        text += p.second;
+    }
     if (fireSet_) {
         if (!text.empty()) text += '\n';
         text += Fire::lineOf(fire_);
@@ -1007,6 +1038,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::map<std::string, int> nextBudgetLatches;
     std::vector<WatchItem> nextWatchlist;
     std::vector<DeemedDistribution> nextDeemed;
+    std::vector<std::pair<std::string, std::string>> nextProfiles;
     FireSettings nextFire;
     bool nextFireSet = false;
     if (!text.empty()) {
@@ -1088,6 +1120,15 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "MP") {
+                MappedCsv::Profile profile;
+                if (MappedCsv::fromLine(line, profile)) {
+                    nextProfiles.emplace_back(profile.id, MappedCsv::toLine(profile));
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "W") {
                 std::string id;
                 WatchItem w;
@@ -1149,6 +1190,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     budgetLatches_ = std::move(nextBudgetLatches);
     watchlist_ = std::move(nextWatchlist);
     deemed_ = std::move(nextDeemed);
+    mappedProfiles_ = std::move(nextProfiles);
     fire_ = nextFire;
     fireSet_ = nextFireSet;
     return rejected;

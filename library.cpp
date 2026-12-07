@@ -1,6 +1,7 @@
 #include "library.h"
 #include "FileLog.h"
 #include "DataHolder.h"
+#include "MappedCsv.h"
 #include "Price/StaticPrices.h"
 #include "ReturnMetrics.h"
 #include "TransactionParser.h"
@@ -43,6 +44,28 @@ bool init(const std::string &logFilePath, const std::string &loadDirPath) {
     return false;
 }
 
+// A mapped import carries its profile as the first line; without one the
+// built-in profiles are tried by the file's header.
+static bool mappedInput(const std::vector<std::string> &data, MappedCsv::Profile &profile,
+                        std::vector<std::string> &lines) {
+    if (!data.empty() && data[0].rfind("MP;", 0) == 0) {
+        if (!MappedCsv::fromLine(data[0], profile)) {
+            FileLog::e("library", "Mapped import: the profile line is malformed");
+            return false;
+        }
+        lines.assign(data.begin() + 1, data.end());
+        return true;
+    }
+    const MappedCsv::Profile *builtin = MappedCsv::matchBuiltin(data);
+    if (builtin == nullptr) {
+        FileLog::e("library", "Mapped import: no profile given and no built-in profile matches");
+        return false;
+    }
+    profile = *builtin;
+    lines = data;
+    return true;
+}
+
 bool initWithData(const std::vector<std::string> &data, int mode,
                   const std::string &logFilePath, long long parseBudgetMs) {
 
@@ -76,6 +99,21 @@ bool initWithData(const std::vector<std::string> &data, int mode,
         }
         dataHolder.SetTransactionManager(std::move(restoredManager));
         dataHolder.restoreSheetSection(sheetSection);
+        dataHolder.syncManual();
+        return dataHolder.isInitialized();
+    }
+
+    if (mode == Mode::Custom) {
+        MappedCsv::Profile profile;
+        std::vector<std::string> lines;
+        TransactionManager::setParseBudgetMs(0);
+        if (!mappedInput(data, profile, lines)) return false;
+        auto mappedManager = std::make_unique<TransactionManager>();
+        if (mappedManager->importMapped(lines, profile) == 0) {
+            FileLog::e("library", "initWithData: no readable rows for the mapping profile " + profile.id);
+            return false;
+        }
+        dataHolder.SetTransactionManager(std::move(mappedManager));
         dataHolder.syncManual();
         return dataHolder.isInitialized();
     }
@@ -150,6 +188,15 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
         // A restore replaces the whole state; it is never added on top.
         FileLog::e("library", "appendWithData: the app's own export can only start a model");
         return false;
+    }
+    if (mode == Mode::Custom) {
+        MappedCsv::Profile profile;
+        std::vector<std::string> lines;
+        if (!mappedInput(data, profile, lines)) return false;
+        const size_t booked = transactionManager->importMapped(lines, profile);
+        // A file whose rows were all booked by an earlier one is fine.
+        return booked > 0 || (transactionManager->getFailedLines() == 0 &&
+                              transactionManager->getDuplicateSkips() > 0);
     }
     if (mode == Mode::TradeRepublic) {
         const size_t booked = transactionManager->importTradeRepublic(data);
@@ -455,7 +502,22 @@ std::string computeReturns(const std::string &series) {
 }
 
 int detectMode(const std::vector<std::string> &lines) {
-    return TransactionParser::detectMode(lines);
+    const int mode = TransactionParser::detectMode(lines);
+    // The known families win over a built-in profile's header match.
+    if (mode < 0 && MappedCsv::matchBuiltin(lines) != nullptr) return Mode::Custom;
+    return mode;
+}
+
+std::vector<std::string> previewMapped(const std::vector<std::string> &lines, const std::string &profileLine) {
+    MappedCsv::Profile profile;
+    if (!MappedCsv::fromLine(profileLine, profile)) return {"BAD"};
+    return MappedCsv::preview(lines, profile, 20);
+}
+
+std::vector<std::string> mappedBuiltins() {
+    std::vector<std::string> out;
+    for (const auto &profile: MappedCsv::builtins()) out.push_back(MappedCsv::toLine(profile));
+    return out;
 }
 
 // The cut result is per-thread state on TransactionManager itself - no live
@@ -1142,6 +1204,34 @@ Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_computeRet
         return newJString(env, result);
     } catch (const std::exception &e) {
         FileLog::e("library", "JNI computeReturns failed: " + std::string(e.what()));
+        return nullptr;
+    }
+}
+
+extern "C"
+JNIEXPORT jobjectArray JNICALL
+Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_previewMapped(
+        JNIEnv *env, jclass, jobjectArray lines, jstring profile) {
+    try {
+        std::vector<std::string> head;
+        if (!jArrayToStrings(env, lines, head)) return nullptr;
+        ScopedUtfChars profileChars(env, profile);
+        if (!profileChars) return nullptr;
+        return stringsToJArray(env, previewMapped(head, profileChars.value()));
+    } catch (const std::exception &e) {
+        FileLog::e("library", "JNI previewMapped failed: " + std::string(e.what()));
+        return nullptr;
+    }
+}
+
+extern "C"
+JNIEXPORT jobjectArray JNICALL
+Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_mappedBuiltins(
+        JNIEnv *env, jclass) {
+    try {
+        return stringsToJArray(env, mappedBuiltins());
+    } catch (const std::exception &e) {
+        FileLog::e("library", "JNI mappedBuiltins failed: " + std::string(e.what()));
         return nullptr;
     }
 }

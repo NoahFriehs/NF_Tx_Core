@@ -18,6 +18,7 @@
 #include "BinaryUtil.h"
 #include "ExportCsv.h"
 #include "TradeRepublic.h"
+#include "MappedCsv.h"
 #include "Util/Util.h"
 #include <cmath>
 #include <cstdlib>
@@ -467,5 +468,163 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
                                              std::to_string(duplicates) + " already booked, " +
                                              std::to_string(covered) + " covered by the export, " +
                                              std::to_string(st.failed) + " unreadable");
+    return booked;
+}
+
+size_t TransactionManager::importMapped(const std::vector<std::string> &lines, const MappedCsv::Profile &profile) {
+    using MappedCsv::Kind;
+    std::lock_guard<std::mutex> lock(mutex);
+    const MappedCsv::Result parsed = MappedCsv::parse(lines, profile);
+    failedLines = parsed.errors.size();
+    if (parsed.header < 0) {
+        FileLog::e("TransactionManager", "Mapped import (" + profile.id + "): the header was not found");
+        return 0;
+    }
+
+    // Duplicates are rows an EARLIER file booked; identical rows inside
+    // this file are separate rows.
+    const auto beforeCrypto = appendCryptoKeys_;
+    const auto beforeCard = appendCardKeys_;
+    auto make = [](const std::tm &date, const std::string &currency, long double amount, long double spent,
+                   long double bonus, const std::string &kind, TransactionType type, const std::string &description,
+                   const std::string &hash, const std::string &native) {
+        TransactionStruct s;
+        s.transactionId = BaseTransaction::getTxIdCounter();
+        BaseTransaction::setTxIdCounter(s.transactionId + 1);
+        s.transactionDate = date;
+        s.currencyType = currency;
+        s.amount = amount;
+        s.nativeAmount = spent;
+        s.amountBonus = bonus;
+        s.transactionTypeString = kind;
+        s.transactionType = type;
+        s.description = description;
+        s.transactionHash = hash;
+        s.notes = native;
+        BaseTransaction tx;
+        tx.fromTransactionStruct(s);
+        return tx;
+    };
+    auto addCurrency = [this](const std::string &c) {
+        if (std::find(currencies.begin(), currencies.end(), c) == currencies.end()) currencies.push_back(c);
+    };
+
+    size_t booked = 0;
+    size_t duplicates = 0;
+    for (const auto &row: parsed.rows) {
+        const std::string token = MappedCsv::kindToken(row.kind);
+        // The kind token rides the hash: later passes (tax, income) read
+        // the row's kind without the profile.
+        const std::string hash = "mp:" + profile.id + ":" + token + (row.id.empty() ? "" : ":" + row.id);
+        const std::string kindText = profile.name + " " + (row.word.empty() ? token : row.word);
+        const bool earning = row.kind == Kind::Dividend || row.kind == Kind::Interest || row.kind == Kind::Tax;
+        bool rowBooked = false;
+
+        // The cash leg: the gross amount less what the row's fee and tax took.
+        if (profile.bookCash && row.kind != Kind::Reward && row.kind != Kind::TransferIn &&
+            row.kind != Kind::TransferOut) {
+            long double cash = row.cash;
+            if (row.kind == Kind::Buy) cash -= row.fee;
+            if (row.kind == Kind::Sell) cash -= row.fee + row.tax;
+            BaseTransaction tx = make(row.date, row.currency, cash, earning ? 0.0L : cash, 0.0L, kindText,
+                                      ttConverter(kindText), row.description, hash, row.currency);
+            if (beforeCrypto.count(appendKeyOf(tx, restoredBase_)) > 0) {
+                ++duplicates;
+                continue;
+            }
+            getOrCreateWallet(wallets, row.currency).addTransaction(tx);
+            transactions.push_back(tx);
+            appendCryptoKeys_.insert(appendKeyOf(tx, restoredBase_));
+            addCurrency(row.currency);
+            rowBooked = true;
+            // Tax withheld on income is its own row: the income stays gross.
+            if ((row.kind == Kind::Dividend || row.kind == Kind::Interest) && row.tax > 0.0) {
+                const std::string taxHash = "mp:" + profile.id + ":TAX" + (row.id.empty() ? "" : ":" + row.id);
+                const std::string taxKind = profile.name + " TAX";
+                BaseTransaction taxTx = make(row.date, row.currency, -row.tax, 0.0L, 0.0L, taxKind,
+                                             ttConverter(taxKind), row.description, taxHash, row.currency);
+                getOrCreateWallet(wallets, row.currency).addTransaction(taxTx);
+                transactions.push_back(taxTx);
+                appendCryptoKeys_.insert(appendKeyOf(taxTx, restoredBase_));
+            }
+        }
+
+        if (row.kind == Kind::Card || profile.target == MappedCsv::Target::Card) {
+            BaseTransaction card = make(row.date, row.currency, row.cash, row.cash, 0.0L, profile.name, STRING,
+                                        row.description, hash, row.currency);
+            if (beforeCard.count(appendKeyOf(card, restoredBase_)) > 0) {
+                if (rowBooked) ++booked;
+                else ++duplicates;
+                continue;
+            }
+            getOrCreateWallet(cardWallets, profile.name).addTransaction(card);
+            cardTransactions.push_back(card);
+            appendCardKeys_.insert(appendKeyOf(card, restoredBase_));
+            hasCardTxData = true;
+            if (std::find(cardTxTypes.begin(), cardTxTypes.end(), profile.name) == cardTxTypes.end())
+                cardTxTypes.push_back(profile.name);
+            ++booked;
+            continue;
+        }
+
+        if (row.asset.empty() || row.quantity == 0.0) {
+            if (rowBooked) ++booked;
+            continue;
+        }
+        // The asset leg costs what the cash leg paid (a buy) or returned (a
+        // sale), so a trade moves no money spent overall.
+        BaseTransaction tx;
+        switch (row.kind) {
+            case Kind::Buy:
+                tx = make(row.date, row.asset, row.quantity, std::fabs(row.cash) + row.fee, 0.0L,
+                          "crypto_purchase", crypto_purchase, row.description, hash, "EUR");
+                break;
+            case Kind::Sell: {
+                const long double proceeds = std::fabs(row.cash) - row.fee - row.tax;
+                tx = make(row.date, row.asset, row.quantity, -proceeds, 0.0L, "crypto_viban_exchange",
+                          crypto_viban_exchange, row.description, hash, "EUR");
+                TransactionStruct s = tx.getTransactionStruct();
+                s.toCurrencyType = "EUR";
+                s.toAmount = proceeds;
+                tx.fromTransactionStruct(s);
+                break;
+            }
+            case Kind::Reward:
+                tx = make(row.date, row.asset, row.quantity, 0.0L, row.quantity, "admin_wallet_credited",
+                          admin_wallet_credited, row.description, hash, "EUR");
+                break;
+            case Kind::TransferIn:
+                tx = make(row.date, row.asset, row.quantity, 0.0L, 0.0L, "crypto_deposit", crypto_deposit,
+                          row.description, hash, "EUR");
+                break;
+            case Kind::TransferOut:
+                tx = make(row.date, row.asset, row.quantity, 0.0L, 0.0L, "crypto_withdrawal", crypto_withdrawal,
+                          row.description, hash, "EUR");
+                break;
+            default:
+                if (rowBooked) ++booked;
+                continue;
+        }
+        if (!rowBooked) {
+            // A position leg without a cash row: its own duplicate key.
+            if (beforeCrypto.count(appendKeyOf(tx, restoredBase_)) > 0) {
+                ++duplicates;
+                continue;
+            }
+            appendCryptoKeys_.insert(appendKeyOf(tx, restoredBase_));
+        }
+        getOrCreateWallet(wallets, row.asset).addTransaction(tx);
+        transactions.push_back(tx);
+        addCurrency(row.asset);
+        ++booked;
+    }
+
+    hasTxData = hasTxData || !transactions.empty();
+    appendedDuplicateSkips_ += duplicates;
+    isReadyFlag = true;
+    FileLog::i("TransactionManager", "Mapped import (" + profile.id + "): " + std::to_string(booked) +
+                                             " row(s) booked, " + std::to_string(duplicates) + " already booked, " +
+                                             std::to_string(parsed.ignored) + " ignored, " +
+                                             std::to_string(parsed.errors.size()) + " unreadable");
     return booked;
 }

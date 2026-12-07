@@ -1,0 +1,9 @@
+Datum;Typ;ISIN;Bezeichnung;Stück;Kurs;Betrag;Gebühr;Steuer;Währung;Referenz
+02.01.2025;Einzahlung;;;;;1.000,00;;;EUR;R1
+03.01.2025;Kauf;IE00B4L5Y983;iShares Core MSCI World;10;80,00;800,00;1,00;;EUR;R2
+15.03.2025;Ausschüttung;IE00B4L5Y983;iShares Core MSCI World;;;12,50;;3,44;EUR;R3
+01.04.2025;Verkauf;IE00B4L5Y983;iShares Core MSCI World;4;90,00;360,00;1,00;10,00;EUR;R4
+30.04.2025;Zinsen;;;;;2,00;;;EUR;R5
+30.04.2025;Steuer;;;;;0,55;;;EUR;R6
+xx.05.2025;Kauf;;;;;;;;EUR;R7
+05.05.2025;Depotgebühr;;;;;5,00;;;EUR;R8

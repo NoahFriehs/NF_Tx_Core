@@ -238,6 +238,15 @@ int detectMode(const std::vector<std::string> &lines);
 //! for an unknown query or no live core.
 std::vector<std::string> coreQuery(const std::string &query);
 
+//! The mapping screen's preview of [lines] read through the profile line
+//! [profileLine] (MappedCsv::preview: SIG / ROW / ERR / SUM lines); {"BAD"}
+//! for a malformed profile. Stateless - callable from any thread; not in
+//! the tester's dlsym set (the app calls it through its JNI pair).
+std::vector<std::string> previewMapped(const std::vector<std::string> &lines, const std::string &profileLine);
+
+//! The built-in mapping profiles as profile lines (MP;...). Stateless.
+std::vector<std::string> mappedBuiltins();
+
 }
 
 #endif //NF_TX_CORE_LIBRARY_H

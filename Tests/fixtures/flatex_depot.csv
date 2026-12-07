@@ -1,0 +1,4 @@
+Nummer;Buchtag;Valuta;ISIN;Bezeichnung;Nominal;Kurs;Buchungsinformationen
+1;10.01.2025;12.01.2025;DE0005140008;Deutsche Bank AG;20;10,50;ORDER Kauf Deutsche Bank AG
+2;20.02.2025;22.02.2025;DE0005140008;Deutsche Bank AG;-5;12,00;ORDER Verkauf Deutsche Bank AG
+3;31.12.2025;31.12.2025;IE00B4L5Y983;iShares Core MSCI World;0;0;Thesaurierung

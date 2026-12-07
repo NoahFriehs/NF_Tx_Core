@@ -19,6 +19,7 @@ set(NF_TX_CORE_SOURCES
         ExportCsv.cpp
         FileLog.cpp
         Fire.cpp
+        MappedCsv.cpp
         Price/AssetValue.cpp
         Price/Cache.cpp
         Price/PriceCache.cpp
@@ -61,6 +62,7 @@ if(NF_TX_CORE_BUILD_TESTS)
             Tests/test_import.cpp
             Tests/test_spending.cpp
             Tests/test_state.cpp
+            Tests/test_mapped.cpp
             library.cpp)
     target_link_libraries(NF_Tx_Core_Tests PRIVATE NF_Tx_Core_core)
     target_compile_definitions(NF_Tx_Core_Tests PRIVATE
