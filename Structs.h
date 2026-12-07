@@ -7,9 +7,13 @@
 #include <sstream>
 #include <memory>
 #include "Enums.h"
+// Third-party header: its warnings are not ours to fix.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 #include "XML/rapidxml.hpp"
 #include "XML/rapidxml_print.hpp"
 #include "XML/rapidxml_utils.hpp"
+#pragma GCC diagnostic pop
 #include "Wallet/WalletStruct.h"
 
 struct TransactionData {

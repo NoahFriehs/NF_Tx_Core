@@ -36,7 +36,7 @@ public:
     static int getWalletIdCounter();
 
     //! Add a transaction to the wallet
-    bool addTransaction(BaseTransaction &transaction, bool overrideTTS = false);
+    bool addTransaction(BaseTransaction &transaction);
 
     //! Add a transaction to the wallet to withdraw
     bool withdraw(BaseTransaction &transaction);

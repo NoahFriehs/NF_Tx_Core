@@ -3,6 +3,12 @@ project(NF_Tx_Core)
 
 set(CMAKE_CXX_STANDARD 20)
 
+# Our own sources build warning-clean; the third-party XML header is fenced
+# off at its include site.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra)
+endif()
+
 # The static core library is also linked into the shared library
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 

@@ -922,7 +922,7 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
     return false;
 }
 
-std::string BalanceSheet::liabilityLine(const Liability &l, const std::tm &asOf) {
+std::string BalanceSheet::liabilityLine(const Liability &l) {
     std::string line = "L;";
     line += l.id;
     line += ';';
@@ -945,14 +945,14 @@ std::string BalanceSheet::liabilityLine(const Liability &l, const std::tm &asOf)
 }
 
 std::string BalanceSheet::lineOf(const Liability &l, const std::tm &asOf) {
-    std::string line = liabilityLine(l, asOf);
+    std::string line = liabilityLine(l);
     line += ";bal;";
     line += SheetSerde::formatDecimal(l.balanceAsOf(asOf));
     return line;
 }
 
 std::string BalanceSheet::lineOf(const Liability &l) {
-    return liabilityLine(l, SheetSerde::todayWallClock());
+    return liabilityLine(l);
 }
 
 std::string BalanceSheet::assetLine(const Asset &a) {

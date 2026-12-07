@@ -333,10 +333,6 @@ void BaseTransaction::setTransactionData(const TransactionStruct &txStruct) {
     notes = txStruct.notes;
 }
 
-void BaseTransaction::setTransactionTypeString(const std::string &transactionTypeStringToSet) {
-    //BaseTransaction::transactionTypeString = transactionTypeStringToSet;
-}
-
 void BaseTransaction::parseKraken(const std::string &txString) {
     //"txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers"
     //"T67CDX-SB6EI-XIRITS","O3VT22-PENXL-5BRYNG","XXBTZEUR","2023-06-19 13:34:05.4856","buy","limit",24300.00000,49.99992,0.13000,0.00205761,0.00000,"initiated","LUBMNQ-ZAVX6-IGKZMJ,LWLY4J-OZSCV-P4RHND"

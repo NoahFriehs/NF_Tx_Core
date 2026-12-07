@@ -109,6 +109,10 @@ void TransactionParser::parseFromCsv(Mode mode) {
         case Default:
             parseCDC();
             break;
+        case OwnExport:
+        case TradeRepublic:
+            // Imported through their own restore / statement paths, never parsed here.
+            break;
     }
 
 }

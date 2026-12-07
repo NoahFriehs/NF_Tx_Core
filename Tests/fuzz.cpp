@@ -3,9 +3,10 @@
 // OSS-Fuzz-style mutation fuzzing for manual/local use (intentionally NOT a
 // ctest entry - no CI surface). Build in a sanitizer tree and run:
 //
-//   cmake -B build -DCMAKE_BUILD_TYPE=Debug \
-//     -DCMAKE_CXX_FLAGS="-g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+//   cmake -B build -DCMAKE_BUILD_TYPE=Debug
+//     -DCMAKE_CXX_FLAGS="-g -fsanitize=address,undefined -fno-omit-frame-pointer"
 //     -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+//   (one command)
 //   ./build/NF_Tx_Core_Fuzz [seed] [iterations]
 //
 // Each iteration mutates one fixture (truncation, single-byte flips, random

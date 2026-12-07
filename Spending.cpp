@@ -390,7 +390,7 @@ std::vector<std::string> history(const std::vector<SpendRow> &rows,
     }
     std::vector<std::string> lines;
     for (int index = first; index <= last; ++index) {
-        char ym[8];
+        char ym[24];
         std::snprintf(ym, sizeof(ym), "%04d-%02d", index / 12, index % 12 + 1);
         const auto it = sums.find(index);
         lines.push_back(std::string("HIS;") + ym + ";" + money(it == sums.end() ? 0.0 : it->second));

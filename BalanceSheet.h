@@ -501,7 +501,7 @@ private:
     //! ONE net-worth formula the snapshot and the goal pass share.
     double netWorth(double trackedAssetsEur, const std::tm &asOf) const;
     //! The current liability as a line (the public single-entry form).
-    static std::string liabilityLine(const Liability &l, const std::tm &asOf);
+    static std::string liabilityLine(const Liability &l);
     //! The current asset as a line (the single-entry form).
     static std::string assetLine(const Asset &a);
     //! Parse + validate one liability (the single source of truth; shared

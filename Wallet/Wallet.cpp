@@ -36,9 +36,8 @@ void Wallet::setIsOutWallet(bool isOut) {
     isOutsideWallet = isOut;
 }
 
-bool Wallet::addTransaction(BaseTransaction &transaction, bool overrideTTS) {
+bool Wallet::addTransaction(BaseTransaction &transaction) {
     transaction.setWalletId(walletId);
-    if (overrideTTS) transaction.setTransactionTypeString(currencyType);
     transactions.push_back(transaction);
     if (transaction.isExcludedFromTotals()) {
         // Excluded row (Curve REFUNDED / Declined parity): it stays in the

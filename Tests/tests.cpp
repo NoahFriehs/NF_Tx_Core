@@ -4367,7 +4367,7 @@ static void testCsvExport() {
         auto &dh = DataHolder::GetInstance();
         // Sanitize the holder's sheet (the earlier tests leave it in
         // their own states): every entry of every active kind goes.
-        for (const std::string &kind: {"L", "A", "G"}) {
+        for (const std::string kind: {"L", "A", "G"}) {
             for (const auto &line: dh.sheetList(kind)) {
                 const size_t semi = line.find(';');
                 CHECK(semi != std::string::npos);
@@ -4824,9 +4824,9 @@ static void testSpending() {
     SECTION("spending: budgets and their 80/100 % alerts (once per month and level)");
     {
         const std::tm today = SheetSerde::todayWallClock();
-        char stamp[24];
+        char stamp[40];
         std::snprintf(stamp, sizeof(stamp), "%04d-%02d-01T09:00:00", today.tm_year + 1900, today.tm_mon + 1);
-        char month[8];
+        char month[24];
         std::snprintf(month, sizeof(month), "%04d-%02d", today.tm_year + 1900, today.tm_mon + 1);
         CHECK(sheetSet("BG;b1;GROCERIES;100"));
         CHECK(!sheetSet("BG;b2;GROCERIES;0"));
@@ -5669,7 +5669,7 @@ static void testOwnExportRestore() {
         auto &dh = DataHolder::GetInstance();
         dh.SetTransactionManager(std::make_unique<TransactionManager>());
         auto clearSheet = [&dh]() {
-            for (const std::string &kind: {"L", "A", "G", "AL", "T", "CM", "BG", "W", "DD"}) {
+            for (const std::string kind: {"L", "A", "G", "AL", "T", "CM", "BG", "W", "DD"}) {
                 for (std::string line: dh.sheetList(kind)) {
                     if (line.rfind(kind + ";", 0) == 0) line.erase(0, kind.size() + 1);
                     dh.sheetDelete(kind + line.substr(0, line.find(';')));

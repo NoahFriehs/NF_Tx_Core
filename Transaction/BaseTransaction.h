@@ -136,7 +136,6 @@ public:
     void setTransactionData(const TransactionStruct &txStruct);
 
     //! Set the transaction type String
-    void setTransactionTypeString(const std::string &transactionTypeStringToSet);
 
 private:
     int transactionId{};

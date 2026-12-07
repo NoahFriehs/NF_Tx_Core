@@ -176,12 +176,12 @@ void TransactionManager::addCardTransactionsToWallets(size_t begin, size_t count
         auto &tx = cardTransactions[i];
         std::string tt = tx.getTransactionTypeString();
         if (tt == "EUR -> EUR") {
-            getOrCreateWallet(cardWallets, "EUR -> EUR").addTransaction(tx, true);
+            getOrCreateWallet(cardWallets, "EUR -> EUR").addTransaction(tx);
             continue;
         }
         auto *wallet = getNonStrictWallet(tt);
         if (wallet == nullptr) continue;
-        wallet->addTransaction(tx, true);
+        wallet->addTransaction(tx);
     }
 }
 
@@ -219,7 +219,7 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
         switch (tx.getTransactionType()) {
             case dust_conversion_credited:
             case crypto_purchase:
-                wallet->addTransaction(tx, false);
+                wallet->addTransaction(tx);
                 break;
             case supercharger_deposit:
             case crypto_earn_program_created:
@@ -237,11 +237,11 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
             case admin_wallet_credited:
             case crypto_wallet_swap_credited:
                 tx.setAmountToAmountBonus();
-                wallet->addTransaction(tx, false);
+                wallet->addTransaction(tx);
                 break;
             case crypto_wallet_swap_debited:
                 tx.setAmountToAmountBonus();
-                wallet->addTransaction(tx, false);
+                wallet->addTransaction(tx);
                 break;
             case viban_purchase:
                 vibianPurchase(tx);
@@ -255,7 +255,7 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                 // spent series agree with the wallet scalar.
                 BaseTransaction innerTx = tx;
                 innerTx.setNativeAmount(0.0L);
-                wallet->addTransaction(innerTx, false);
+                wallet->addTransaction(innerTx);
                 getOrCreateWallet(outWallets, tx.getCurrencyType()).withdraw(tx);
                 break;
             }
@@ -264,7 +264,7 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                 // native booking as crypto_withdrawal.
                 BaseTransaction innerTx = tx;
                 innerTx.setNativeAmount(0.0L);
-                wallet->addTransaction(innerTx, false);
+                wallet->addTransaction(innerTx);
                 getOrCreateWallet(outWallets, tx.getCurrencyType()).withdraw(tx);
                 break;
             }
@@ -280,6 +280,12 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
             }
             case dust_conversion_debited:
                 wallet->book(tx, sellDelta(tx));
+                break;
+            case crypto_transfer:
+            case crypto_airdrop_credited:
+            case crypto_bounty_credited:
+            case crypto_gift_received:
+                // Parsed (the tax overview reads them) but not booked into a wallet.
                 break;
             case STRING:
                 FileLog::w("TransactionManager",
@@ -313,13 +319,12 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
             auto *outWallet = &getOrCreateWallet(wallets, tx.getToCurrencyType());
             tx.setWalletId(inWallet->getWalletId());
             tx.setFromWalletId(outWallet->getWalletId());
-            inWallet->addTransaction(tx, false);
+            inWallet->addTransaction(tx);
             BaseTransaction debit = tx;   // stored copy for the outgoing wallet
-            debit.setTransactionTypeString("Swap (debit)");
             debit.setCurrencyType(tx.getToCurrencyType());
             debit.setAmount(-tx.getToAmount());
             debit.setToAmount(0);
-            outWallet->addTransaction(debit, false);   // sets debit.walletId
+            outWallet->addTransaction(debit);   // sets debit.walletId
         };
 
         switch (tx.getTransactionType()) {
@@ -335,7 +340,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 auto *cryptoWallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(cryptoWallet->getWalletId());
                 tx.setFromWalletId(cryptoWallet->getWalletId());
-                cryptoWallet->addTransaction(tx, false);
+                cryptoWallet->addTransaction(tx);
                 if (!tx.getToCurrencyType().empty() && tx.getToAmount() > 0) {
                     BaseTransaction fiatTx = tx;
                     fiatTx.setAmount(tx.getToAmount());
@@ -346,7 +351,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                         fiatWallet.withdraw(fiatTx);
                     } else {
                         // Sale: the fiat proceeds land in the balance
-                        fiatWallet.addTransaction(fiatTx, false);
+                        fiatWallet.addTransaction(fiatTx);
                     }
                 }
                 break;
@@ -357,7 +362,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());
-                wallet->addTransaction(tx, false);
+                wallet->addTransaction(tx);
                 // Fiat rows: the inner fiat wallet IS the "outside" view — no
                 // separate bookkeeping wallet (it only double-counted the row
                 // in the list).
@@ -372,7 +377,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());
-                wallet->addTransaction(tx, false);
+                wallet->addTransaction(tx);
                 if (!BaseTransaction::isFiatCurrency(tx.getCurrencyType())) {
                     getOrCreateWallet(outWallets, tx.getCurrencyType()).withdraw(tx);
                 }
@@ -385,7 +390,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());
-                wallet->addTransaction(tx, false);
+                wallet->addTransaction(tx);
                 break;
             }
 
@@ -394,7 +399,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());
-                wallet->addTransaction(tx, false);
+                wallet->addTransaction(tx);
                 break;
             }
 
@@ -405,7 +410,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());
                 tx.setAmountToAmountBonus();
-                wallet->addTransaction(tx, false);
+                wallet->addTransaction(tx);
                 break;
             }
 
@@ -416,7 +421,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());
-                wallet->addTransaction(tx, false);
+                wallet->addTransaction(tx);
                 break;
             }
 
@@ -429,7 +434,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                     auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                     tx.setWalletId(wallet->getWalletId());
                     tx.setFromWalletId(wallet->getWalletId());
-                    wallet->addTransaction(tx, false);
+                    wallet->addTransaction(tx);
                 } else {
                     FileLog::w("TransactionManager",
                                "BlockPit line without usable asset: " + tx.getTransactionTypeString());
@@ -454,7 +459,6 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
             tx.getFeeAsset() != tx.getCurrencyType() &&
             tx.getFeeAsset() != tx.getToCurrencyType()) {
             BaseTransaction feeTx = tx;
-            feeTx.setTransactionTypeString("Fee");
             feeTx.setCurrencyType(tx.getFeeAsset());
             feeTx.setToAmount(0.0L);
             feeTx.setNativeAmount(0.0L);
@@ -836,14 +840,14 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
             ++duplicates;
             continue;
         }
-        getOrCreateWallet(wallets, "EUR").addTransaction(cash, false);
+        getOrCreateWallet(wallets, "EUR").addTransaction(cash);
         transactions.push_back(cash);
         appendCryptoKeys_.insert(appendKeyOf(cash, restoredBase_));
         ++booked;
 
         if (row.type == "Kartentransaktion") {
             BaseTransaction card = make(row.date, "EUR", row.amount, row.amount, "Trade Republic", row.description);
-            getOrCreateWallet(cardWallets, "Trade Republic").addTransaction(card, false);
+            getOrCreateWallet(cardWallets, "Trade Republic").addTransaction(card);
             cardTransactions.push_back(card);
             appendCardKeys_.insert(appendKeyOf(card, restoredBase_));
             hasCardTxData = true;
@@ -877,7 +881,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
             const double quantity = trade.quantity - std::max(0.0, held[asset]);
             BaseTransaction buy = make(privateOrders.front()->date, asset, quantity, cost, "crypto_purchase",
                                        privateOrders.front()->description + " " + trade.isin + " " + trade.name);
-            getOrCreateWallet(wallets, asset).addTransaction(buy, false);
+            getOrCreateWallet(wallets, asset).addTransaction(buy);
             transactions.push_back(buy);
             held[asset] += quantity;
             privateOrders.clear();
@@ -892,7 +896,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
             s.toAmount = value;
             tx.fromTransactionStruct(s);
         }
-        getOrCreateWallet(wallets, asset).addTransaction(tx, false);
+        getOrCreateWallet(wallets, asset).addTransaction(tx);
         transactions.push_back(tx);
         if (std::find(currencies.begin(), currencies.end(), asset) == currencies.end()) currencies.push_back(asset);
     }
@@ -1438,6 +1442,10 @@ void TransactionManager::setTransactions(std::vector<BaseTransaction> &transacti
             break;
         case Custom:
             throw std::invalid_argument("Custom mode not implemented");
+        case OwnExport:
+        case TradeRepublic:
+            // Imported through their own restore / statement paths, never set here.
+            break;
     }
 
     // The append contract's bookkeeping mirrors the bucket content: a

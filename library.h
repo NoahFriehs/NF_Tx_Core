@@ -1,14 +1,12 @@
+#ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wreturn-type-c-linkage"  // Ignore warning about C linkage
+#endif
 #ifndef NF_TX_CORE_LIBRARY_H
 #define NF_TX_CORE_LIBRARY_H
 
 #include <vector>
 #include <string>
-
-#ifdef ANDROID
-#pragma message("Building for Android")
-#endif
 
 extern "C" {
 
@@ -98,10 +96,6 @@ double getStaticPrice(const char *symbol);
 
 //! \brief Returns the total money spent.
 double getTotalMoneySpent();
-
-//! \brief Returns the money spent per calendar month, oldest first:
-//! "YYYY-MM;123.45" per month.
-std::vector<std::string> getMoneySpentSeries();
 
 //! \brief Returns the daily accounting series (spent/value/pl/bonus), see
 //! TransactionManager::getDailySeries() for the line format.
@@ -244,4 +238,6 @@ std::vector<std::string> coreQuery(const std::string &query);
 
 #endif //NF_TX_CORE_LIBRARY_H
 
+#ifdef __clang__
 #pragma clang diagnostic pop
+#endif

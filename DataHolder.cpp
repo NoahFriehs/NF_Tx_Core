@@ -241,7 +241,7 @@ std::string DataHolder::exportCsv() {
 namespace {
 
 std::string monthOf(const std::tm &t) {
-    char buf[8];
+    char buf[24];
     std::snprintf(buf, sizeof(buf), "%04d-%02d", t.tm_year + 1900, t.tm_mon + 1);
     return buf;
 }
