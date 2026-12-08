@@ -53,6 +53,9 @@ struct Profile {
     bool bookCash = true;
     //! false = written without a real file (a built-in from research).
     bool verified = true;
+    //! An Austrian bank or broker: it withholds the KESt (the E1kv "mit
+    //! KESt-Abzug" column); the rows hash "mpd:" instead of "mp:".
+    bool domestic = false;
     //! Keys this build does not know, kept and re-emitted.
     std::map<std::string, std::string> extra;
 };

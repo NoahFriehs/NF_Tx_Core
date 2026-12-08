@@ -1,0 +1,157 @@
+// Core unit tests: the E1kv Kennzahlen (the tax overview placed on the form).
+
+#include "test_util.h"
+#include <algorithm>
+#include "../E1kv.h"
+#include "../MappedCsv.h"
+
+static bool has(const std::vector<std::string> &lines, const std::string &line) {
+    return std::find(lines.begin(), lines.end(), line) != lines.end();
+}
+
+static size_t countPrefix(const std::vector<std::string> &lines, const std::string &prefix) {
+    return std::count_if(lines.begin(), lines.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+}
+
+static void testE1kvTable() {
+    SECTION("e1kv: the tax lines placed on the form, hand-computed");
+    const std::vector<std::string> tax = {
+            "TY;2021;50;0;0;50;13.75;1;0",
+            "TY;2023;10;0;0;10;2.75;1;0",
+            "TY;2024;100;30;5;70;19.25;3;2",
+            "TK;2024;F;200;50;40;60;10;12;0",
+            "TK;2025;D;80;0;30;0;5;0;31.5",
+            "TY;2026;40;0;0;40;11;1;0",
+            "TW;INCOMPLETE;2024;2",
+            "TW;UNCOVERED;BTC;0.1",
+    };
+    const auto out = E1kv::compute(tax, {{2024, 20.0}});
+    // Before the first checked form: no numbers.
+    CHECK(has(out, "KN;2021;NOFORM;2023"));
+    CHECK(countPrefix(out, "KZ;2021;") == 0);
+    // Below the 22 EUR limit: a note, the figure still shown.
+    CHECK(has(out, "KZ;2023;174;10.00;SELL:2023"));
+    CHECK(has(out, "KN;2023;FREIGRENZE;10.00"));
+    // Crypto, foreign securities, the capped foreign tax.
+    CHECK(has(out, "KZ;2024;174;100.00;SELL:2024"));
+    CHECK(has(out, "KZ;2024;176;30.00;SELL:2024"));
+    CHECK(has(out, "KZ;2024;994;200.00;SSELL:2024"));
+    CHECK(has(out, "KZ;2024;892;50.00;SSELL:2024"));
+    CHECK(has(out, "KZ;2024;863;40.00;DIV:2024"));
+    CHECK(has(out, "KZ;2024;898;60.00;DIV:2024"));
+    CHECK(has(out, "KZ;2024;937;12.00;-"));
+    CHECK(has(out, "KZ;2024;861;10.00;INT:2024"));
+    CHECK(has(out, "KZ;2024;998;15.00;-"));          // 15 % of 40 + 60
+    CHECK(has(out, "KN;2024;WHT_CAPPED;20.00"));
+    CHECK(has(out, "KN;2024;CRYPTO_INCOME;2"));
+    CHECK(has(out, "KN;2024;INCOMPLETE;2"));
+    CHECK(!has(out, "KN;2024;FOREIGN_WHT;-"));
+    CHECK(!has(out, "KN;2024;WITHHELD;-"));
+    CHECK(countPrefix(out, "KZ;2024;") == 9);
+    // Withheld at source: the "mit KESt-Abzug" column and the KESt in 899.
+    CHECK(has(out, "KZ;2025;981;80.00;SSELL:2025"));
+    CHECK(has(out, "KZ;2025;862;30.00;DIV:2025"));
+    CHECK(has(out, "KZ;2025;860;5.00;INT:2025"));
+    CHECK(has(out, "KZ;2025;899;31.50;TAXPAID:2025"));
+    CHECK(has(out, "KN;2025;WITHHELD;-"));
+    CHECK(!has(out, "KN;2025;FOREIGN_WHT;-"));
+    // Past the newest checked form: placed per that form, said so.
+    CHECK(has(out, "KN;2026;FORM;2025"));
+    CHECK(has(out, "KZ;2026;174;40.00;SELL:2026"));
+    // Coin warnings carry no year: the overview shows them.
+    CHECK(countPrefix(out, "KN;2024;UNCOVERED") == 0);
+}
+
+static void testE1kvMappedForeign() {
+    SECTION("e1kv: a foreign mapped broker file - gain, fund distribution, interest, its tax rows");
+    const auto lines = loadFixture("mapped_broker.csv");
+    if (lines.empty()) return;
+    MappedCsv::Profile p;
+    CHECK(MappedCsv::fromLine(
+            "MP;u-broker;Broker;d=%3B|dc=,|df=%25d.%25m.%25Y|hr=0|c.amount=Betrag|c.currency=W\xC3\xA4hrung|"
+            "c.date=Datum|c.fee=Geb\xC3\xBChr|c.id=Referenz|c.isin=ISIN|c.kind=Typ|c.name=Bezeichnung|"
+            "c.price=Kurs|c.quantity=St\xC3\xBC" "ck|c.tax=Steuer|k.Einzahlung=DEPOSIT|k.Kauf=BUY|k.Verkauf=SELL|"
+            "k.Aussch\xC3\xBCttung=DIVIDEND|k.Zinsen=INTEREST|k.Steuer=TAX|k.Geb\xC3\xBChr=FEE|kd=IGNORE|sg=bykind|"
+            "cu=EUR|t=securities|cl=1",
+            p));
+    TransactionManager tm;
+    CHECK(tm.importMapped(lines, p) == 7);
+    const auto tax = Tax::compute(tm.getTransactions(), "");
+    // Bought 10 for 801 (fee in the cost), sold 4 for 360 - 1 - 10 = 349:
+    // basis 320.40, gain 28.60. The distribution names an Irish fund.
+    CHECK(has(tax, "TK;2025;F;28.6;0;0;12.5;2;0;3.99"));
+    const auto out = E1kv::compute(tax);
+    CHECK(has(out, "KZ;2025;994;28.60;SSELL:2025"));
+    CHECK(has(out, "KZ;2025;898;12.50;DIV:2025"));
+    CHECK(has(out, "KZ;2025;861;2.00;INT:2025"));
+    CHECK(has(out, "KN;2025;FOREIGN_WHT;-"));
+    CHECK(countPrefix(out, "KZ;2025;") == 3);
+    // The entered foreign tax: within 15 % of the 12.50 distribution.
+    const auto credited = E1kv::compute(tax, {{2025, 1.5}});
+    CHECK(has(credited, "KZ;2025;998;1.50;-"));
+    CHECK(!has(credited, "KN;2025;FOREIGN_WHT;-"));
+}
+
+static void testE1kvDomesticAndSheet() {
+    SECTION("e1kv: a domestic profile (flatex.at) lands in the withheld column; the QW entry");
+    const MappedCsv::Profile *flatex = nullptr;
+    for (const auto &b: MappedCsv::builtins())
+        if (b.id == "flatex-depot") flatex = &b;
+    CHECK(flatex != nullptr && flatex->domestic);
+    CHECK(flatex != nullptr && MappedCsv::toLine(*flatex).find("|dm=1") != std::string::npos);
+    MappedCsv::Profile back;
+    CHECK(flatex != nullptr && MappedCsv::fromLine(MappedCsv::toLine(*flatex), back) && back.domestic);
+
+    const auto lines = loadFixture("flatex_depot.csv");
+    if (lines.empty()) return;
+    CHECK(initWithData(lines, Mode::Custom, "tests.log", 0));
+    TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
+    for (const auto &tx: tm->getTransactions()) CHECK(tx.getTransactionHash().rfind("mpd:flatex-depot:", 0) == 0);
+    // 5 sold at 12.00 against an average of 10.50: 7.50.
+    auto out = coreQuery("E1KV;");
+    CHECK(has(out, "KZ;2025;981;7.50;SSELL:2025"));
+    CHECK(has(out, "KN;2025;WITHHELD;-"));
+    CHECK(countPrefix(out, "KZ;2025;994") == 0);
+
+    // The foreign tax entry: stored, listed, saved with the sheet, read by the query.
+    CHECK(sheetSet("QW;q1;2025;3.5"));
+    CHECK(!sheetSet("QW;q2;1800;1"));
+    CHECK(!sheetSet("QW;q2;2025;-1"));
+    CHECK(sheetList("QW") == std::vector<std::string>{"QW;q1;2025;3.5"});
+    out = coreQuery("E1KV;");
+    // No foreign dividends: nothing to credit, the entry shown as capped.
+    CHECK(has(out, "KN;2025;WHT_CAPPED;3.50"));
+    CHECK(countPrefix(out, "KZ;2025;998") == 0);
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("QW;q1;2025;3.5"));
+    BalanceSheet copy;
+    CHECK(copy.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0);
+    CHECK(copy.getForeignTax().size() == 1 && copy.getForeignTax()[0].year == 2025);
+    CHECK(sheetDelete("QWq1"));
+    CHECK(sheetList("QW").empty());
+    clearAll();
+}
+
+static void testE1kvTradeRepublic() {
+    SECTION("e1kv: the Trade Republic export - from 2025 the broker withholds");
+    const auto lines = loadFixture("tr_transactions.csv");
+    if (lines.empty()) return;
+    TransactionManager tm;
+    tm.importTradeRepublic(lines);
+    const auto tax = Tax::compute(tm.getTransactions(), "");
+    // Every TR figure of 2025 is in the withheld scope; TS is unchanged.
+    CHECK(has(tax, "TS;2025;101.5;0;4;2;117.5;32.2625;34.05;WITHHELD;2;10"));
+    CHECK(countPrefix(tax, "TK;2025;F;") == 0);
+    CHECK(countPrefix(tax, "TK;2025;D;101.5;0;") == 1);
+    const auto out = E1kv::compute(tax);
+    CHECK(has(out, "KZ;2025;981;101.50;SSELL:2025"));
+    CHECK(has(out, "KZ;2025;899;34.05;TAXPAID:2025"));
+    CHECK(has(out, "KN;2025;WITHHELD;-"));
+}
+
+void testE1kv() {
+    testE1kvTable();
+    testE1kvMappedForeign();
+    testE1kvDomesticAndSheet();
+    testE1kvTradeRepublic();
+}

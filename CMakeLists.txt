@@ -16,6 +16,7 @@ set(NF_TX_CORE_SOURCES
         BalanceSheet.cpp
         BalanceSheetEval.cpp
         DataHolder.cpp
+        E1kv.cpp
         ExportCsv.cpp
         FileLog.cpp
         Fire.cpp
@@ -63,6 +64,7 @@ if(NF_TX_CORE_BUILD_TESTS)
             Tests/test_spending.cpp
             Tests/test_state.cpp
             Tests/test_mapped.cpp
+            Tests/test_e1kv.cpp
             library.cpp)
     target_link_libraries(NF_Tx_Core_Tests PRIVATE NF_Tx_Core_core)
     target_compile_definitions(NF_Tx_Core_Tests PRIVATE

@@ -1,0 +1,137 @@
+#include "E1kv.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <set>
+
+#include "BalanceSheet.h"
+
+namespace E1kv {
+
+namespace {
+
+std::vector<std::string> split(const std::string &line) {
+    std::vector<std::string> f;
+    size_t start = 0;
+    while (true) {
+        const size_t semi = line.find(';', start);
+        f.push_back(line.substr(start, semi == std::string::npos ? std::string::npos : semi - start));
+        if (semi == std::string::npos) return f;
+        start = semi + 1;
+    }
+}
+
+double num(const std::string &s) {
+    double v = 0;
+    return SheetSerde::parseDecimal(s, v) ? v : 0.0;
+}
+
+std::string cents(double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.2f", std::round(v * 100.0) / 100.0);
+    return buf;
+}
+
+struct Figures {
+    double gains = 0, losses = 0, dividends = 0, fund = 0, interest = 0, deemed = 0, withheld = 0;
+    bool any = false;
+};
+
+struct YearData {
+    double cryptoGains = 0, cryptoLosses = 0;
+    int rewards = 0;
+    bool crypto = false;
+    Figures foreign, domestic;
+    std::vector<std::pair<std::string, std::string>> warnings;
+};
+
+} // namespace
+
+std::vector<std::string> compute(const std::vector<std::string> &taxLines, const std::map<int, double> &foreignWht) {
+    std::map<int, YearData> years;
+    for (const auto &line: taxLines) {
+        const std::vector<std::string> f = split(line);
+        if (f[0] == "TY" && f.size() >= 9) {
+            YearData &y = years[std::stoi(f[1])];
+            y.crypto = true;
+            y.cryptoGains = num(f[2]);
+            y.cryptoLosses = num(f[3]);
+            y.rewards = std::stoi(f[8]);
+        } else if (f[0] == "TK" && f.size() >= 10) {
+            Figures &s = f[2] == "D" ? years[std::stoi(f[1])].domestic : years[std::stoi(f[1])].foreign;
+            s.any = true;
+            s.gains = num(f[3]);
+            s.losses = num(f[4]);
+            s.dividends = num(f[5]);
+            s.fund = num(f[6]);
+            s.interest = num(f[7]);
+            s.deemed = num(f[8]);
+            s.withheld = num(f[9]);
+        } else if (f[0] == "TW" && f.size() >= 4 &&
+                   (f[1] == "INCOMPLETE" || f[1] == "DEEMED" || f[1] == "NETSALE")) {
+            years[std::stoi(f[2])].warnings.emplace_back(f[1], f[3]);
+        }
+    }
+
+    std::vector<std::string> out;
+    for (const auto &[year, y]: years) {
+        const std::string y4 = std::to_string(year);
+        auto kz = [&](int code, double amount, const std::string &ref) {
+            if (std::fabs(amount) < 0.005) return;
+            out.push_back("KZ;" + y4 + ";" + std::to_string(code) + ";" + cents(amount) + ";" + ref);
+        };
+        auto kn = [&](const std::string &code, const std::string &arg) {
+            out.push_back("KN;" + y4 + ";" + code + ";" + arg);
+        };
+        if (year < kFirstFormYear) {
+            kn("NOFORM", std::to_string(kFirstFormYear));
+            continue;
+        }
+        if (year > kLastFormYear) kn("FORM", std::to_string(kLastFormYear));
+
+        // 1.3.5 crypto (every provider here is foreign: "ohne KESt-Abzug").
+        kz(174, y.cryptoGains, "SELL:" + y4);
+        kz(176, y.cryptoLosses, "SELL:" + y4);
+        if (y.rewards > 0) kn("CRYPTO_INCOME", std::to_string(y.rewards));
+
+        // Self-declared securities income ("ohne KESt-Abzug").
+        const Figures &fo = y.foreign;
+        kz(994, fo.gains, "SSELL:" + y4);
+        kz(892, fo.losses, "SSELL:" + y4);
+        kz(863, fo.dividends, "DIV:" + y4);
+        kz(898, fo.fund, "DIV:" + y4);
+        kz(937, fo.deemed, "-");
+        kz(861, fo.interest, "INT:" + y4);
+
+        // Income the KESt was withheld on: final, declared only to offset losses.
+        const Figures &d = y.domestic;
+        kz(981, d.gains, "SSELL:" + y4);
+        kz(891, d.losses, "SSELL:" + y4);
+        kz(862, d.dividends, "DIV:" + y4);
+        kz(897, d.fund, "DIV:" + y4);
+        kz(936, d.deemed, "-");
+        kz(860, d.interest, "INT:" + y4);
+        kz(899, d.withheld, "TAXPAID:" + y4);
+        if (d.any) kn("WITHHELD", "-");
+
+        // 1.6 creditable foreign tax on 27.5 % income, without KESt (998).
+        const double foreignDividends = fo.dividends + fo.fund;
+        const auto wht = foreignWht.find(year);
+        if (wht != foreignWht.end() && wht->second > 0) {
+            const double cap = foreignDividends * kCreditableWhtRate;
+            kz(998, std::min(wht->second, cap), "-");
+            if (wht->second > cap + 0.005) kn("WHT_CAPPED", cents(wht->second));
+        } else if (foreignDividends > 0.005) {
+            kn("FOREIGN_WHT", "-");
+        }
+
+        const double declared = y.cryptoGains - y.cryptoLosses + fo.gains - fo.losses + fo.dividends + fo.fund +
+                                fo.deemed + fo.interest;
+        if ((y.crypto || fo.any) && declared <= 22.0) kn("FREIGRENZE", cents(declared));
+        for (const auto &[code, arg]: y.warnings) kn(code, arg);
+    }
+    return out;
+}
+
+} // namespace E1kv

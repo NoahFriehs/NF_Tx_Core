@@ -136,6 +136,14 @@ struct DeemedDistribution {
     double eur = 0.0;
 };
 
+//! The foreign withholding tax of a year the user read off the broker's
+//! annual statement (kind "QW"): creditable against the E1kv's KESt.
+struct ForeignTax {
+    std::string id;
+    int year = 0;
+    double eur = 0;
+};
+
 //! One watched coin or ticker (the watchlist collection): followed, not held.
 struct WatchItem {
     //! App-generated id (a UUID), the upsert/delete key.
@@ -315,6 +323,7 @@ public:
 
     //! The deemed distributions (active; input order).
     const std::vector<DeemedDistribution> &getDeemed() const { return deemed_; }
+    const std::vector<ForeignTax> &getForeignTax() const { return foreignTax_; }
 
     //! The budget collection (active; input order).
     const std::vector<Budget> &getBudgets() const { return budgets_; }
@@ -451,7 +460,7 @@ public:
     //! The watchlist line (kind "W"):
     //!   W;<id>;<symbol>;<added YYYY-MM-DD>
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S", "T", "CM", "BG", "W", "DD" and "MP" (a mapping
+    //! "L", "A", "G", "AL", "S", "T", "CM", "BG", "W", "DD", "QW" and "MP" (a mapping
     //! profile, MappedCsv::toLine) ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
@@ -536,6 +545,9 @@ private:
     static std::string budgetLine(const Budget &b);
     static std::string watchLine(const WatchItem &w);
     static std::string deemedLine(const DeemedDistribution &d);
+    //! "QW;<id>;<year>;<eur>" - year 1900..2100, eur >= 0.
+    static bool parseForeignTaxLine(const std::string &line, std::string &outId, ForeignTax &out);
+    static std::string foreignTaxLine(const ForeignTax &t);
     //! Parse + validate one manual transaction (the "T" kind).
     static bool parseManualLine(const std::string &line, std::string &outId,
                                 ManualTx &out);
@@ -558,6 +570,7 @@ private:
     std::vector<Budget> budgets_;
     std::vector<WatchItem> watchlist_;
     std::vector<DeemedDistribution> deemed_;
+    std::vector<ForeignTax> foreignTax_;
     //! The user's mapping profiles (kind "MP"), stored as their normalized
     //! lines (MappedCsv::toLine), id -> line in stored order.
     std::vector<std::pair<std::string, std::string>> mappedProfiles_;

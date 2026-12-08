@@ -266,6 +266,7 @@ std::string toLine(const Profile &p) {
                          : p.target == Target::Card ? "card" : "cash");
     kv.emplace_back("cl", p.bookCash ? "1" : "0");
     if (!p.verified) kv.emplace_back("v", "0");
+    if (p.domestic) kv.emplace_back("dm", "1");
     for (const auto &[k, v]: p.extra) kv.emplace_back(k, v);
     std::string body;
     for (const auto &[k, v]: kv) {
@@ -354,6 +355,8 @@ bool fromLine(const std::string &line, Profile &out) {
             p.bookCash = value != "0";
         } else if (key == "v") {
             p.verified = value != "0";
+        } else if (key == "dm") {
+            p.domestic = value == "1";
         } else {
             p.extra[key] = value;
         }
@@ -595,6 +598,8 @@ const std::vector<Profile> &builtins() {
         flatex.target = Target::Securities;
         flatex.bookCash = false;
         flatex.verified = false;
+        // flatex.at, the Austrian bank: it withholds the KESt.
+        flatex.domestic = true;
         list.push_back(flatex);
         return list;
     }();

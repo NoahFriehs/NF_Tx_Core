@@ -353,6 +353,33 @@ bool BalanceSheet::parseDeemedLine(const std::string &line, std::string &outId, 
     return true;
 }
 
+bool BalanceSheet::parseForeignTaxLine(const std::string &line, std::string &outId, ForeignTax &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "QW") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    int year = 0;
+    try {
+        size_t used = 0;
+        year = std::stoi(f[2], &used);
+        if (used != f[2].size()) return false;
+    } catch (const std::exception &) {
+        return false;
+    }
+    if (year < 1900 || year > 2100) return false;
+    double eur = 0.0;
+    if (!SheetSerde::parseDecimal(f[3], eur) || eur < 0.0) return false;
+    out = ForeignTax();
+    out.id = outId;
+    out.year = year;
+    out.eur = eur;
+    return true;
+}
+
+std::string BalanceSheet::foreignTaxLine(const ForeignTax &t) {
+    return "QW;" + t.id + ";" + std::to_string(t.year) + ";" + SheetSerde::formatDecimal(t.eur);
+}
+
 std::string BalanceSheet::deemedLine(const DeemedDistribution &d) {
     return "DD;" + d.id + ";" + std::to_string(d.year) + ";" + d.isin + ";" + SheetSerde::formatDecimal(d.eur);
 }
@@ -638,6 +665,19 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
+    if (kind == "QW") {
+        std::string id;
+        ForeignTax t;
+        if (!parseForeignTaxLine(line, id, t)) {
+            FileLog::w("BalanceSheet", "setLine rejected a foreign tax line");
+            return false;
+        }
+        auto it = std::find_if(foreignTax_.begin(), foreignTax_.end(),
+                               [&](const ForeignTax &x) { return x.id == id; });
+        if (it != foreignTax_.end()) *it = t;
+        else foreignTax_.push_back(t);
+        return true;
+    }
     if (kind == "DD") {
         std::string id;
         DeemedDistribution d;
@@ -736,6 +776,14 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const auto &p) { return p.first == pid; });
         if (it == mappedProfiles_.end()) return false;
         mappedProfiles_.erase(it);
+        return true;
+    }
+    if (kindId.size() > 2 && kindId.compare(0, 2, "QW") == 0) {
+        const std::string qid = kindId.substr(2);
+        auto it = std::find_if(foreignTax_.begin(), foreignTax_.end(),
+                               [&](const ForeignTax &x) { return x.id == qid; });
+        if (it == foreignTax_.end()) return false;
+        foreignTax_.erase(it);
         return true;
     }
     if (kindId.size() > 2 && kindId.compare(0, 2, "DD") == 0) {
@@ -935,6 +983,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &w: watchlist_) lines.push_back(watchLine(w));
     } else if (kind == "DD") {
         for (const auto &d: deemed_) lines.push_back(deemedLine(d));
+    } else if (kind == "QW") {
+        for (const auto &t: foreignTax_) lines.push_back(foreignTaxLine(t));
     } else if (kind == "MP") {
         for (const auto &p: mappedProfiles_) lines.push_back(p.second);
     } else if (kind == "T") {
@@ -987,6 +1037,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
         if (!text.empty()) text += '\n';
         text += deemedLine(d);
     }
+    for (const auto &t: foreignTax_) {
+        if (!text.empty()) text += '\n';
+        text += foreignTaxLine(t);
+    }
     for (const auto &p: mappedProfiles_) {
         if (!text.empty()) text += '\n';
         text += p.second;
@@ -1038,6 +1092,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::map<std::string, int> nextBudgetLatches;
     std::vector<WatchItem> nextWatchlist;
     std::vector<DeemedDistribution> nextDeemed;
+    std::vector<ForeignTax> nextForeignTax;
     std::vector<std::pair<std::string, std::string>> nextProfiles;
     FireSettings nextFire;
     bool nextFireSet = false;
@@ -1120,6 +1175,16 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "QW") {
+                std::string id;
+                ForeignTax t;
+                if (parseForeignTaxLine(line, id, t)) {
+                    nextForeignTax.push_back(t);
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "MP") {
                 MappedCsv::Profile profile;
                 if (MappedCsv::fromLine(line, profile)) {
@@ -1190,6 +1255,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     budgetLatches_ = std::move(nextBudgetLatches);
     watchlist_ = std::move(nextWatchlist);
     deemed_ = std::move(nextDeemed);
+    foreignTax_ = std::move(nextForeignTax);
     mappedProfiles_ = std::move(nextProfiles);
     fire_ = nextFire;
     fireSet_ = nextFireSet;

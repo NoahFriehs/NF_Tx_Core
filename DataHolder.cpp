@@ -12,6 +12,7 @@
 #include "ExportCsv.h"
 #include "Fire.h"
 #include "Tax.h"
+#include "E1kv.h"
 #include "TransactionParser.h"
 #include "Util/Util.h"
 #include "FileLog.h"
@@ -314,10 +315,14 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         return transactionManager->getSpentSeriesOf(currencies, window);
     }
     if (head == "TAXNEEDS") return Tax::needs(transactionManager->getTransactions());
-    if (head == "TAX") {
+    if (head == "TAX" || head == "E1KV") {
         std::map<std::pair<int, std::string>, double> deemed;
         for (const auto &d: sheet_.getDeemed()) deemed[{d.year, d.isin}] = d.eur;
-        return Tax::compute(transactionManager->getTransactions(), arg, deemed);
+        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed);
+        if (head == "TAX") return lines;
+        std::map<int, double> foreignWht;
+        for (const auto &t: sheet_.getForeignTax()) foreignWht[t.year] += t.eur;
+        return E1kv::compute(lines, foreignWht);
     }
     const auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
     const auto overrides = sheet_.overrideMap();

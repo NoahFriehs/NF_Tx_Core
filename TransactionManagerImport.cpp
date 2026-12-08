@@ -515,9 +515,14 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         const std::string token = MappedCsv::kindToken(row.kind);
         // The kind token rides the hash: later passes (tax, income) read
         // the row's kind without the profile.
-        const std::string hash = "mp:" + profile.id + ":" + token + (row.id.empty() ? "" : ":" + row.id);
+        const std::string tag = profile.domestic ? "mpd:" : "mp:";
+        const std::string hash = tag + profile.id + ":" + token + (row.id.empty() ? "" : ":" + row.id);
         const std::string kindText = profile.name + " " + (row.word.empty() ? token : row.word);
         const bool earning = row.kind == Kind::Dividend || row.kind == Kind::Interest || row.kind == Kind::Tax;
+        // Income names its security: the tax pass tells a fund distribution from a dividend by the ISIN.
+        std::string description = row.description;
+        if (earning && !row.asset.empty() && description.find(row.asset) == std::string::npos)
+            description += (description.empty() ? "" : " ") + row.asset;
         bool rowBooked = false;
 
         // The cash leg: the gross amount less what the row's fee and tax took.
@@ -527,7 +532,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             if (row.kind == Kind::Buy) cash -= row.fee;
             if (row.kind == Kind::Sell) cash -= row.fee + row.tax;
             BaseTransaction tx = make(row.date, row.currency, cash, earning ? 0.0L : cash, 0.0L, kindText,
-                                      ttConverter(kindText), row.description, hash, row.currency);
+                                      ttConverter(kindText), description, hash, row.currency);
             if (beforeCrypto.count(appendKeyOf(tx, restoredBase_)) > 0) {
                 ++duplicates;
                 continue;
@@ -539,10 +544,10 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             rowBooked = true;
             // Tax withheld on income is its own row: the income stays gross.
             if ((row.kind == Kind::Dividend || row.kind == Kind::Interest) && row.tax > 0.0) {
-                const std::string taxHash = "mp:" + profile.id + ":TAX" + (row.id.empty() ? "" : ":" + row.id);
+                const std::string taxHash = tag + profile.id + ":TAX" + (row.id.empty() ? "" : ":" + row.id);
                 const std::string taxKind = profile.name + " TAX";
                 BaseTransaction taxTx = make(row.date, row.currency, -row.tax, 0.0L, 0.0L, taxKind,
-                                             ttConverter(taxKind), row.description, taxHash, row.currency);
+                                             ttConverter(taxKind), description, taxHash, row.currency);
                 getOrCreateWallet(wallets, row.currency).addTransaction(taxTx);
                 transactions.push_back(taxTx);
                 appendCryptoKeys_.insert(appendKeyOf(taxTx, restoredBase_));
