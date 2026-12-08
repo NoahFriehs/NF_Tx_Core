@@ -101,6 +101,7 @@ static void testMappedNumbersAndDates() {
     CHECK(MappedCsv::parseNumber("1,234.56", 0, v) && std::fabs(v - 1234.56) < 1e-9);
     CHECK(MappedCsv::parseNumber("12,50-", 0, v) && std::fabs(v + 12.5) < 1e-9);
     CHECK(MappedCsv::parseNumber("(3.00)", 0, v) && std::fabs(v + 3.0) < 1e-9);
+    CHECK(MappedCsv::parseNumber("\xE2\x88\x92" "50,00", ',', v) && std::fabs(v + 50.0) < 1e-9);   // U+2212
     CHECK(MappedCsv::parseNumber("\xE2\x82\xAC 1 234,5", 0, v) && std::fabs(v - 1234.5) < 1e-9);
     CHECK(MappedCsv::parseNumber("1.234.567", 0, v) && std::fabs(v - 1234567.0) < 1e-9);
     CHECK(MappedCsv::parseNumber("-0.5 EUR", 0, v) && std::fabs(v + 0.5) < 1e-9);
@@ -240,6 +241,12 @@ static void testMappedBank() {
     CHECK(tm.getCardWallets().count("Bank") == 1);
     CHECK_NEAR(static_cast<double>(tm.getCardWallets().at("Bank").getBalance()), -1242.96, 1e-9);
     // (The quoted "Kartenzahlung; online" cell would shift the amount column if split.)
+    // The spending views: the two payments count, the credit (no refund) does not.
+    const auto spend = Spending::rowsFrom(tm.getCardTransactions());
+    CHECK(spend.size() == 2);
+    double spent = 0.0;
+    for (const auto &r: spend) spent += r.eur;
+    CHECK_NEAR(spent, 1257.96, 1e-9);
 
     // A header that differs is no match for the detection, but an explicit import reads the fixed row.
     std::vector<std::string> other = lines;

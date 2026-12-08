@@ -1015,6 +1015,31 @@ void testTaxOverview() {
         CHECK(hasLine(noPx, "TW;INCOMPLETE;2020;1"));
     }
 
+    SECTION("tax: a manual sale is a disposal; a manual note is no currency code");
+    {
+        auto manual = [](const char *id, const char *time, ManualType type, double amount, double eur,
+                         const char *note) {
+            ManualTx t;
+            t.id = id;
+            t.time = time;
+            t.type = type;
+            t.symbol = "BTC";
+            t.amount = amount;
+            t.eur = eur;
+            t.note = note;
+            return DataHolder::manualRow(t);
+        };
+        const std::vector<BaseTransaction> rows = {
+                manual("m1", "2024-01-10T10:00:00", ManualType::Buy, 1.0, 30000.0, "DCA buy"),
+                manual("m2", "2024-06-10T10:00:00", ManualType::Sell, 0.5, 30000.0, "ATH"),
+        };
+        CHECK(Tax::needs(rows).empty());
+        const auto out = Tax::compute(rows, "");
+        CHECK(hasLine(out, "TD;2024-06-10;BTC;0.5;30000;15000;15000;NEU"));
+        CHECK(hasLine(out, "TY;2024;15000;0;0;15000;4125;1;0;0;0"));
+        for (const auto &l: out) CHECK(l.rfind("TW;", 0) != 0);
+    }
+
     SECTION("tax: the query surface over the fixture exports");
     {
         auto &dh = DataHolder::GetInstance();

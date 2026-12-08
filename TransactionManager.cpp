@@ -962,17 +962,25 @@ Wallet *TransactionManager::getNonStrictWallet(std::string &tt) {
     std::string modifiedTT = checkForRefund(tt);
     modifiedTT = removePrefix(modifiedTT, "Crv*");
 
+    // An empty needle would match (and rename) the first wallet.
+    const size_t spacePos = modifiedTT.find_first_of(' ');
+    const std::string prefix = spacePos == std::string::npos ? std::string() : modifiedTT.substr(0, spacePos);
     for (auto &[name, w]: cardWallets) {
-        size_t spacePos = modifiedTT.find_first_of(' ');
-
-        if (spacePos != std::string::npos) {
-            std::string prefix = modifiedTT.substr(0, spacePos);
+        if (!prefix.empty()) {
             if (w.getCurrencyType().find(prefix) != std::string::npos) {
+                // The save keys card wallets by this name: two wallets
+                // renamed to one name would lose one on the next load.
+                for (auto &[otherName, other]: cardWallets) {
+                    if (&other != &w && other.getCurrencyType() == prefix) {
+                        checkCardTxTypes(modifiedTT, prefix);
+                        return &other;
+                    }
+                }
                 w.setCurrencyType(prefix);
                 checkCardTxTypes(modifiedTT, prefix);
                 return &w;
             }
-        } else if (w.getCurrencyType().find(modifiedTT) != std::string::npos) {
+        } else if (!modifiedTT.empty() && w.getCurrencyType().find(modifiedTT) != std::string::npos) {
             return &w;
         }
     }

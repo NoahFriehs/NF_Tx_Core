@@ -370,6 +370,9 @@ bool parseNumber(const std::string &raw, char decimal, double &out) {
     std::string s;
     bool negative = false;
     std::string t = trim(raw);
+    // U+2212 MINUS SIGN (typeset exports) is a minus, not a skipped symbol.
+    for (size_t at = t.find("\xE2\x88\x92"); at != std::string::npos; at = t.find("\xE2\x88\x92", at + 1))
+        t.replace(at, 3, "-");
     if (t.size() >= 2 && t.front() == '(' && t.back() == ')') {
         negative = true;
         t = t.substr(1, t.size() - 2);

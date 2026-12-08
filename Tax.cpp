@@ -127,6 +127,8 @@ bool isFundIsin(const std::string &c) {
 //! currency code (a manual row's note, a Curve category) mean EUR.
 std::string nativeCurrencyOf(const BaseTransaction &tx, const TransactionData &d) {
     (void) tx;
+    // A manual row's notes are the user's text ("DCA buy"), never a code.
+    if (d.transactionHash.rfind("manual:", 0) == 0) return "EUR";
     const std::string code = d.notes.substr(0, d.notes.find(' '));
     const bool isCode = code.size() == 3 &&
                         std::all_of(code.begin(), code.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
@@ -257,7 +259,9 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 if (amount >= 0) return {make(Kind::Buy, coin, amount, toAmount, to)};
                 return {make(Kind::Sell, coin, -amount, toAmount, to)};
             }
-            if (amount <= 0) return skip("crypto_purchase");
+            // A negative purchase is a sale (a manual Sell): its native is the proceeds.
+            if (amount < 0) return {make(Kind::Sell, coin, -amount, native, nativeCur)};
+            if (amount == 0) return skip("crypto_purchase");
             return {make(Kind::Buy, coin, amount, native, nativeCur)};
         case viban_purchase:
             if (to.empty() || isFiat(to) || toAmount <= 0) return skip("viban_purchase");

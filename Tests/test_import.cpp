@@ -91,6 +91,57 @@ void testCardFixture() {
     }
     CHECK_NEAR(spent, -72.0, 1e-9);
     CHECK_NEAR(bal, 72.0, 1e-9);
+
+    SECTION("card wallets: merchant matching never gives two wallets one name (the save key)");
+    {
+        // "Zeta Cafe" is renamed "Cafe", then "Caf"; "Bistro Cafe" (sorted
+        // first) would be renamed "Caf" as well by the next "Caf" payment.
+        const std::vector<std::string> card = {
+                "Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,To Amount,Native Currency,"
+                "Native Amount,Native Amount (in USD),Transaction Kind,Transaction Hash",
+                "2024-01-01 10:00:00,Zeta Cafe,EUR,5,,,EUR,-5,-5.5,0,",
+                "2024-01-02 10:00:00,Cafe Y,EUR,7,,,EUR,-7,-7.5,0,",
+                "2024-01-03 10:00:00,Caf Z,EUR,3,,,EUR,-3,-3.5,0,",
+                "2024-01-04 10:00:00,Bistro Cafe,EUR,2,,,EUR,-2,-2.5,0,",
+                "2024-01-05 10:00:00,Caf Q,EUR,4,,,EUR,-4,-4.5,0,",
+        };
+        TransactionParser cardParser(card);
+        cardParser.parseFromCsv(Mode::Card);
+        TransactionManager live;
+        live.setTransactions(cardParser.getTransactions(), Mode::Card);
+        live.processTransactions();
+        std::set<std::string> names;
+        for (const auto &[key, w]: live.getCardWallets()) names.insert(w.getCurrencyType());
+        CHECK(names.size() == live.getCardWallets().size());
+        const std::string dir = (std::filesystem::temp_directory_path() / "nf_card_names/").string();
+        std::filesystem::remove_all(dir);
+        CHECK(live.saveData(dir));
+        TransactionManager back;
+        back.loadData(dir);
+        double before = 0.0, after = 0.0;
+        for (const auto &[key, w]: live.getCardWallets()) before += static_cast<double>(w.getBalance());
+        for (const auto &[key, w]: back.getCardWallets()) after += static_cast<double>(w.getBalance());
+        CHECK(back.getCardWallets().size() == live.getCardWallets().size());
+        CHECK_NEAR(before, 21.0, 1e-9);
+        CHECK_NEAR(after, 21.0, 1e-9);
+
+        // A store an older build wrote with two wallets of one name keeps both.
+        std::vector<WalletStruct> twins(2);
+        for (int i = 0; i < 2; ++i) {
+            twins[i].walletId = 900 + i;
+            twins[i].currencyType = "Caf";
+            twins[i].balance = 10.0 * (i + 1);
+            twins[i].moneySpent = -10.0 * (i + 1);
+        }
+        CHECK(BinaryUtil::writeWalletStore(dir + "cardWallets", twins));
+        TransactionManager twinsBack;
+        twinsBack.loadData(dir);
+        CHECK(twinsBack.getCardWallets().size() == 2);
+        double twinBalance = 0.0;
+        for (const auto &[key, w]: twinsBack.getCardWallets()) twinBalance += static_cast<double>(w.getBalance());
+        CHECK_NEAR(twinBalance, 30.0, 1e-9);
+        std::filesystem::remove_all(dir);
+    }
 }
 
 // The Curve card path: 11-column fixture with per-field mapping, the

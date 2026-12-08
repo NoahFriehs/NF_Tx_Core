@@ -178,7 +178,11 @@ void TransactionManager::loadData(const std::string &dirPath) {
         for (auto &walletStruct: cardWalletStructVector) {
             Wallet wallet;
             wallet.setWalletData(walletStruct);
-            cardWallets.insert(std::pair<std::string, Wallet>(walletStruct.currencyType, wallet));
+            // Older builds could rename two card wallets to one name: keep
+            // both (a plain insert dropped the second with its totals).
+            std::string key = walletStruct.currencyType;
+            if (cardWallets.count(key) > 0) key += " #" + std::to_string(walletStruct.walletId);
+            cardWallets.insert(std::pair<std::string, Wallet>(key, wallet));
             auto txs = wallet.getTransactions();
             cardTransactions.insert(cardTransactions.end(), txs.begin(), txs.end());
         }
@@ -310,7 +314,9 @@ void TransactionManager::setCardWalletData(const std::vector<WalletData> &_cardW
     for (auto &walletData: _cardWallets) {
         Wallet wallet;
         wallet.setWalletData(walletData.getWalletStruct());
-        cardWallets.insert(std::pair<std::string, Wallet>(walletData.currencyType, wallet));
+        std::string key = walletData.currencyType;   // two card wallets may share a name (see loadData)
+        if (cardWallets.count(key) > 0) key += " #" + std::to_string(walletData.walletId);
+        cardWallets.insert(std::pair<std::string, Wallet>(key, wallet));
         auto txs = wallet.getTransactions();
         cardTransactions.insert(cardTransactions.end(), txs.begin(), txs.end());
     }

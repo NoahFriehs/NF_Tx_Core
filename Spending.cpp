@@ -303,7 +303,11 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
         const TransactionData d = tx.getTransactionData();
         if (d.transactionTypeString == "EUR -> EUR") continue;   // a card top-up
         const std::string &hash = d.transactionHash;
-        const bool curve = !hash.empty() && hash.rfind("manual:", 0) != 0 && !TrStatement::isTradeRepublicHash(hash);
+        // A mapped file's card row books its signed cash (a payment negative)
+        // like a manual or Trade Republic row, not a Curve funding amount.
+        const bool mapped = hash.rfind("mp:", 0) == 0 || hash.rfind("mpd:", 0) == 0;
+        const bool curve = !hash.empty() && hash.rfind("manual:", 0) != 0 && !mapped &&
+                           !TrStatement::isTradeRepublicHash(hash);
         // A Curve row's EUR is the funding amount (its "native" is the
         // foreign-spend amount, in the foreign currency).
         const auto value = static_cast<double>(curve ? d.amount : d.nativeAmount);
