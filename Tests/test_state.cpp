@@ -2,58 +2,6 @@
 
 #include "test_util.h"
 
-static void checkLedgersSurviveLoad(TransactionManager &tm, const char *name) {
-    const std::string dir = (std::filesystem::temp_directory_path() /
-                             "nf_tx_core_ledger_rebuild" / name).string() + "/";
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    CHECK(tm.saveData(dir));
-    TransactionManager loaded;
-    loaded.loadData(dir);
-
-    auto compare = [](const std::map<std::string, Wallet> &live,
-                      const std::map<std::string, Wallet> &restored) {
-        CHECK(live.size() == restored.size());
-        for (const auto &[key, wallet]: live) {
-            auto it = restored.find(key);
-            CHECK(it != restored.end());
-            if (it == restored.end()) continue;
-            const auto want = wallet.getLedger();
-            const auto got = it->second.getLedger();
-            CHECK(want.size() == wallet.getTransactions().size());
-            CHECK(got.size() == want.size());
-            if (got.size() != want.size()) continue;
-            size_t differing = 0;   // one check per wallet, not per row
-            for (size_t i = 0; i < want.size(); ++i) {
-                if (std::fabs(got[i].balance - want[i].balance) > 1e-12L ||
-                    std::fabs(got[i].spent - want[i].spent) > 1e-9L ||
-                    std::fabs(got[i].bonus - want[i].bonus) > 1e-12L) {
-                    ++differing;
-                }
-            }
-            CHECK(differing == 0);
-        }
-    };
-    compare(tm.getWallets(), loaded.getWallets());
-    compare(tm.getOutWallets(), loaded.getOutWallets());
-    compare(tm.getCardWallets(), loaded.getCardWallets());
-    CHECK(!loaded.getDailyWalletSeries().empty() || tm.getDailyWalletSeries().empty());
-    CHECK(loaded.getDailyWalletSeries() == tm.getDailyWalletSeries());
-    CHECK(loaded.getUncostedLegs() == tm.getUncostedLegs());
-    // Every distinct row of the bucket survives, also rows sharing an id.
-    auto rowsOf = [](const std::vector<BaseTransaction> &bucket) {
-        std::multiset<std::string> keys;
-        for (const auto &tx: bucket)
-            keys.insert(std::to_string(tx.getTransactionId()) + "|" + tx.getCurrencyType() + "|" +
-                        SheetSerde::formatDecimalSigned(static_cast<double>(tx.getAmount())) + "|" +
-                        tx.getTransactionTypeString());
-        return keys;
-    };
-    CHECK(rowsOf(loaded.getTransactions()) == rowsOf(tm.getTransactions()));
-    // The tax overview reads the bucket: a reload must not change it.
-    CHECK(Tax::compute(loaded.getTransactions(), "") == Tax::compute(tm.getTransactions(), ""));
-    std::filesystem::remove_all(dir);
-}
 
 void testLedgerRebuildOnLoad() {
     SECTION("load: wallet ledgers are rebuilt from the saved rows (CDC)");

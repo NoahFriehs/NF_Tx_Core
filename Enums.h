@@ -48,7 +48,9 @@ enum Mode {
     // The app's own CSV export (v2 = a full restore, v1 = its balance sheet)
     OwnExport,
     // Trade Republic's account statement (the PDF's text, content order)
-    TradeRepublic
+    TradeRepublic,
+    // flatex's trade confirmations (one order per PDF, the text in content order)
+    Flatex
 };
 
 

@@ -7,6 +7,7 @@
 #include "TransactionParser.h"
 #include "BalanceSheet.h"
 #include "ExportCsv.h"
+#include "FlatexNote.h"
 #include "TradeRepublic.h"
 #include "TransactionManager.h"
 #include "FileLog.h"
@@ -84,6 +85,7 @@ int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     const std::string header = cleanCsvLine(lines[0]);
     if (header.rfind(CsvExport::kHeaderLineV1, 0) == 0) return OwnExport;
     if (TrStatement::looksLikeStatement(lines) || TrStatement::looksLikeCsv(lines)) return Mode::TradeRepublic;
+    if (FlatexNote::looksLikeNote(lines)) return Mode::Flatex;
     if (header.find("Date (UTC)") != std::string::npos) return BlockPit;
     if (header.find(R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw")
         != std::string::npos) return Kraken;
@@ -135,6 +137,7 @@ void TransactionParser::parseFromCsv(Mode mode) {
             break;
         case OwnExport:
         case TradeRepublic:
+        case Flatex:
             // Imported through their own restore / statement paths, never parsed here.
             break;
     }

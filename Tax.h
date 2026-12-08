@@ -62,7 +62,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 //!       KESt, whose deemed income (tax / 27.5 %) counts in deemed)
 //!   "TK;<year>;<F|D>;<gains>;<losses>;<dividends>;<fundDistributions>;<interest>;<deemed>;<withheld>"
 //!       the year's securities figures split for the E1kv: D = the KESt was
-//!       withheld (Trade Republic from 2025, a domestic mapping profile),
+//!       withheld (Trade Republic from 2025, a domestic mapping profile,
+//!       flatex),
 //!       F = self-declared; fund distributions = income naming an IE/LU ISIN
 //!   "TDF;<year>;<isin>;<eur|->" per fund held at the end of a year before
 //!       the broker withheld: its entered deemed distribution, "-" = none

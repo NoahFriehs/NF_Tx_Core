@@ -112,6 +112,14 @@ public:
     //! booked.
     size_t importTradeRepublic(const std::vector<std::string> &lines);
 
+    //! Books a flatex trade confirmation (FlatexNote::parse) into this
+    //! manager, fresh or not: the trade into a wallet keyed by its ISIN, at
+    //! the total paid (a buy) or received (a sale). No cash leg - there is
+    //! no account statement to balance it - so a buy counts as money put in.
+    //! A note whose order an earlier file booked is skipped. Returns the
+    //! rows booked (0 or 1).
+    size_t importFlatex(const std::vector<std::string> &lines);
+
     //! Books a CSV read through a mapping profile (MappedCsv::parse) into
     //! this manager, fresh or not: the cash leg into a wallet of its
     //! currency (when the profile books cash), an asset leg into its coin /

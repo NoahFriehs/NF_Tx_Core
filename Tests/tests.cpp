@@ -92,6 +92,7 @@ void testTaxOverview();
 void testTaxSecurities();
 void testTradeRepublicStatement();
 void testTradeRepublicExport();
+void testFlatexNotes();
 void testFire();
 void testMappedCsv();
 void testE1kv();
@@ -179,6 +180,7 @@ int main() {
     testTaxSecurities();
     testTradeRepublicStatement();
     testTradeRepublicExport();
+    testFlatexNotes();
     testFire();
     testMappedCsv();
     testE1kv();

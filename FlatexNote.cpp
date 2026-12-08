@@ -1,0 +1,113 @@
+#include "FlatexNote.h"
+
+#include <cmath>
+#include <regex>
+
+namespace {
+
+//! "1.234,56" / "-700,00" -> 1234.56 / -700
+double german(const std::string &s) {
+    std::string n;
+    for (char c: s) {
+        if (c == '.') continue;
+        n += c == ',' ? '.' : c;
+    }
+    return std::stod(n);
+}
+
+//! PDF text extractors write no-break spaces: plain spaces for the regexes.
+std::string plainSpaces(std::string s) {
+    for (const char *space: {"\xC2\xA0", "\xE2\x80\xAF", "\xE2\x80\x89"}) {
+        const std::string sp(space);
+        for (size_t at = s.find(sp); at != std::string::npos; at = s.find(sp, at + 1)) s.replace(at, sp.size(), " ");
+    }
+    return s;
+}
+
+const char *kAmount = R"((-?[0-9][0-9.]*,[0-9]+)\s*([A-Z]{3}))";
+
+//! The first "<label> <amount> <currency>" in [text]; the label repeats in
+//! the issue-surcharge block further down, the first is the trade's.
+bool amountOf(const std::string &text, const std::string &label, double &value, std::string &currency) {
+    std::smatch m;
+    if (!std::regex_search(text, m, std::regex(label + R"(:\s*)" + kAmount))) return false;
+    value = german(m[1]);
+    currency = m[2];
+    return true;
+}
+
+} // namespace
+
+namespace FlatexNote {
+
+bool looksLikeNote(const std::vector<std::string> &lines) {
+    bool bank = false, note = false;
+    for (const auto &l: lines) {
+        bank = bank || l.find("flatexDEGIRO Bank") != std::string::npos;
+        note = note || l.find("Wertpapierabrechnung") != std::string::npos;
+        if (bank && note) return true;
+    }
+    return false;
+}
+
+std::optional<Note> parse(const std::vector<std::string> &lines, std::string *error) {
+    auto fail = [error](const std::string &why) -> std::optional<Note> {
+        if (error) *error = why;
+        return std::nullopt;
+    };
+    std::string text;
+    for (const auto &l: lines) text += plainSpaces(l) + "\n";
+
+    Note n;
+    std::smatch m;
+    // "Nr. 351573328/1 Kauf AMUNDI PRIME ALL COUNTRY (IE0003XJA0J9/ETF151)": kind, name, ISIN / WKN.
+    if (!std::regex_search(text, m, std::regex(
+            R"(Nr\.\s*\S+\s+(Kauf|Verkauf)\s+(.+?)\s*\(([A-Z]{2}[A-Z0-9]{9}[0-9])(/[^)]*)?\))")))
+        return fail("no position line (Nr. ... Kauf/Verkauf NAME (ISIN/WKN))");
+    n.buy = m[1] == "Kauf";
+    n.name = m[2];
+    n.isin = m[3];
+
+    if (!std::regex_search(text, m, std::regex(R"(Auftragsnummer\s+(\S+))"))) return fail("no order number");
+    n.order = m[1];
+
+    if (!std::regex_search(text, m, std::regex(R"(Handelstag\s+(\d{2})\.(\d{2})\.(\d{4}))")))
+        return fail("no trade day");
+    n.date.tm_mday = std::stoi(m[1]);
+    n.date.tm_mon = std::stoi(m[2]) - 1;
+    n.date.tm_year = std::stoi(m[3]) - 1900;
+    n.date.tm_hour = 12;   // no time: mid-day keeps the date in any zone
+    if (std::regex_search(text, m, std::regex(R"(Ausf\S*hrungszeit\s+(\d{1,2}):(\d{2}))"))) {
+        n.date.tm_hour = std::stoi(m[1]);
+        n.date.tm_min = std::stoi(m[2]);
+    }
+
+    if (!std::regex_search(text, m, std::regex(R"(Ausgef\S*hrt:\s*([0-9][0-9.]*(,[0-9]+)?)\s*St\.)")))
+        return fail("no executed quantity");
+    n.quantity = german(m[1]);
+
+    std::string currency;
+    if (!amountOf(text, "Kurs", n.price, currency)) return fail("no price");
+    if (currency != "EUR") return fail("price in " + currency);
+    if (!amountOf(text, "Kurswert", n.value, currency)) return fail("no market value");
+    if (currency != "EUR") return fail("market value in " + currency);
+    if (!amountOf(text, "Endbetrag", n.total, currency)) return fail("no total");
+    if (currency != "EUR") return fail("total in " + currency);
+    for (const char *fee: {"Provision", "Eigene Spesen", "Fremde Spesen"}) {
+        double v = 0;
+        if (amountOf(text, fee, v, currency)) n.fees += std::fabs(v);
+    }
+    double tax = 0;
+    if (amountOf(text, R"(Einbeh\.\s*KESt)", tax, currency)) n.tax = std::fabs(tax);
+
+    if (n.quantity <= 0 || n.value <= 0) return fail("no quantity or value");
+    if (std::fabs(n.quantity * n.price - n.value) > 0.01 + n.value * 1e-6)
+        return fail("quantity x price does not match the market value");
+    // A buy pays value + fees; a sale returns value - fees - the KESt.
+    const double expected = n.buy ? -(n.value + n.fees + n.tax) : n.value - n.fees - n.tax;
+    if ((n.buy ? n.total >= 0 : n.total <= 0) || std::fabs(n.total - expected) > 0.01)
+        return fail("the fees and tax do not explain the total");
+    return n;
+}
+
+} // namespace FlatexNote

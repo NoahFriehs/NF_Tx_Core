@@ -10,6 +10,7 @@
 #include <set>
 
 #include "BalanceSheet.h"
+#include "FlatexNote.h"
 #include "TradeRepublic.h"
 
 namespace {
@@ -156,7 +157,8 @@ std::string mappedKindOf(const std::string &hash) {
 std::vector<Event> eventsOf(const BaseTransaction &tx) {
     const TransactionData d = tx.getTransactionData();
     Event e;
-    e.domestic = d.transactionHash.rfind("mpd:", 0) == 0;
+    // flatex.at is an Austrian bank: it withholds the KESt.
+    e.domestic = d.transactionHash.rfind("mpd:", 0) == 0 || FlatexNote::isFlatexHash(d.transactionHash);
     e.broker = TrStatement::isTradeRepublicHash(d.transactionHash);
     e.date = d.transactionDate;
     e.day = epochDay(d.transactionDate);
@@ -197,6 +199,12 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 Event x = make(Kind::SecSell, coin, std::fabs(amount), to == "EUR" ? toAmount : native,
                                to == "EUR" ? "EUR" : nativeCur);
                 x.statementSale = d.transactionHash.rfind(TrStatement::kStatementTag, 0) == 0;
+                // A flatex sale: its proceeds before the KESt (to-side), the cash after it (native).
+                if (FlatexNote::isFlatexHash(d.transactionHash) && to == "EUR" && toAmount - native > 0.005) {
+                    Event tax = make(Kind::TaxPaid, "EUR", 0, toAmount - native, "EUR");
+                    tax.brokerTaxRow = true;
+                    return {x, tax};
+                }
                 return {x};
             }
             default:

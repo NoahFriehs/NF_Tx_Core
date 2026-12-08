@@ -775,6 +775,7 @@ void TransactionManager::setTransactions(std::vector<BaseTransaction> &transacti
             throw std::invalid_argument("Custom mode not implemented");
         case OwnExport:
         case TradeRepublic:
+        case Flatex:
             // Imported through their own restore / statement paths, never set here.
             break;
     }

@@ -20,6 +20,7 @@ set(NF_TX_CORE_SOURCES
         ExportCsv.cpp
         FileLog.cpp
         Fire.cpp
+        FlatexNote.cpp
         Income.cpp
         LookThrough.cpp
         MappedCsv.cpp
@@ -69,6 +70,7 @@ if(NF_TX_CORE_BUILD_TESTS)
             Tests/test_e1kv.cpp
             Tests/test_income.cpp
             Tests/test_lookthrough.cpp
+            Tests/test_flatex.cpp
             library.cpp)
     target_link_libraries(NF_Tx_Core_Tests PRIVATE NF_Tx_Core_core)
     target_compile_definitions(NF_Tx_Core_Tests PRIVATE

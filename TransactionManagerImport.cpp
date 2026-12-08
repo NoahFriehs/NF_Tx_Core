@@ -17,6 +17,7 @@
 #include "FileLog.h"
 #include "BinaryUtil.h"
 #include "ExportCsv.h"
+#include "FlatexNote.h"
 #include "TradeRepublic.h"
 #include "MappedCsv.h"
 #include "Util/Util.h"
@@ -469,6 +470,61 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
                                              std::to_string(covered) + " covered by the export, " +
                                              std::to_string(st.failed) + " unreadable");
     return booked;
+}
+
+size_t TransactionManager::importFlatex(const std::vector<std::string> &lines) {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::string why;
+    const std::optional<FlatexNote::Note> note = FlatexNote::parse(lines, &why);
+    if (!note) {
+        failedLines = 1;
+        FileLog::w("TransactionManager", "flatex trade confirmation not booked: " + why);
+        return 0;
+    }
+    failedLines = 0;
+    // The order number is the note's identity: the same note under another
+    // file name (downloaded twice) books nothing.
+    const std::string hash = FlatexNote::kTag + note->order;
+    for (const auto &tx: transactions) {
+        if (tx.getTransactionHash() == hash) {
+            ++appendedDuplicateSkips_;
+            return 0;
+        }
+    }
+
+    // A buy costs the total paid (fees included); a sale returns the total
+    // received (after fees and the KESt withheld). The sale's to-side keeps
+    // the proceeds before the KESt: the tax pass reads the gain from it and
+    // the difference as the KESt withheld.
+    const long double total = std::fabs(note->total);
+    TransactionStruct s;
+    s.transactionId = BaseTransaction::getTxIdCounter();
+    BaseTransaction::setTxIdCounter(s.transactionId + 1);
+    s.transactionDate = note->date;
+    s.currencyType = note->isin;
+    s.amount = note->buy ? note->quantity : -note->quantity;
+    s.nativeAmount = note->buy ? total : -total;
+    s.transactionTypeString = note->buy ? "crypto_purchase" : "crypto_viban_exchange";
+    s.transactionType = note->buy ? crypto_purchase : crypto_viban_exchange;
+    s.description = std::string("flatex ") + (note->buy ? "Kauf " : "Verkauf ") + note->name + " " + note->isin;
+    s.transactionHash = hash;
+    s.notes = "EUR";
+    if (!note->buy) {
+        s.toCurrencyType = "EUR";
+        s.toAmount = note->value - note->fees;
+    }
+    BaseTransaction tx;
+    tx.fromTransactionStruct(s);
+    getOrCreateWallet(wallets, note->isin).addTransaction(tx);
+    transactions.push_back(tx);
+    appendCryptoKeys_.insert(appendKeyOf(tx, restoredBase_));
+    if (std::find(currencies.begin(), currencies.end(), note->isin) == currencies.end())
+        currencies.push_back(note->isin);
+    hasTxData = true;
+    isReadyFlag = true;
+    FileLog::i("TransactionManager", std::string("flatex ") + (note->buy ? "buy" : "sale") + " booked: " +
+                                     note->isin + " order " + note->order);
+    return 1;
 }
 
 size_t TransactionManager::importMapped(const std::vector<std::string> &lines, const MappedCsv::Profile &profile) {

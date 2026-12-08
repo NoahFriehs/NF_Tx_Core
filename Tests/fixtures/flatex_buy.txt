@@ -1,0 +1,46 @@
+035120227000 2000001234567890
+flatexDEGIRO Bank SE Niederlassung Österreich | Societas Europaea | Gadollaplatz 1 | 8010 Graz | Landesgericht für Zivilrechtssachen Graz
+Hauptniederlassung: flatexDEGIRO Bank SE | Omniturm | Große Gallusstr. 16-18 | 60312 Frankfurt am Main (Deutschland)
+Seite 1 von 2
+flatexDEGIRO Bank SE
+Kundenservice
+Gadollaplatz 1
+8010 Graz
+flatexDEGIRO Bank SE - Gadollaplatz 1 - A-8010 Graz
+0202270000001234567890
+Max Muster
+Musterweg 1
+1010 Wien
+ÖSTERREICH
+Graz, 15.03.2026
+Auftragsdatum 13.03.2026
+Handelstag 13.03.2026
+Ausführungszeit 09:41 Uhr
+Valuta 17.03.2026
+Auftragsnummer 123456789/1
+Ausf.platz/-art KVG/außerbörsl.
+Wertpapierabrechnung Kauf Fonds/Zertifikate
+Ihre Depotnummer: 10000000001
+Depotinhaber: Muster, Max
+Nr. 123456789/1 Kauf ISHSIII-CORE MSCI WORLD U.ETF (IE00B4L5Y983/A0RPWH)
+Ausgeführt: 1.010,500000 St. Kurswert: 86.314,89 EUR
+Kurs: 85,418000 EUR Provision: 5,90 EUR
+Devisenkurs: 1,000000 Eigene Spesen: 0,00 EUR
+* Fremde Spesen: 0,50 EUR
+Verwahrart: Wertpapierrechnung
+Lagerstelle: Clearstream Lux.
+Lagerland: Irland Bemessungsgrundlage: 0,00 EUR
+Gewinn/Verlust: 0,00 EUR ** Einbeh. KESt: 0,00 EUR
+Endbetrag: -86.321,29 EUR
+* Enthalten sind folgende Gebühren: Courtage: 0,00 EUR
+Tradinggebühr: 0,50 EUR
+Finanztransaktionssteuer: 0,00 EUR
+Sonstige: 0,00 EUR
+** Einbehaltene Kapitalertragsteuer. Details dazu finden Sie im Steuerreport unter der Transaktion-Nr.: 1000000001.
+Der Kurswert enthält 0,000% regulären Ausgabeaufschlag (AA) abzg. Rabatt
+Rabattierung: keine gezahlter AA: 0,00 EUR
+Kurs: 85,4180 EUR Kurswert: 86.314,8890 EUR
+Die Verrechnung der Endbeträge erfolgt über Ihr Konto Nr.: 10000000002
+Seite 2 von 2
+Die Wertpapiere sowie den Gegenwert werden wir entsprechend der Abrechnung mit dem angegebenen Valutatag
+buchen. Bitte prüfen Sie diese Abrechnung auf Richtigkeit und Vollständigkeit.
