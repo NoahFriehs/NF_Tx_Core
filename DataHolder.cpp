@@ -14,6 +14,7 @@
 #include "Tax.h"
 #include "E1kv.h"
 #include "Income.h"
+#include "LookThrough.h"
 #include "TransactionParser.h"
 #include "Util/Util.h"
 #include "FileLog.h"
@@ -321,6 +322,18 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         const std::tm today = SheetSerde::todayWallClock();
         return Income::compute(Tax::income(transactionManager->getTransactions(), arg),
                                Spending::epochDay(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday));
+    }
+    if (head == "LOOKTHROUGH") {
+        // "LOOKTHROUGH;<dimension>;<FC lines, '|'-joined>": the priced
+        // wallets spread over the compositions, the manual splits first.
+        const size_t cut = arg.find(';');
+        const std::string dimension = arg.substr(0, cut);
+        const std::string fetched = cut == std::string::npos ? std::string() : arg.substr(cut + 1);
+        LookThrough::Compositions manual;
+        for (const auto &s: sheet_.getFundSplits())
+            for (const auto &[key, pct]: s.weights) manual[s.isin][s.dimension][key] += pct;
+        return LookThrough::compute(dimension, transactionManager->getWalletValues(),
+                                    LookThrough::parseFetched(fetched), manual);
     }
     if (head == "TAX" || head == "E1KV") {
         std::map<std::pair<int, std::string>, double> deemed;

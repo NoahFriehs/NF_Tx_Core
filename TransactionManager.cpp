@@ -699,6 +699,15 @@ double TransactionManager::getTotalValueOfAssetsIncludingBuffer() const {
     return static_cast<double>(sum);
 }
 
+std::map<std::string, double> TransactionManager::getWalletValues() const {
+    std::map<std::string, double> out;
+    for (const auto &[currency, balance]: walletBalanceMap) {
+        if (currency == "EUR" && balance.nativeBalance < 0) continue;
+        out[currency] = balance.nativeBalance;
+    }
+    return out;
+}
+
 double TransactionManager::getTotalBonus() const {
     return walletsBalance.nativeBonusBalance;
 }

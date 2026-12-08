@@ -93,6 +93,7 @@ void testFire();
 void testMappedCsv();
 void testE1kv();
 void testIncome();
+void testLookThrough();
 
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
@@ -176,6 +177,7 @@ int main() {
     testMappedCsv();
     testE1kv();
     testIncome();
+    testLookThrough();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

@@ -21,6 +21,7 @@ set(NF_TX_CORE_SOURCES
         FileLog.cpp
         Fire.cpp
         Income.cpp
+        LookThrough.cpp
         MappedCsv.cpp
         Price/AssetValue.cpp
         Price/Cache.cpp
@@ -67,6 +68,7 @@ if(NF_TX_CORE_BUILD_TESTS)
             Tests/test_mapped.cpp
             Tests/test_e1kv.cpp
             Tests/test_income.cpp
+            Tests/test_lookthrough.cpp
             library.cpp)
     target_link_libraries(NF_Tx_Core_Tests PRIVATE NF_Tx_Core_core)
     target_compile_definitions(NF_Tx_Core_Tests PRIVATE

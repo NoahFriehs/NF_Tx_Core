@@ -314,6 +314,10 @@ public:
     //! worth, the buffer is the user's tracked cash.
     double getTotalValueOfAssetsIncludingBuffer() const;
 
+    //! The EUR value of each inner wallet (currency -> value), priced as in
+    //! [getTotalValueOfAssetsIncludingBuffer]: a negative buffer counts 0.
+    std::map<std::string, double> getWalletValues() const;
+
     //! Return the total value of assets on card
     double getTotalValueOfAssetsCard() const;
 

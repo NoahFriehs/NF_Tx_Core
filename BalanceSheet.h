@@ -144,6 +144,17 @@ struct ForeignTax {
     double eur = 0;
 };
 
+//! A fund's manual split in one look-through dimension (kind "FS"): wins
+//! over the issuer's published composition.
+struct FundSplit {
+    std::string id;
+    std::string isin;
+    //! COUNTRY, REGION or SECTOR.
+    std::string dimension;
+    //! key -> percent, in input order; the sum is at most 100.
+    std::vector<std::pair<std::string, double>> weights;
+};
+
 //! One watched coin or ticker (the watchlist collection): followed, not held.
 struct WatchItem {
     //! App-generated id (a UUID), the upsert/delete key.
@@ -324,6 +335,7 @@ public:
     //! The deemed distributions (active; input order).
     const std::vector<DeemedDistribution> &getDeemed() const { return deemed_; }
     const std::vector<ForeignTax> &getForeignTax() const { return foreignTax_; }
+    const std::vector<FundSplit> &getFundSplits() const { return fundSplits_; }
 
     //! The budget collection (active; input order).
     const std::vector<Budget> &getBudgets() const { return budgets_; }
@@ -460,7 +472,7 @@ public:
     //! The watchlist line (kind "W"):
     //!   W;<id>;<symbol>;<added YYYY-MM-DD>
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S", "T", "CM", "BG", "W", "DD", "QW" and "MP" (a mapping
+    //! "L", "A", "G", "AL", "S", "T", "CM", "BG", "W", "DD", "QW", "FS" and "MP" (a mapping
     //! profile, MappedCsv::toLine) ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
@@ -548,6 +560,10 @@ private:
     //! "QW;<id>;<year>;<eur>" - year 1900..2100, eur >= 0.
     static bool parseForeignTaxLine(const std::string &line, std::string &outId, ForeignTax &out);
     static std::string foreignTaxLine(const ForeignTax &t);
+    //! "FS;<id>;<isin>;<COUNTRY|REGION|SECTOR>;<key>=<pct>|<key>=<pct>..." -
+    //! keys without '=' / '|', percents > 0, at most 100 in sum.
+    static bool parseFundSplitLine(const std::string &line, std::string &outId, FundSplit &out);
+    static std::string fundSplitLine(const FundSplit &s);
     //! Parse + validate one manual transaction (the "T" kind).
     static bool parseManualLine(const std::string &line, std::string &outId,
                                 ManualTx &out);
@@ -571,6 +587,7 @@ private:
     std::vector<WatchItem> watchlist_;
     std::vector<DeemedDistribution> deemed_;
     std::vector<ForeignTax> foreignTax_;
+    std::vector<FundSplit> fundSplits_;
     //! The user's mapping profiles (kind "MP"), stored as their normalized
     //! lines (MappedCsv::toLine), id -> line in stored order.
     std::vector<std::pair<std::string, std::string>> mappedProfiles_;
