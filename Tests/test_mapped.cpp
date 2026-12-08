@@ -274,19 +274,25 @@ static void testMappedPreview() {
 }
 
 static void testMappedFlatex() {
-    SECTION("mapped: the provisional flatex built-in, detected by its columns");
-    const auto lines = loadFixture("flatex_depot.csv");
+    SECTION("mapped: the provisional flatex profile, disabled as a built-in, still reads its columns");
+    auto lines = loadFixture("flatex_depot.csv");
     if (lines.empty()) return;
     CHECK(TransactionParser::detectMode(lines) == -1);
-    CHECK(detectMode(lines) == Mode::Custom);
-    const MappedCsv::Profile *flatex = MappedCsv::matchBuiltin(lines);
-    CHECK(flatex != nullptr && flatex->id == "flatex-depot" && !flatex->verified);
+    // Disabled: neither auto-detected nor offered among the built-ins.
+    CHECK(detectMode(lines) == -1);
+    CHECK(MappedCsv::matchBuiltin(lines) == nullptr);
+    for (const auto &b: MappedCsv::builtins()) CHECK(b.id != "flatex-depot");
     CHECK(mappedBuiltins().size() == MappedCsv::builtins().size());
+    const MappedCsv::Profile &flatex = MappedCsv::flatexDepot();
+    CHECK(flatex.id == "flatex-depot" && !flatex.verified);
+    CHECK(MappedCsv::findHeader(lines, flatex, false) >= 0);   // its own detection still matches
     // The known families keep their mode.
     CHECK(detectMode(loadFixture("kraken_trades.csv")) == Mode::Kraken);
     CHECK(detectMode({"a,b,c", "1,2,3"}) == -1);
 
-    // No profile line: the built-in found by the header books the file.
+    CHECK(!initWithData(lines, Mode::Custom, "tests.log", 0));   // no profile line, no built-in
+    // With its profile line the file books as before.
+    lines.insert(lines.begin(), MappedCsv::toLine(flatex));
     CHECK(initWithData(lines, Mode::Custom, "tests.log", 0));
     TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
     tm->calculateWalletBalances();

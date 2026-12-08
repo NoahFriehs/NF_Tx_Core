@@ -94,16 +94,15 @@ static void testE1kvMappedForeign() {
 
 static void testE1kvDomesticAndSheet() {
     SECTION("e1kv: a domestic profile (flatex.at) lands in the withheld column; the QW entry");
-    const MappedCsv::Profile *flatex = nullptr;
-    for (const auto &b: MappedCsv::builtins())
-        if (b.id == "flatex-depot") flatex = &b;
+    const MappedCsv::Profile *flatex = &MappedCsv::flatexDepot();
     CHECK(flatex != nullptr && flatex->domestic);
     CHECK(flatex != nullptr && MappedCsv::toLine(*flatex).find("|dm=1") != std::string::npos);
     MappedCsv::Profile back;
     CHECK(flatex != nullptr && MappedCsv::fromLine(MappedCsv::toLine(*flatex), back) && back.domestic);
 
-    const auto lines = loadFixture("flatex_depot.csv");
+    auto lines = loadFixture("flatex_depot.csv");
     if (lines.empty()) return;
+    lines.insert(lines.begin(), MappedCsv::toLine(*flatex));
     CHECK(initWithData(lines, Mode::Custom, "tests.log", 0));
     TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
     for (const auto &tx: tm->getTransactions()) CHECK(tx.getTransactionHash().rfind("mpd:flatex-depot:", 0) == 0);

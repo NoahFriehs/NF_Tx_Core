@@ -111,6 +111,10 @@ Result parse(const std::vector<std::string> &lines, const Profile &profile);
 
 //! The built-in profiles (provisional ones carry verified = false).
 const std::vector<Profile> &builtins();
+//! flatex Depotumsätze, provisional and NOT among builtins(): flatex.at
+//! offers no transaction CSV. Kept for a flatex.de / real export; usable as
+//! an explicit profile line.
+const Profile &flatexDepot();
 //! The first built-in profile whose detection matches [lines], or nullptr.
 const Profile *matchBuiltin(const std::vector<std::string> &lines);
 

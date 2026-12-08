@@ -645,9 +645,8 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
     return result;
 }
 
-const std::vector<Profile> &builtins() {
-    static const std::vector<Profile> kBuiltins = [] {
-        std::vector<Profile> list;
+const Profile &flatexDepot() {
+    static const Profile kProfile = [] {
         // flatex Depotumsätze, from public converters and forum posts (no
         // real file yet): ';'-separated, columns found by name, the booking
         // text decides the kind, the quantity is negative on sales.
@@ -670,7 +669,18 @@ const std::vector<Profile> &builtins() {
         flatex.verified = false;
         // flatex.at, the Austrian bank: it withholds the KESt.
         flatex.domestic = true;
-        list.push_back(flatex);
+        return flatex;
+    }();
+    return kProfile;
+}
+
+const std::vector<Profile> &builtins() {
+    static const std::vector<Profile> kBuiltins = [] {
+        std::vector<Profile> list;
+        // flatex Depotumsätze (flatexDepot) is disabled: flatex.at offers
+        // its customers no transaction CSV, flatex comes in as trade
+        // confirmation PDFs (Mode::Flatex).
+
 
         // The app's watch-only address sync (its own rendering of public
         // chain data): coins in and out of the user's own addresses. An
