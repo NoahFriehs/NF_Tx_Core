@@ -145,6 +145,13 @@ void TransactionManager::createCardWallets() {
 }
 
 void TransactionManager::addTransactionsToWallets() {
+    if (parseBudgetExceeded()) {
+        FileLog::e("TransactionManager", "Parse budget exceeded: aborting wallet build");
+        // Every row was parsed; the AGGREGATION stopped (the report keeps
+        // the count at 0 - a row count would be a lie here).
+        markLastParseCut(0);
+        return;
+    }
     if (hasTxData) {
         if (currentMode == Mode::BlockPit) {
             addBlockPitTransactionsToWallets(0, transactions.size());
@@ -157,13 +164,6 @@ void TransactionManager::addTransactionsToWallets() {
 }
 
 void TransactionManager::addCardTransactionsToWallets(size_t begin, size_t count) {
-    if (parseBudgetExceeded()) {
-        FileLog::e("TransactionManager", "Parse budget exceeded: aborting wallet build");
-        // Every row was parsed; the AGGREGATION stopped (the report keeps
-        // the count at 0 - a row count would be a lie here).
-        markLastParseCut(0);
-        return;
-    }
     // [begin, end): the rows assigned in THIS pass - the full bucket after
     // an init, only the freshly appended rows on the multi-file append (the
     // per-row assignment below is row-local; re-running it over existing rows
@@ -196,13 +196,6 @@ static LedgerDelta proceedsDelta(const BaseTransaction &tx) {
 }
 
 void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count) {
-    if (parseBudgetExceeded()) {
-        FileLog::e("TransactionManager", "Parse budget exceeded: aborting wallet build");
-        // Every row was parsed; the AGGREGATION stopped (the report keeps
-        // the count at 0 - a row count would be a lie here).
-        markLastParseCut(0);
-        return;
-    }
     const size_t end = std::min(begin + count, transactions.size());
     for (size_t i = begin; i < end; ++i) {
         auto &tx = transactions[i];
@@ -285,6 +278,11 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                 // Parsed (the tax overview reads them) but not booked into a wallet.
                 break;
             case STRING:
+                // A crypto-to-crypto trade (a Kraken pair quoted in a coin).
+                if (!tx.getToCurrencyType().empty() && tx.getToAmount() > 0) {
+                    bookSwap(tx);
+                    break;
+                }
                 FileLog::w("TransactionManager",
                            "Unknown transaction type: " + tx.getTransactionTypeString());
                 break;
@@ -296,34 +294,27 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
     }
 }
 
+void TransactionManager::bookSwap(BaseTransaction &tx) {
+    // A credit on the incoming asset's wallet and a matching debit on the
+    // outgoing asset's wallet.
+    auto *inWallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
+    auto *outWallet = &getOrCreateWallet(wallets, tx.getToCurrencyType());
+    tx.setWalletId(inWallet->getWalletId());
+    tx.setFromWalletId(outWallet->getWalletId());
+    inWallet->addTransaction(tx);
+    BaseTransaction debit = tx;   // stored copy for the outgoing wallet
+    debit.setCurrencyType(tx.getToCurrencyType());
+    debit.setAmount(-tx.getToAmount());
+    debit.setToAmount(0);
+    outWallet->addTransaction(debit);   // sets debit.walletId
+}
+
 void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t count) {
-    if (parseBudgetExceeded()) {
-        FileLog::e("TransactionManager", "Parse budget exceeded: aborting wallet build");
-        // Every row was parsed; the AGGREGATION stopped (the report keeps
-        // the count at 0 - a row count would be a lie here).
-        markLastParseCut(0);
-        return;
-    }
     // Amounts are signed (see BaseTransaction::parseBlockPit): positive values
     // credit, negative values debit the wallet that owns the asset.
     const size_t end = std::min(begin + count, transactions.size());
     for (size_t i = begin; i < end; ++i) {
         auto &tx = transactions[i];
-        // Splits a crypto-to-crypto swap into a credit on the incoming asset's
-        // wallet and a matching debit on the outgoing asset's wallet.
-        auto addSwap = [this](BaseTransaction &tx) {
-            auto *inWallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
-            auto *outWallet = &getOrCreateWallet(wallets, tx.getToCurrencyType());
-            tx.setWalletId(inWallet->getWalletId());
-            tx.setFromWalletId(outWallet->getWalletId());
-            inWallet->addTransaction(tx);
-            BaseTransaction debit = tx;   // stored copy for the outgoing wallet
-            debit.setCurrencyType(tx.getToCurrencyType());
-            debit.setAmount(-tx.getToAmount());
-            debit.setToAmount(0);
-            outWallet->addTransaction(debit);   // sets debit.walletId
-        };
-
         switch (tx.getTransactionType()) {
             case crypto_purchase: {
                 // Fiat → crypto purchase (positive amount) or sale (negative
@@ -426,7 +417,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 // Swaps and unknown labels. Every transaction must end up in a
                 // wallet, otherwise removeEmptyWallets() leaves it dangling.
                 if (!tx.getToCurrencyType().empty() && tx.getToAmount() > 0) {
-                    addSwap(tx);
+                    bookSwap(tx);
                 } else if (!tx.getCurrencyType().empty()) {
                     auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                     tx.setWalletId(wallet->getWalletId());
@@ -834,6 +825,13 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
     std::lock_guard<std::mutex> lock(mutex);
     if (txs.empty()) return 0;
     if (mode == Mode::Custom) throw std::invalid_argument("Custom mode not implemented");
+    // Checked before the bucket changes: rows added but never booked would
+    // still count as duplicates on the next import of the same file.
+    if (parseBudgetExceeded()) {
+        FileLog::e("TransactionManager", "Parse budget exceeded: append not booked");
+        markLastParseCut(lastParseUnprocessedRows() + static_cast<int>(txs.size()));
+        return 0;
+    }
     const bool card = (mode == Mode::Card || mode == Mode::CurveCard);
     auto &bucket = card ? cardTransactions : transactions;
 

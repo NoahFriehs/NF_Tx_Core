@@ -45,8 +45,10 @@
 // absent) - never as a silent half-state. The app's guarded re-import is
 // the recovery (Room fallback + the fast-start re-parse).
 //
-// Writes are atomic: data goes to "<name>.tmp" and is renamed over the
-// target, so a crash mid-save can never corrupt the previous file.
+// Writes are atomic: data goes to "<name>.tmp" (synced to disk) and is
+// renamed over the target, so a crash mid-save can never corrupt the
+// previous file. A save of several files stages them all before the first
+// rename, so a failed write leaves the whole previous set in place.
 
 #ifndef NF_TX_CORE_BINARYUTIL_H
 #define NF_TX_CORE_BINARYUTIL_H
@@ -59,6 +61,11 @@
 #include <cstring>
 #include <functional>
 #include <filesystem>
+#include <initializer_list>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include "FileLog.h"
 #include "Structs.h"
 #include "Enums.h"
@@ -476,10 +483,46 @@ inline bool readWalletBody(Reader &r, WalletStruct &w, TxRecordLayout layout) {
 }
 
 // ---------------------------------------------------------------------------
-// Atomic file write: header (CURRENT version), callback, rename .tmp over
-// the target.
+// Atomic file write: header (CURRENT version), callback, sync, rename .tmp
+// over the target. [stageOnly] stops before the rename (commitStaged does it).
 // ---------------------------------------------------------------------------
-inline bool writeFileCurrent(const std::string &path, const std::function<bool(Writer &)> &emit) {
+inline bool syncToDisk(const std::string &path) {
+#ifndef _WIN32
+    // Without it a power loss after the rename can leave an empty file.
+    const int fd = ::open(path.c_str(), O_RDONLY);
+    if (fd < 0) return false;
+    const bool ok = ::fsync(fd) == 0;
+    ::close(fd);
+    return ok;
+#else
+    (void) path;
+    return true;
+#endif
+}
+
+inline bool commitStaged(std::initializer_list<std::string> paths) {
+    bool ok = true;
+    for (const auto &path: paths) {
+        std::error_code ec;
+        std::filesystem::rename(path + ".tmp", path, ec);
+        if (ec) {
+            FileLog::e("BinaryUtil", "Rename failed for " + path + ": " + ec.message());
+            std::filesystem::remove(path + ".tmp", ec);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+inline void discardStaged(std::initializer_list<std::string> paths) {
+    for (const auto &path: paths) {
+        std::error_code ec;
+        std::filesystem::remove(path + ".tmp", ec);
+    }
+}
+
+inline bool writeFileCurrent(const std::string &path, const std::function<bool(Writer &)> &emit,
+                             bool stageOnly = false) {
     const std::string tmpPath = path + ".tmp";
     {
         std::ofstream f(tmpPath, std::ios::binary | std::ios::trunc);
@@ -493,33 +536,37 @@ inline bool writeFileCurrent(const std::string &path, const std::function<bool(W
         Writer w(f);
         if (!emit(w) || !w.ok()) {
             FileLog::e("BinaryUtil", "Serialization failed: " + path);
+            f.close();
+            discardStaged({path});
             return false;
         }
         f.flush();
         if (!f.good()) {
             FileLog::e("BinaryUtil", "Flush failed: " + path);
+            f.close();
+            discardStaged({path});
             return false;
         }
     }
-    std::error_code ec;
-    std::filesystem::rename(tmpPath, path, ec);
-    if (ec) {
-        FileLog::e("BinaryUtil", "Rename failed for " + path + ": " + ec.message());
-        std::filesystem::remove(tmpPath);
+    if (!syncToDisk(tmpPath)) {
+        FileLog::e("BinaryUtil", "Sync failed: " + path);
+        discardStaged({path});
         return false;
     }
-    return true;
+    return stageOnly || commitStaged({path});
 }
 
-inline bool writeWalletStore(const std::string &path, const std::vector<WalletStruct> &in) {
+inline bool writeWalletStore(const std::string &path, const std::vector<WalletStruct> &in,
+                             bool stageOnly = false) {
     return writeFileCurrent(path, [&in](Writer &w) {
         w.count(in.size());
         for (const auto &wallet: in) writeWallet(w, wallet);
         return w.ok();
-    });
+    }, stageOnly);
 }
 
-inline bool writeStateFile(const std::string &path, const TransactionManagerState &st) {
+inline bool writeStateFile(const std::string &path, const TransactionManagerState &st,
+                           bool stageOnly = false) {
     // The v5 and v6 tail sections (the user-owned balance-sheet text, then
     // the restored-base flag and the unbooked bucket rows) ride the
     // version byte, so an older reader never sees them and a reader can
@@ -541,7 +588,7 @@ inline bool writeStateFile(const std::string &path, const TransactionManagerStat
             for (const auto &tx: *rows) writeTransaction(w, toTransactionData(tx));
         }
         return w.ok();
-    });
+    }, stageOnly);
 }
 
 // ---------------------------------------------------------------------------

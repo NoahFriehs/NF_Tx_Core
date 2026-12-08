@@ -276,6 +276,7 @@ void TransactionParser::parseKraken() {
         return;
     }
 
+    size_t unconverted = 0;
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
         if (TransactionManager::parseBudgetExceeded()) {
@@ -287,6 +288,7 @@ void TransactionParser::parseKraken() {
         BaseTransaction transaction;
         try {
             transaction.parseKraken(cleanCsvLine(item));
+            if (!convertNativeToEur(transaction)) ++unconverted;
             transactions.push_back(transaction);
         } catch (const std::exception &e) {
             // Skip the broken line, continue with the rest (same behavior
@@ -297,6 +299,10 @@ void TransactionParser::parseKraken() {
         }
     }
 
+    if (unconverted > 0) {
+        FileLog::w("TransactionParser", std::to_string(unconverted) +
+                                                " Kraken trade(s) kept in their quote currency: no EUR rate yet");
+    }
     FileLog::i("TransactionParser",
                "Parsed " + std::to_string(transactions.size()) + " transactions" +
                        (failedLines > 0

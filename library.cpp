@@ -66,10 +66,20 @@ static bool mappedInput(const std::vector<std::string> &data, MappedCsv::Profile
     return true;
 }
 
+namespace {
+// Releases the parse budget however the call ends (an early return or a
+// throw), so a later call never runs against this call's deadline. The
+// release keeps the cut flags readable.
+struct ParseBudgetRelease {
+    ~ParseBudgetRelease() { TransactionManager::setParseBudgetMs(0); }
+};
+} // namespace
+
 bool initWithData(const std::vector<std::string> &data, int mode,
                   const std::string &logFilePath, long long parseBudgetMs) {
 
     TransactionManager::setParseBudgetMs(parseBudgetMs);
+    const ParseBudgetRelease budgetRelease;
 
     FileLog::init(logFilePath, true, FileLog::LOG_DEBUG);
 
@@ -86,7 +96,6 @@ bool initWithData(const std::vector<std::string> &data, int mode,
         auto restoredManager = std::make_unique<TransactionManager>();
         std::string sheetSection;
         const size_t restored = restoredManager->restoreOwnExport(data, sheetSection);
-        TransactionManager::setParseBudgetMs(0);
         if (!restoredManager->isReady()) {
             FileLog::e("library", "initWithData: not an export of this app");
             return false;
@@ -121,7 +130,6 @@ bool initWithData(const std::vector<std::string> &data, int mode,
     if (mode == Mode::TradeRepublic) {
         auto statementManager = std::make_unique<TransactionManager>();
         const size_t booked = statementManager->importTradeRepublic(data);
-        TransactionManager::setParseBudgetMs(0);
         if (booked == 0) {
             FileLog::e("library", "initWithData: no readable Trade Republic statement rows");
             return false;
@@ -134,6 +142,10 @@ bool initWithData(const std::vector<std::string> &data, int mode,
     TimeSpan timeSpan;
     timeSpan.start();
 
+    if (data.empty()) {
+        FileLog::e("library", "initWithData: the file is empty");
+        return false;
+    }
     // parseFromCsv data
     TransactionParser parser(data);
     try {
@@ -145,6 +157,14 @@ bool initWithData(const std::vector<std::string> &data, int mode,
 
     long double end = timeSpan.end();
     FileLog::i("library", "Parsing took " + std::to_string(end) + " milliseconds");
+
+    if (parser.getTransactions().empty()) {
+        // Zero parsable rows: a clean failure, the live model is untouched.
+        FileLog::e("library",
+                   "initWithData: no parsable rows (failed lines: " +
+                   std::to_string(parser.getFailedLines()) + ")");
+        return false;
+    }
 
     auto transactionManager = std::make_unique<TransactionManager>();
 
@@ -160,9 +180,6 @@ bool initWithData(const std::vector<std::string> &data, int mode,
 
     dataHolder.SetTransactionManager(std::move(transactionManager));
     dataHolder.syncManual();
-
-    // Release the budget for the next call on this thread.
-    TransactionManager::setParseBudgetMs(0);
 
     // return true if successful
     return dataHolder.isInitialized();
@@ -208,16 +225,20 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
     FileLog::i("library", "Data size: " + std::to_string(data.size()));
 
     TransactionManager::setParseBudgetMs(parseBudgetMs);
+    const ParseBudgetRelease budgetRelease;
 
     TimeSpan timeSpan;
     timeSpan.start();
 
+    if (data.empty()) {
+        FileLog::e("library", "appendWithData: the file is empty");
+        return false;
+    }
     // Same parser and budget contract as initWithData.
     TransactionParser parser(data);
     try {
         parser.parseFromCsv(static_cast<Mode>(mode));
     } catch (std::exception &e) {
-        TransactionManager::setParseBudgetMs(0);
         FileLog::e("library", e.what());
         return false;
     }
@@ -232,7 +253,6 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
     if (parser.getTransactions().empty()) {
         // Zero parsable rows: the same contract as initWithData's empty set
         // - a clean failure, the live model is untouched.
-        TransactionManager::setParseBudgetMs(0);
         FileLog::e("library",
                    "appendWithData: no parsable rows (failed lines: " +
                    std::to_string(parser.getFailedLines()) + ")");
@@ -246,9 +266,6 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
 
     end = timeSpan.end();
     FileLog::i("library", "Appending took " + std::to_string(end) + " milliseconds");
-
-    // Release the budget for the next call on this thread.
-    TransactionManager::setParseBudgetMs(0);
 
     FileLog::i("library",
                "Append finished: " + std::to_string(parser.getTransactions().size()) +

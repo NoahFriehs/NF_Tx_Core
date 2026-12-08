@@ -374,8 +374,25 @@ bool parseNumber(const std::string &raw, char decimal, double &out) {
         negative = true;
         t = t.substr(1, t.size() - 2);
     }
+    std::string exponent;   // "e-7": spreadsheets write small amounts in scientific notation
     for (size_t i = 0; i < t.size(); ++i) {
         const unsigned char c = static_cast<unsigned char>(t[i]);
+        if (!exponent.empty() && (std::isdigit(c) || c == '.' || c == ',' || c == '-')) {
+            return false;   // a number after the exponent
+        }
+        if ((c == 'e' || c == 'E') && i > 0 && std::isdigit(static_cast<unsigned char>(t[i - 1]))) {
+            size_t j = i + 1;
+            std::string e = "e";
+            if (j < t.size() && (t[j] == '+' || t[j] == '-')) e += t[j++];
+            const size_t digitsFrom = j;
+            while (j < t.size() && std::isdigit(static_cast<unsigned char>(t[j]))) e += t[j++];
+            if (j > digitsFrom) {
+                exponent = e;
+                i = j - 1;
+                continue;
+            }
+            if (e.size() > 1) return false;   // "1e+" without digits
+        }
         if (std::isdigit(c) || c == '.' || c == ',') {
             s += static_cast<char>(c);
         } else if (c == '-') {
@@ -412,6 +429,7 @@ bool parseNumber(const std::string &raw, char decimal, double &out) {
             clean += c;
         }
     }
+    clean += exponent;
     try {
         size_t used = 0;
         const double v = std::stod(clean, &used);
@@ -422,6 +440,52 @@ bool parseNumber(const std::string &raw, char decimal, double &out) {
         return false;
     }
 }
+
+namespace {
+
+// The decimal mark one number proves ('\0' = none: "1,234" may be either).
+char decimalEvidence(const std::string &cell) {
+    std::string marks;
+    size_t lastMark = std::string::npos, digitsAfter = 0;
+    for (size_t i = 0; i < cell.size(); ++i) {
+        const char c = cell[i];
+        if ((c == 'e' || c == 'E') && i > 0 && std::isdigit(static_cast<unsigned char>(cell[i - 1]))) break;
+        if (c == '.' || c == ',') {
+            marks += c;
+            lastMark = i;
+            digitsAfter = 0;
+        } else if (std::isdigit(static_cast<unsigned char>(c)) && lastMark != std::string::npos) {
+            ++digitsAfter;
+        }
+    }
+    if (marks.empty()) return 0;
+    const char last = marks.back();
+    const char other = last == '.' ? ',' : '.';
+    if (marks.find(other) != std::string::npos) return last;      // "1.234,5"
+    if (marks.size() > 1) return other;                           // "1.234.567"
+    return digitsAfter == 3 ? 0 : last;                           // "12,5" yes, "1,234" no
+}
+
+// One decimal mark for the whole file: a value that proves it ("12,50")
+// decides the ambiguous ones ("1,234"). Conflicting evidence keeps the
+// per-value guess.
+char inferDecimal(const std::vector<std::string> &lines, size_t from, const std::map<std::string, size_t> &col,
+                  char delimiter) {
+    bool dot = false, comma = false;
+    for (size_t i = from; i < lines.size(); ++i) {
+        const std::vector<std::string> f = splitCsvLine(lines[i], delimiter);
+        for (const char *field: {"amount", "quantity", "price", "fee", "tax"}) {
+            const auto it = col.find(field);
+            if (it == col.end() || it->second >= f.size()) continue;
+            const char mark = decimalEvidence(f[it->second]);
+            dot = dot || mark == '.';
+            comma = comma || mark == ',';
+        }
+    }
+    return dot == comma ? 0 : (dot ? '.' : ',');
+}
+
+} // namespace
 
 bool parseDate(const std::string &raw, const std::string &format, std::tm &out) {
     const std::string s = trim(raw);
@@ -471,6 +535,9 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
     std::sort(rules.begin(), rules.end(),
               [](const auto &a, const auto &b) { return a.first.size() > b.first.size(); });
 
+    const char decimal = profile.decimal != 0
+                                 ? profile.decimal
+                                 : inferDecimal(lines, static_cast<size_t>(result.header) + 1, col, profile.delimiter);
     for (size_t i = static_cast<size_t>(result.header) + 1; i < lines.size(); ++i) {
         std::string line = lines[i];
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
@@ -483,7 +550,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         };
         auto number = [&](const char *field, double &out) {
             const std::string c = cell(field);
-            return !c.empty() && parseNumber(c, profile.decimal, out);
+            return !c.empty() && parseNumber(c, decimal, out);
         };
         Row row;
         row.line = i + 1;

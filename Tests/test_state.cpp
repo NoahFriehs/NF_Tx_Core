@@ -912,6 +912,37 @@ void testTaxOverview() {
         CHECK(hasLine(out, "TY;2024;24000;0;0;24000;6600;1;0;0;0"));
     }
 
+    SECTION("tax: two swap rows in one minute each carry their own basis (BlockPit)");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.01.2023 10:00:00", "Kraken", "Trade", "EUR", "10000", "BTC", "1"),
+                bpLine("01.01.2023 11:00:00", "Kraken", "Trade", "EUR", "1000", "SOL", "10"),
+                bpLine("01.06.2023 10:00:00", "Kraken", "Trade", "BTC", "1", "ETH", "20"),
+                bpLine("01.06.2023 10:00:00", "Kraken", "Trade", "SOL", "10", "ADA", "1000"),
+                bpLine("01.01.2024 10:00:00", "Kraken", "Trade", "ETH", "20", "EUR", "30000"),
+                bpLine("01.02.2024 10:00:00", "Kraken", "Trade", "ADA", "1000", "EUR", "1500"),
+        }, Mode::BlockPit);
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;10000;20000;NEU"));
+        CHECK(hasLine(out, "TD;2024-02-01;ADA;1000;1500;1000;500;NEU"));
+    }
+
+    SECTION("tax: a Kraken trade quoted in a coin is a swap that carries the basis");
+    {
+        auto tm = tmFromLines({
+                R"("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")",
+                R"("T1","O1","XXBTZEUR","2023-01-01 10:00:00","buy","limit",10000.0,10000.0,0.0,1.0,0.0,"x","L1")",
+                R"("T2","O2","XETHXXBT","2023-06-01 10:00:00","buy","limit",0.05,0.5,0.0,10.0,0.0,"x","L2")",
+                R"("T3","O3","XETHZEUR","2024-01-01 10:00:00","sell","limit",2000.0,20000.0,0.0,10.0,0.0,"x","L3")",
+        }, Mode::Kraken);
+        CHECK(Tax::needs(tm->getTransactions()).empty());
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        // Half the BTC (basis 5000) became the 10 ETH, sold for 20000.
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;10;20000;5000;15000;NEU"));
+        CHECK(!hasLine(out, "TW;UNCOVERED;ETH;10"));
+    }
+
     SECTION("tax: before 1.3.2022 the speculation rule - held at most a year vs longer, Neu always (hand fixture)");
     {
         auto tm = tmFromLines({

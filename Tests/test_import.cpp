@@ -271,9 +271,60 @@ void testKrakenFixture() {
     CHECK(splitKrakenPair("ETHUSDT") == std::make_pair(std::string("ETH"), std::string("USDT")));
     CHECK(splitKrakenPair("XETHXXBT") == std::make_pair(std::string("ETH"), std::string("BTC")));
     CHECK(splitKrakenPair("DOTUSD") == std::make_pair(std::string("DOT"), std::string("USD")));
+    // A base ending in Z / X is not cut into a prefixed quote.
+    CHECK(splitKrakenPair("XTZEUR") == std::make_pair(std::string("XTZ"), std::string("EUR")));
+    CHECK(splitKrakenPair("XTZUSD") == std::make_pair(std::string("XTZ"), std::string("USD")));
+    CHECK(splitKrakenPair("IMXXBT") == std::make_pair(std::string("IMX"), std::string("BTC")));
+    CHECK(splitKrakenPair("USDTZEUR") == std::make_pair(std::string("USDT"), std::string("EUR")));
     CHECK(getKrakenCurrencyType("DOT.S") == "DOT");
     CHECK(getKrakenCurrencyType("ETH2.S") == "ETH");
     CHECK(getKrakenCurrencyType("XXDG") == "DOGE");
+
+    SECTION("kraken: a crypto quote is a swap, a non-EUR fiat cost converts to EUR");
+    {
+        TransactionParser::setFxRates({"USD;2024-03-04;0.9"});
+        const std::vector<std::string> trades{
+                lines[0],
+                R"("T1","O1","XXBTZEUR","2024-03-01 10:00:00","buy","limit",50000.0,1000.0,0.0,0.02,0.0,"x","L1")",
+                R"("T2","O2","XETHXXBT","2024-03-02 10:00:00","buy","limit",0.05,0.01,0.0001,0.2,0.0,"x","L2")",
+                R"("T3","O3","XETHXXBT","2024-03-03 10:00:00","sell","limit",0.05,0.005,0.0001,0.1,0.0,"x","L3")",
+                // Empty misc and ledgers: the split ends at margin.
+                R"("T4","O4","SOLUSD","2024-03-04 10:00:00","buy","market",100.0,200.0,0.5,2.0,0.0,"","")",
+        };
+        TransactionParser swapParser(trades);
+        swapParser.parseFromCsv(Mode::Kraken);
+        TransactionParser::setFxRates({});
+        CHECK(swapParser.getFailedLines() == 0);
+        const auto &rows = swapParser.getTransactions();
+        CHECK(rows.size() == 4);
+        if (rows.size() == 4) {
+            // Buy: ETH in, the cost plus the fee in BTC out.
+            CHECK(rows[1].getTransactionType() == STRING && rows[1].getTransactionTypeString() == "Swap");
+            CHECK(rows[1].getCurrencyType() == "ETH" && rows[1].getToCurrencyType() == "BTC");
+            CHECK_NEAR(rows[1].getAmount(), 0.2, 1e-15);
+            CHECK_NEAR(rows[1].getToAmount(), 0.0101, 1e-15);
+            CHECK(rows[1].getNativeAmount() == 0.0L);
+            // Sell: the proceeds less the fee in BTC in, ETH out.
+            CHECK(rows[2].getCurrencyType() == "BTC" && rows[2].getToCurrencyType() == "ETH");
+            CHECK_NEAR(rows[2].getAmount(), 0.0049, 1e-15);
+            CHECK_NEAR(rows[2].getToAmount(), 0.1, 1e-15);
+            CHECK(rows[3].getCurrencyType() == "SOL");
+            CHECK_NEAR(rows[3].getNativeAmount(), 180.0, 1e-9);
+            CHECK(rows[3].getNotes() == "EUR (USD 200)");
+        }
+        TransactionManager swapTm;
+        swapTm.setTransactions(swapParser.getTransactions(), Mode::Kraken);
+        swapTm.processTransactions();
+        const auto &sw = swapTm.getWallets();
+        CHECK_NEAR(sw.at("BTC").getBalance(), 0.02 - 0.0101 + 0.0049, 1e-15);
+        CHECK_NEAR(sw.at("ETH").getBalance(), 0.1, 1e-15);
+        CHECK_NEAR(sw.at("SOL").getBalance(), 2.0, 1e-15);
+        // Only the EUR buys count as money spent; no cash moved.
+        CHECK_NEAR(static_cast<double>(sw.at("BTC").getMoneySpent()), 1000.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(sw.at("ETH").getMoneySpent()), 0.0, 1e-12);
+        CHECK_NEAR(static_cast<double>(sw.at("SOL").getMoneySpent()), 180.0, 1e-9);
+        CHECK(sw.count("EUR") == 0);
+    }
 }
 
 void testOnchainProfile() {
@@ -712,9 +763,10 @@ void testMultiFileAppend() {
     CHECK(!appendWithData(APPEND_FILE_B, cdc, log, -1));
     CHECK(getTransactionsAsStrings().size() == 2);
     CHECK(duplicateSkipsNow() == 0);
-    // 6b. an expiry between parse and wallet build degrades to the row
-    // landing in the bucket WITHOUT being attached to a wallet (no throw,
-    // no double account) - the append sibling of the init abort path.
+    // 6b. an expiry between parse and wallet build books nothing: the rows
+    // stay out of the bucket and its duplicate keys (no throw, no double
+    // account), the cut reports them, and the same file appends in full
+    // on the next try instead of reading as duplicates.
     {
         TransactionManager::setParseBudgetMs(0);
         TransactionParser parserB(APPEND_FILE_B);
@@ -723,18 +775,68 @@ void testMultiFileAppend() {
         const long double spentBefore =
                 DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpent();
         TransactionManager::setParseBudgetMs(-1);   // expires before the build
-        DataHolder::GetInstance().GetTransactionManager()
-                ->appendTransactions(parserB.getTransactions(), Mode::CDC);
+        CHECK(DataHolder::GetInstance().GetTransactionManager()
+                      ->appendTransactions(parserB.getTransactions(), Mode::CDC) == 0);
         TransactionManager::setParseBudgetMs(0);
-        CHECK(getTransactionsAsStrings().size() == 4);   // rows landed in the bucket
+        CHECK(TransactionManager::wasLastParseCutByBudget());
+        CHECK(TransactionManager::lastParseUnprocessedRows() == 2);
+        CHECK(getTransactionsAsStrings().size() == 2);   // the bucket is untouched
         CHECK_NEAR(DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpent(),
-                   spentBefore, 1e-12);   // but nothing was attached to a wallet
+                   spentBefore, 1e-12);
         CHECK(DataHolder::GetInstance().GetTransactionManager()->isReady());
+        CHECK(appendWithData(APPEND_FILE_B, cdc, log, 0));
+        CHECK(duplicateSkipsNow() == 0);
+        CHECK(getTransactionsAsStrings().size() == 4);
     }
 
     // Leave the C surface on a settled, fully-processed state.
     CHECK(initWithData(APPEND_FILE_A, cdc, log, 0));
     CHECK(duplicateSkipsNow() == 0);
+}
+
+void testInitWithoutRowsAndSaveStaging() {
+    DataHolder::GetInstance().resetForTests();
+    const std::string log = "tests.log";
+    const int cdc = static_cast<int>(Mode::CDC);
+
+    SECTION("init: a file without one readable row fails clean, the model and the budget untouched");
+    {
+        CHECK(initWithData(APPEND_FILE_A, cdc, log, 0));
+        const std::vector<std::string> unreadable{CDC_HEADER, "garbage", "2024-01-01 10:00:00,x"};
+        CHECK(!initWithData(unreadable, cdc, log, 60000));
+        CHECK(getTransactionsAsStrings().size() == 2);
+        CHECK(!TransactionManager::parseBudgetExceeded());
+        // A failed parse releases the budget too.
+        CHECK(!initWithData({}, cdc, log, -1));
+        CHECK(!TransactionManager::parseBudgetExceeded());
+    }
+
+    SECTION("save: the three files are staged first; a failed stage keeps the previous set");
+    {
+        const std::string dir =
+                (std::filesystem::temp_directory_path() / "nf_tx_core_tests_stage").string() + "/";
+        std::filesystem::remove_all(dir);
+        CHECK(save(dir));
+        for (const char *name: {"wallets", "cardWallets", "state"}) {
+            CHECK(std::filesystem::exists(dir + name));
+            CHECK(!std::filesystem::exists(dir + name + ".tmp"));
+        }
+        const auto walletsBefore = std::filesystem::file_size(dir + "wallets");
+        const auto stamp = std::filesystem::last_write_time(dir + "wallets");
+        CHECK(appendWithData(APPEND_FILE_B, cdc, log, 0));
+        // The state stage cannot be written: a directory blocks its tmp name.
+        std::filesystem::create_directories(dir + "state.tmp");
+        CHECK(!save(dir));
+        CHECK(std::filesystem::file_size(dir + "wallets") == walletsBefore);
+        CHECK(std::filesystem::last_write_time(dir + "wallets") == stamp);
+        CHECK(!std::filesystem::exists(dir + "wallets.tmp"));
+        CHECK(!std::filesystem::exists(dir + "cardWallets.tmp"));
+        std::filesystem::remove_all(dir + "state.tmp");
+        CHECK(save(dir));
+        CHECK(std::filesystem::file_size(dir + "wallets") != walletsBefore);
+        std::filesystem::remove_all(dir);
+    }
+    CHECK(initWithData(APPEND_FILE_A, cdc, log, 0));
 }
 
 // ------------------------------------------------------------------ main ---

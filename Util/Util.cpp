@@ -232,9 +232,14 @@ std::pair<std::string, std::string> splitKrakenPair(const std::string &pair) {
             "ZEUR", "ZUSD", "ZGBP", "ZCAD", "ZJPY", "ZCHF", "ZAUD", "USDT", "USDC", "XXBT", "XETH",
             "EUR", "USD", "GBP", "CAD", "JPY", "CHF", "AUD", "XBT", "ETH", "DAI",
     };
+    // A prefixed quote ("ZEUR", "XXBT") only follows a base of four or more
+    // letters ("XXBTZEUR", "USDTZEUR"): "XTZEUR" is XTZ / EUR, not XT / ZEUR.
     for (const auto &q: quotes) {
-        if (pair.size() > q.size() && pair.compare(pair.size() - q.size(), q.size(), q) == 0)
-            return {getKrakenCurrencyType(pair.substr(0, pair.size() - q.size())), getKrakenCurrencyType(q)};
+        if (pair.size() <= q.size() || pair.compare(pair.size() - q.size(), q.size(), q) != 0) continue;
+        const std::string base = pair.substr(0, pair.size() - q.size());
+        const bool prefixed = q.size() == 4 && (q[0] == 'Z' || q == "XXBT" || q == "XETH");
+        if (prefixed && base.size() < 4) continue;
+        return {getKrakenCurrencyType(base), getKrakenCurrencyType(q)};
     }
     return {getKrakenCurrencyType(pair.substr(0, std::min<size_t>(4, pair.size()))),
             getKrakenCurrencyType(pair.size() > 4 ? pair.substr(4) : std::string())};

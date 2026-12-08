@@ -69,6 +69,7 @@ void testOnchainProfile();
 void testBlockPitFixture();
 void testImportStateSemantics();
 void testMultiFileAppend();
+void testInitWithoutRowsAndSaveStaging();
 void testCsvExport();
 void testDlsymSurfaceLinkage();
 void testAlerts();
@@ -155,6 +156,7 @@ int main() {
     testBlockPitFixture();
     testImportStateSemantics();
     testMultiFileAppend();
+    testInitWithoutRowsAndSaveStaging();
     testCsvExport();
     testDlsymSurfaceLinkage();
     testAlerts();

@@ -578,14 +578,29 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
             row(neuQty, share, c.neuBasis, neuAtRate ? "NEU" : "SPEC");
         }
     };
-    // Basis carried from a swap's out legs to its in legs (same minute).
-    long long swapMinute = -1;
-    double carried = 0;
-    int pendingIns = 0;
-    // The minute's swap realizes (old regime): the in legs are fresh
-    // acquisitions at market value, Alt or Neu by their own day.
-    bool swapRealizes = false;
+    // Basis carried from a swap's out legs to its in legs. A row that holds
+    // both legs (a BlockPit or Kraken swap) is its own group; separate out
+    // and in rows (CDC swaps, dust conversions) group by their minute.
+    struct SwapGroup {
+        double carried = 0;
+        int ins = 0;
+        bool outSeen = false;
+        // The swap realizes (old regime): the in legs are fresh
+        // acquisitions at market value, Alt or Neu by their own day.
+        bool realizes = false;
+    };
     std::vector<Event> events = allEvents(rows);
+    std::map<int, int> legsOfRow;   // id -> 1 out, 2 in, 3 both
+    for (const auto &e: events) {
+        if (e.kind == Kind::SwapOut) legsOfRow[e.id] |= 1;
+        if (e.kind == Kind::SwapIn) legsOfRow[e.id] |= 2;
+    }
+    auto swapKey = [&legsOfRow](const Event &e) {
+        return legsOfRow[e.id] == 3 ? "r" + std::to_string(e.id) : "m" + std::to_string(e.minute);
+    };
+    std::map<std::string, SwapGroup> swaps;
+    for (const auto &e: events)
+        if (e.kind == Kind::SwapIn) ++swaps[swapKey(e)].ins;
     for (size_t i = 0; i < events.size(); ++i) {
         const Event &e = events[i];
         const std::string day = dayOf(e.date);
@@ -692,15 +707,11 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 consume(h, e.qty);
                 break;
             case Kind::SwapOut: {
-                if (swapMinute != e.minute) {
-                    swapMinute = e.minute;
-                    carried = 0;
-                    pendingIns = 0;
-                    for (size_t j = i + 1; j < events.size() && events[j].minute == e.minute; ++j)
-                        if (events[j].kind == Kind::SwapIn) ++pendingIns;
-                }
+                SwapGroup &g = swaps[swapKey(e)];
+                g.outSeen = true;
+                double &carried = g.carried;
                 if (e.day >= kOldRegimeEndDay) {
-                    swapRealizes = false;
+                    g.realizes = false;
                     const Consumed c = consume(h, e.qty);
                     carried += c.altCost + c.neuBasis;
                     if (c.uncovered > 0) {
@@ -710,7 +721,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     break;
                 }
                 // Old regime: a swap is a sale at the out coin's market value.
-                swapRealizes = true;
+                g.realizes = true;
                 double value = 0;
                 auto it = price.find("PX;" + e.coin + ";" + day);
                 if (it == price.end()) {
@@ -742,12 +753,10 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 break;
             }
             case Kind::SwapIn: {
-                // An unpaired credit (no out leg in its minute) carries nothing.
-                double cost = 0;
-                if (swapMinute == e.minute && pendingIns > 0) {
-                    cost = carried / pendingIns;
-                }
-                acquire(h, e.day, e.qty, cost, !(swapRealizes && swapMinute == e.minute));
+                // An unpaired credit (no out leg before it) carries nothing.
+                const SwapGroup &g = swaps[swapKey(e)];
+                const double cost = g.outSeen && g.ins > 0 ? g.carried / g.ins : 0;
+                acquire(h, e.day, e.qty, cost, !(g.realizes && g.outSeen));
                 break;
             }
             case Kind::Sell: {

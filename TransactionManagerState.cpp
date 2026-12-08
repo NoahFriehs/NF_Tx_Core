@@ -71,9 +71,15 @@ bool TransactionManager::saveData(const std::string &dirPath) {
         return false;
     }
 
-    const bool ok = BinaryUtil::writeWalletStore(dirPath + "wallets", walletStructVector) &&
-                    BinaryUtil::writeWalletStore(dirPath + "cardWallets", cardWalletStructVector) &&
-                    BinaryUtil::writeStateFile(dirPath + "state", state);
+    // The three files are one save: all are staged before the first rename.
+    const std::string walletsPath = dirPath + "wallets";
+    const std::string cardWalletsPath = dirPath + "cardWallets";
+    const std::string statePath = dirPath + "state";
+    const bool staged = BinaryUtil::writeWalletStore(walletsPath, walletStructVector, true) &&
+                        BinaryUtil::writeWalletStore(cardWalletsPath, cardWalletStructVector, true) &&
+                        BinaryUtil::writeStateFile(statePath, state, true);
+    if (!staged) BinaryUtil::discardStaged({walletsPath, cardWalletsPath, statePath});
+    const bool ok = staged && BinaryUtil::commitStaged({walletsPath, cardWalletsPath, statePath});
     if (!ok) {
         FileLog::e("TransactionManager", "Saving data failed");
         return false;

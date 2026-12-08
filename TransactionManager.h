@@ -451,6 +451,9 @@ private:
     //! Add a vibian purchase to the wallets (Crypto)
     void vibianPurchase(BaseTransaction &transaction);
 
+    //! Book a crypto-to-crypto swap row: [currencyType] in, [toCurrencyType] out
+    void bookSwap(BaseTransaction &transaction);
+
     //! Remove the empty wallets
     void removeEmptyWallets();
 

@@ -110,6 +110,34 @@ static void testMappedNumbersAndDates() {
     CHECK(!MappedCsv::parseNumber("1-2", 0, v));
     CHECK(!MappedCsv::parseNumber("", 0, v));
     CHECK(!MappedCsv::parseNumber("1,2,3", ',', v));
+    // Scientific notation (spreadsheets write small amounts this way).
+    CHECK(MappedCsv::parseNumber("1.5E+07", 0, v) && std::fabs(v - 15000000.0) < 1e-6);
+    CHECK(MappedCsv::parseNumber("2E5", 0, v) && std::fabs(v - 200000.0) < 1e-9);
+    CHECK(MappedCsv::parseNumber("1.5e-7", 0, v) && std::fabs(v - 1.5e-7) < 1e-20);
+    CHECK(MappedCsv::parseNumber("-2,5E-3", ',', v) && std::fabs(v + 0.0025) < 1e-15);
+    CHECK(MappedCsv::parseNumber("5EUR", 0, v) && std::fabs(v - 5.0) < 1e-12);   // a code, no exponent
+    CHECK(!MappedCsv::parseNumber("1e+", 0, v));
+    CHECK(!MappedCsv::parseNumber("1E5 3", 0, v));
+
+    SECTION("mapped: the file's decimal mark decides an ambiguous number");
+    {
+        MappedCsv::Profile p;
+        p.id = "u1";
+        p.name = "Bank";
+        p.delimiter = ';';
+        p.decimal = 0;
+        p.dateFormat = "auto";
+        p.columns = {{"date", "Date"}, {"amount", "Amount"}};
+        p.defaultKind = Kind::Deposit;
+        p.target = MappedCsv::Target::Cash;
+        const MappedCsv::Result comma = MappedCsv::parse({"Date;Amount", "2025-01-02;1,234", "2025-01-03;12,50"}, p);
+        CHECK(comma.rows.size() == 2 && std::fabs(comma.rows[0].cash - 1.234) < 1e-12);
+        const MappedCsv::Result dot = MappedCsv::parse({"Date;Amount", "2025-01-02;1,234", "2025-01-03;12.50"}, p);
+        CHECK(dot.rows.size() == 2 && std::fabs(dot.rows[0].cash - 1234.0) < 1e-9);
+        // No proof either way: the per-number guess stays.
+        const MappedCsv::Result none = MappedCsv::parse({"Date;Amount", "2025-01-02;1,234"}, p);
+        CHECK(none.rows.size() == 1 && std::fabs(none.rows[0].cash - 1.234) < 1e-12);
+    }
 
     std::tm t{};
     CHECK(MappedCsv::parseDate("29.02.2024 10:05", "auto", t) && t.tm_mday == 29 && t.tm_hour == 10 &&

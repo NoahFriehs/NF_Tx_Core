@@ -347,32 +347,57 @@ void BaseTransaction::parseKraken(const std::string &txString) {
     auto tx = splitCsvLine(txString, ',');
 
     // Guard the unbounded column accesses below (operator[] does not check).
-    if (tx.size() < 12) {
+    // Columns up to vol are required; the split drops empty trailing
+    // fields, so a row with an empty misc and ledgers ends at margin.
+    if (tx.size() < 10) {
         throw std::invalid_argument(
-                "Kraken line needs at least 12 columns, got " + std::to_string(tx.size()));
+                "Kraken line needs at least 10 columns, got " + std::to_string(tx.size()));
     }
+    const long double cost = std::stold(tx[7]);
+    const long double fee = std::stold(tx[8]);
+    const long double vol = std::stold(tx[9]);
     transactionId = txIdCounter++;
     transactionDate = TimestampConverter::stringToTm(tx[3]);
-    description = tx[2] + "   " + tx[11];
+    description = tx[2] + "   " + (tx.size() > 11 ? tx[11] : std::string());
     transactionTypeString = tx[4];
+    feeAmount = fee;
+    const bool buy = tx[4] == "buy";
     // The base coin moves either way; cost and fee are in the quote.
     const auto [base, quote] = splitKrakenPair(tx[2]);
+    if (!quote.empty() && !isFiatCurrency(quote)) {
+        // A crypto quote ("XETHXXBT", "SOLUSDT") is a swap: one coin in, the
+        // other out, no cash side. The fee is paid in the quote, on top of
+        // the cost of a buy and out of the proceeds of a sale.
+        transactionTypeString = "Swap";
+        transactionType = STRING;
+        if (buy) {
+            currencyType = base;
+            amount = vol;
+            toCurrencyType = quote;
+            toAmount = cost + fee;
+        } else {
+            currencyType = quote;
+            amount = cost - fee;
+            toCurrencyType = base;
+            toAmount = vol;
+        }
+        return;
+    }
     currencyType = base;
-    if (quote != "EUR" && !quote.empty()) notes = quote;   // the tax reads the native currency here
-    if (tx[4] == "buy") {
-        amount = std::stold(tx[9]);
-        nativeAmount = std::stold(tx[7]);
+    // A non-EUR fiat cost is converted to EUR by the parser (the native
+    // currency rides in notes, as on a CDC row).
+    if (quote != "EUR" && !quote.empty()) notes = quote;
+    nativeAmount = cost;
+    if (buy) {
+        amount = vol;
         transactionType = crypto_purchase;
     } else {
         // A sale: the coin leaves, the proceeds arrive in cash (as a CDC sale).
-        amount = -std::stold(tx[9]);
-        nativeAmount = std::stold(tx[7]);
+        amount = -vol;
         transactionType = crypto_viban_exchange;
         toCurrencyType = quote;
-        toAmount = std::stold(tx[7]);
+        toAmount = cost;
     }
-    feeAmount = std::stold(tx[8]);
-
 }
 
 bool BaseTransaction::KrakenLedgerColumns::fromHeader(const std::string &header, KrakenLedgerColumns &out) {
