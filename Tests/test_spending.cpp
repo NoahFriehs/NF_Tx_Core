@@ -478,6 +478,14 @@ void testSpending() {
     CHECK(Spending::categorize("AMAZON MKTP DE", "") == SpendCategory::Shopping);
     CHECK(Spending::categorize("BILLA DANKT 1234", "") == SpendCategory::Groceries);
     CHECK(Spending::categorize("Random Holding LLC", "") == SpendCategory::Other);
+    // Words that are also parts of common names match whole words only.
+    CHECK(Spending::categorize("SPAR DANKT 1234", "") == SpendCategory::Groceries);
+    CHECK(Spending::categorize("EUROSPAR Wien", "") == SpendCategory::Groceries);
+    CHECK(Spending::categorize("Erste Bank und Sparkasse", "") == SpendCategory::Other);
+    CHECK(Spending::categorize("Autohaus Huber", "") == SpendCategory::Other);
+    CHECK(Spending::categorize("UBER *TRIP", "") == SpendCategory::Transport);
+    CHECK(Spending::categorize("Tierarzt Dr. Maier", "") == SpendCategory::Health);
+    CHECK(Spending::categorize("TIER Mobility", "") == SpendCategory::Transport);
     CHECK(Spending::categorize("Ristorante Milano", "Travel") == SpendCategory::Travel);   // the export wins
     SpendCategory parsed;
     CHECK(spendCategoryFromToken("DINING", parsed) && parsed == SpendCategory::Dining);

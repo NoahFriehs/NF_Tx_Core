@@ -34,11 +34,14 @@ const CategoryToken kTokens[] = {
 
 //! Merchant keywords, matched against the merchant key. A keyword of up to
 //! three characters must be a whole word ("bp" must not hit "bpost
-//! shop"); longer ones match anywhere. First hit wins, so the specific
+//! shop"); longer ones match anywhere unless marked [wholeWord] (a word
+//! that is also part of common names: "spar" in "Sparkasse", "uber" in
+//! "Huber", "tier" in "Tierarzt"). First hit wins, so the specific
 //! entries ("amazon prime") come before the general ones ("amazon").
 struct Keyword {
     const char *word;
     SpendCategory category;
+    bool wholeWord = false;
 };
 
 const Keyword kKeywords[] = {
@@ -56,7 +59,8 @@ const Keyword kKeywords[] = {
         {"github", SpendCategory::Subscriptions}, {"streaming", SpendCategory::Subscriptions},
         // groceries
         {"supermarket", SpendCategory::Groceries}, {"grocer", SpendCategory::Groceries},
-        {"billa", SpendCategory::Groceries}, {"spar", SpendCategory::Groceries},
+        {"billa", SpendCategory::Groceries}, {"spar", SpendCategory::Groceries, true},
+        {"eurospar", SpendCategory::Groceries}, {"interspar", SpendCategory::Groceries},
         {"hofer", SpendCategory::Groceries}, {"lidl", SpendCategory::Groceries},
         {"aldi", SpendCategory::Groceries}, {"rewe", SpendCategory::Groceries},
         {"penny", SpendCategory::Groceries}, {"merkur", SpendCategory::Groceries},
@@ -77,7 +81,7 @@ const Keyword kKeywords[] = {
         {"kebab", SpendCategory::Dining}, {"cafeteria", SpendCategory::Dining},
         {"bakery", SpendCategory::Dining}, {"bäckerei", SpendCategory::Dining},
         // transport
-        {"uber", SpendCategory::Transport}, {"bolt", SpendCategory::Transport},
+        {"uber", SpendCategory::Transport, true}, {"bolt", SpendCategory::Transport, true},
         {"taxi", SpendCategory::Transport}, {"öbb", SpendCategory::Transport},
         {"oebb", SpendCategory::Transport}, {"wiener linien", SpendCategory::Transport},
         {"bahn", SpendCategory::Transport}, {"flixbus", SpendCategory::Transport},
@@ -85,11 +89,11 @@ const Keyword kKeywords[] = {
         {"bp", SpendCategory::Transport}, {"eni", SpendCategory::Transport},
         {"jet", SpendCategory::Transport}, {"avia", SpendCategory::Transport},
         {"tankstelle", SpendCategory::Transport}, {"parking", SpendCategory::Transport},
-        {"parken", SpendCategory::Transport}, {"lime", SpendCategory::Transport},
-        {"tier", SpendCategory::Transport},
+        {"parken", SpendCategory::Transport}, {"lime", SpendCategory::Transport, true},
+        {"tier", SpendCategory::Transport, true},
         // utilities
         {"a1", SpendCategory::Utilities}, {"magenta", SpendCategory::Utilities},
-        {"drei", SpendCategory::Utilities}, {"spusu", SpendCategory::Utilities},
+        {"drei", SpendCategory::Utilities, true}, {"spusu", SpendCategory::Utilities},
         {"wien energie", SpendCategory::Utilities}, {"verbund", SpendCategory::Utilities},
         {"evn", SpendCategory::Utilities}, {"strom", SpendCategory::Utilities},
         {"vodafone", SpendCategory::Utilities}, {"telekom", SpendCategory::Utilities},
@@ -144,8 +148,8 @@ bool isWordChar(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80;
 }
 
-bool containsKeyword(const std::string &key, const std::string &word) {
-    if (word.size() > 3) return key.find(word) != std::string::npos;
+bool containsKeyword(const std::string &key, const std::string &word, bool wholeWord) {
+    if (word.size() > 3 && !wholeWord) return key.find(word) != std::string::npos;
     for (size_t pos = key.find(word); pos != std::string::npos; pos = key.find(word, pos + 1)) {
         const bool startOk = pos == 0 || !isWordChar(key[pos - 1]);
         const size_t end = pos + word.size();
@@ -291,7 +295,7 @@ SpendCategory categorize(const std::string &merchant, const std::string &exportC
     }
     const std::string key = merchantKey(merchant);
     for (const auto &k: kKeywords) {
-        if (containsKeyword(key, k.word)) return k.category;
+        if (containsKeyword(key, k.word, k.wholeWord)) return k.category;
     }
     return SpendCategory::Other;
 }
