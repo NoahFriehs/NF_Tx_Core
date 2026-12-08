@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <limits>
 #include <map>
 #include <regex>
 #include <set>
@@ -15,6 +16,13 @@ namespace {
 
 // Neuvermögen begins on this day (KryptowährungsVO).
 constexpr long kNeuFromDay = 18687;   // 2021-03-01
+// Sales and swaps before this day fall under the speculation rule
+// (§ 31 EStG): held at most a year -> speculation income, else tax-free.
+constexpr long kOldRegimeEndDay = 19052;   // 2022-03-01
+// Neu sales from this day to the regime end may be taxed at 27.5 % on
+// application (§ 124b Z 384 lit. c EStG): the year's "TO" option.
+constexpr long kOptionFromDay = 18993;   // 2022-01-01
+constexpr int kOptionYear = 2022;
 constexpr double kRate = 0.275;
 // Interest on bank deposits (the broker's cash account) is taxed at 25 %
 // and securities losses do not offset it.
@@ -33,6 +41,25 @@ long epochDay(const std::tm &t) {
     const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
     const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     return static_cast<long>(era) * 146097 + static_cast<long>(doe) - 719468;
+}
+
+//! The same calendar day a year earlier (29 Feb -> 28 Feb).
+long oneYearBefore(long day) {
+    // civil_from_days (Howard Hinnant), then days_from_civil via epochDay.
+    const long z = day + 719468;
+    const long era = (z >= 0 ? z : z - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    const unsigned d = doy - (153 * mp + 2) / 5 + 1;
+    const unsigned m = mp < 10 ? mp + 3 : mp - 9;
+    const long y = static_cast<long>(yoe) + era * 400 + (m <= 2);
+    std::tm t{};
+    t.tm_year = static_cast<int>(y - 1 - 1900);
+    t.tm_mon = static_cast<int>(m) - 1;
+    t.tm_mday = (m == 2 && d == 29) ? 28 : static_cast<int>(d);
+    return epochDay(t);
 }
 
 std::string dayOf(const std::tm &t) {
@@ -313,20 +340,30 @@ struct Holding {
 
 struct Consumed {
     double altQty = 0, altCost = 0, neuQty = 0, neuBasis = 0, uncovered = 0;
+    //! Alt lots bought on or after the consume's [specFrom]: held at most a year.
+    double specAltQty = 0, specAltCost = 0;
     long oldestAltDay = 0;
 };
 
-Consumed consume(Holding &h, double qty) {
+//! Takes [qty] FIFO; Alt lots bought on or after [specFrom] count as
+//! specAlt (the default: none).
+Consumed consume(Holding &h, double qty, long specFrom = std::numeric_limits<long>::max()) {
     Consumed c;
     double left = qty;
     while (left > 1e-12 && !h.lots.empty()) {
         Lot &lot = h.lots.front();
         const double part = std::min(left, lot.qty);
         if (lot.alt) {
-            if (c.altQty == 0) c.oldestAltDay = lot.day;
-            c.altCost += lot.qty > 0 ? lot.altCost * part / lot.qty : 0;
-            lot.altCost -= lot.qty > 0 ? lot.altCost * part / lot.qty : 0;
-            c.altQty += part;
+            const double cost = lot.qty > 0 ? lot.altCost * part / lot.qty : 0;
+            lot.altCost -= cost;
+            if (lot.day >= specFrom) {
+                c.specAltCost += cost;
+                c.specAltQty += part;
+            } else {
+                if (c.altQty == 0) c.oldestAltDay = lot.day;
+                c.altCost += cost;
+                c.altQty += part;
+            }
         } else {
             const double basis = h.neuQty > 0 ? h.neuCost * part / h.neuQty : 0;
             c.neuBasis += basis;
@@ -358,7 +395,12 @@ void acquire(Holding &h, long day, double qty, double cost, bool forceNeu) {
 
 struct Year {
     double gains = 0, losses = 0, taxFreeAlt = 0;
+    //! Speculation income (§ 31) of the old regime, before netting.
+    double specGains = 0, specLosses = 0;
     int disposals = 0, rewards = 0;
+    //! Neu sales of 1.1.-28.2.2022 (the option's subject) and rewards
+    //! received before the regime end.
+    int optionSales = 0, oldRewards = 0;
 };
 
 //! A security position: the moving-average pool.
@@ -428,7 +470,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows) {
             e.kind == Kind::Dividend || e.kind == Kind::Interest || e.kind == Kind::TaxPaid ||
             (e.kind == Kind::TransferIn && !e.valueCur.empty())) {
             if (e.valueCur != "EUR") out.insert("FX;" + e.valueCur + ";" + day);
-        } else if (e.kind == Kind::TransferIn) {
+        } else if (e.kind == Kind::TransferIn || (e.kind == Kind::SwapOut && e.day < kOldRegimeEndDay)) {
+            // An old-regime swap realizes the out coin at its market value.
             out.insert("PX;" + e.coin + ";" + day);
         }
     }
@@ -436,7 +479,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows) {
 }
 
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
-                                 const std::map<std::pair<int, std::string>, double> &deemed) {
+                                 const std::map<std::pair<int, std::string>, double> &deemed,
+                                 const std::set<int> &options) {
     const std::map<std::string, double> price = parsePrices(prices);   // "FX;USD;2024-03-01" -> value
 
     std::vector<std::string> warnings;
@@ -499,10 +543,48 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
             }
         }
     };
+    // Books a disposal's consumed portions: Alt held over a year tax-free,
+    // the old regime's (held at most a year) as speculation, Neu at 27.5 %.
+    // Returns the proceeds of the portions that were realized.
+    const bool option2022 = options.count(kOptionYear) > 0;
+    auto realize = [&](const Event &e, const std::string &day, double proceeds, const Consumed &c, Year &y) {
+        const bool oldRegime = e.day < kOldRegimeEndDay;
+        const bool neuAtRate = !oldRegime || (option2022 && e.day >= kOptionFromDay);
+        auto row = [&](double qty, double share, double basis, const char *tag) {
+            disposals.push_back("TD;" + day + ";" + e.coin + ";" + num(qty) + ";" + num(share) + ";" +
+                                num(basis) + ";" + num(share - basis) + ";" + tag);
+        };
+        auto spec = [&](double gain) { if (gain >= 0) y.specGains += gain; else y.specLosses += -gain; };
+        if (c.altQty > 0) {
+            const double share = proceeds * c.altQty / e.qty;
+            y.taxFreeAlt += share;
+            row(c.altQty, share, c.altCost, "ALT");
+        }
+        if (c.specAltQty > 0) {
+            const double share = proceeds * c.specAltQty / e.qty;
+            spec(share - c.specAltCost);
+            row(c.specAltQty, share, c.specAltCost, "SPEC");
+        }
+        const double neuQty = c.neuQty + c.uncovered;
+        if (neuQty > 0) {
+            const double share = proceeds * neuQty / e.qty;
+            const double gain = share - c.neuBasis;
+            if (oldRegime && e.day >= kOptionFromDay) ++y.optionSales;
+            if (neuAtRate) {
+                if (gain >= 0) y.gains += gain; else y.losses += -gain;
+            } else {
+                spec(gain);
+            }
+            row(neuQty, share, c.neuBasis, neuAtRate ? "NEU" : "SPEC");
+        }
+    };
     // Basis carried from a swap's out legs to its in legs (same minute).
     long long swapMinute = -1;
     double carried = 0;
     int pendingIns = 0;
+    // The minute's swap realizes (old regime): the in legs are fresh
+    // acquisitions at market value, Alt or Neu by their own day.
+    bool swapRealizes = false;
     std::vector<Event> events = allEvents(rows);
     for (size_t i = 0; i < events.size(); ++i) {
         const Event &e = events[i];
@@ -587,6 +669,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
             case Kind::Reward:
                 acquire(h, e.day, e.qty, 0, false);
                 ++years[year].rewards;
+                if (e.day < kOldRegimeEndDay) ++years[year].oldRewards;
                 note("REWARD:" + y4, e.id);
                 break;
             case Kind::TransferIn: {
@@ -616,8 +699,42 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     for (size_t j = i + 1; j < events.size() && events[j].minute == e.minute; ++j)
                         if (events[j].kind == Kind::SwapIn) ++pendingIns;
                 }
-                const Consumed c = consume(h, e.qty);
-                carried += c.altCost + c.neuBasis;
+                if (e.day >= kOldRegimeEndDay) {
+                    swapRealizes = false;
+                    const Consumed c = consume(h, e.qty);
+                    carried += c.altCost + c.neuBasis;
+                    if (c.uncovered > 0) {
+                        uncovered[e.coin] += c.uncovered;
+                        note("UNCOVERED:" + e.coin, e.id);
+                    }
+                    break;
+                }
+                // Old regime: a swap is a sale at the out coin's market value.
+                swapRealizes = true;
+                double value = 0;
+                auto it = price.find("PX;" + e.coin + ";" + day);
+                if (it == price.end()) {
+                    missing.insert(e.coin + ";" + day);
+                    note("NOPRICE", e.id);
+                } else {
+                    value = e.qty * it->second;
+                }
+                Consumed c = consume(h, e.qty, oneYearBefore(e.day));
+                Year &y = years[year];
+                ++y.disposals;
+                note("SELL:" + y4, e.id);
+                if (option2022 && e.day >= kOptionFromDay) {
+                    // With the option a Neu swap is tax-neutral: its basis carries.
+                    const double neuShare = value * (c.neuQty + c.uncovered) / e.qty;
+                    carried += c.neuBasis + (value - neuShare);
+                    if (c.neuQty + c.uncovered > 0) ++y.optionSales;
+                    Consumed alt = c;
+                    alt.neuQty = alt.uncovered = alt.neuBasis = 0;
+                    realize(e, day, value, alt, y);
+                } else {
+                    carried += value;
+                    realize(e, day, value, c, y);
+                }
                 if (c.uncovered > 0) {
                     uncovered[e.coin] += c.uncovered;
                     note("UNCOVERED:" + e.coin, e.id);
@@ -630,29 +747,18 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 if (swapMinute == e.minute && pendingIns > 0) {
                     cost = carried / pendingIns;
                 }
-                acquire(h, e.day, e.qty, cost, true);
+                acquire(h, e.day, e.qty, cost, !(swapRealizes && swapMinute == e.minute));
                 break;
             }
             case Kind::Sell: {
                 const double proceeds = eur(e.value, e.valueCur, day);
-                const Consumed c = consume(h, e.qty);
+                const long specFrom = e.day < kOldRegimeEndDay ? oneYearBefore(e.day)
+                                                               : std::numeric_limits<long>::max();
+                const Consumed c = consume(h, e.qty, specFrom);
                 Year &y = years[year];
                 ++y.disposals;
                 note("SELL:" + y4, e.id);
-                if (c.altQty > 0) {
-                    const double share = proceeds * c.altQty / e.qty;
-                    y.taxFreeAlt += share;
-                    disposals.push_back("TD;" + day + ";" + e.coin + ";" + num(c.altQty) + ";" + num(share) + ";" +
-                                        num(c.altCost) + ";" + num(share - c.altCost) + ";ALT");
-                }
-                const double neuQty = c.neuQty + c.uncovered;
-                if (neuQty > 0) {
-                    const double share = proceeds * neuQty / e.qty;
-                    const double gain = share - c.neuBasis;
-                    if (gain >= 0) y.gains += gain; else y.losses += -gain;
-                    disposals.push_back("TD;" + day + ";" + e.coin + ";" + num(neuQty) + ";" + num(share) + ";" +
-                                        num(c.neuBasis) + ";" + num(gain) + ";NEU");
-                }
+                realize(e, day, proceeds, c, y);
                 if (c.uncovered > 0) {
                     uncovered[e.coin] += c.uncovered;
                     note("UNCOVERED:" + e.coin, e.id);
@@ -675,7 +781,13 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
         const double net = y.gains - y.losses;
         out.push_back("TY;" + std::to_string(year) + ";" + num(y.gains) + ";" + num(y.losses) + ";" +
                       num(y.taxFreeAlt) + ";" + num(net) + ";" + num(std::max(0.0, net) * kRate) + ";" +
-                      std::to_string(y.disposals) + ";" + std::to_string(y.rewards));
+                      std::to_string(y.disposals) + ";" + std::to_string(y.rewards) + ";" + num(y.specGains) +
+                      ";" + num(y.specLosses));
+        if (y.optionSales > 0)
+            out.push_back(std::string("TW;") + (option2022 ? "OPT2022ON;" : "OPT2022;") + std::to_string(year) +
+                          ";" + std::to_string(y.optionSales));
+        if (y.oldRewards > 0)
+            out.push_back("TW;OLDREWARD;" + std::to_string(year) + ";" + std::to_string(y.oldRewards));
     }
     out.insert(out.end(), disposals.begin(), disposals.end());
     for (const auto &[year, sy]: secYears) {

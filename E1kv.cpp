@@ -39,7 +39,7 @@ struct Figures {
 };
 
 struct YearData {
-    double cryptoGains = 0, cryptoLosses = 0;
+    double cryptoGains = 0, cryptoLosses = 0, specGains = 0, specLosses = 0;
     int rewards = 0;
     bool crypto = false;
     Figures foreign, domestic;
@@ -58,6 +58,10 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
             y.cryptoGains = num(f[2]);
             y.cryptoLosses = num(f[3]);
             y.rewards = std::stoi(f[8]);
+            if (f.size() >= 11) {
+                y.specGains = num(f[9]);
+                y.specLosses = num(f[10]);
+            }
         } else if (f[0] == "TK" && f.size() >= 10) {
             Figures &s = f[2] == "D" ? years[std::stoi(f[1])].domestic : years[std::stoi(f[1])].foreign;
             s.any = true;
@@ -69,7 +73,8 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
             s.deemed = num(f[8]);
             s.withheld = num(f[9]);
         } else if (f[0] == "TW" && f.size() >= 4 &&
-                   (f[1] == "INCOMPLETE" || f[1] == "DEEMED" || f[1] == "NETSALE")) {
+                   (f[1] == "INCOMPLETE" || f[1] == "DEEMED" || f[1] == "NETSALE" || f[1] == "OPT2022" ||
+                    f[1] == "OPT2022ON" || f[1] == "OLDREWARD")) {
             years[std::stoi(f[2])].warnings.emplace_back(f[1], f[3]);
         }
     }
@@ -91,9 +96,21 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
         if (year > kLastFormYear) kn("FORM", std::to_string(kLastFormYear));
 
         // 1.3.5 crypto (every provider here is foreign: "ohne KESt-Abzug").
-        kz(174, y.cryptoGains, "SELL:" + y4);
-        kz(176, y.cryptoLosses, "SELL:" + y4);
-        if (y.rewards > 0) kn("CRYPTO_INCOME", std::to_string(y.rewards));
+        if (year >= kFirstCryptoFormYear) {
+            kz(174, y.cryptoGains, "SELL:" + y4);
+            kz(176, y.cryptoLosses, "SELL:" + y4);
+            if (y.rewards > 0) kn("CRYPTO_INCOME", std::to_string(y.rewards));
+        }
+
+        // E1 point 20.2: the old regime's speculation income, netted within
+        // the year only (§ 31 Abs. 4: a net loss offsets nothing else).
+        const double spec = y.specGains - y.specLosses;
+        if (y.specGains > 0.005 || y.specLosses > 0.005) {
+            kz(801, std::max(0.0, spec), "SELL:" + y4);
+            kn("SPEC", "-");
+            if (spec < -0.005) kn("SPEC_LOSS", cents(-spec));
+            else if (spec > 0.005 && spec <= kSpeculationFreigrenze) kn("SPEC_FREI", cents(spec));
+        }
 
         // Self-declared securities income ("ohne KESt-Abzug").
         const Figures &fo = y.foreign;
@@ -128,7 +145,10 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
 
         const double declared = y.cryptoGains - y.cryptoLosses + fo.gains - fo.losses + fo.dividends + fo.fund +
                                 fo.deemed + fo.interest;
-        if ((y.crypto || fo.any) && declared <= 22.0) kn("FREIGRENZE", cents(declared));
+        // 2021's E1kv has no crypto point: crypto alone declares nothing there.
+        const bool kvCrypto = y.crypto && year >= kFirstCryptoFormYear;
+        // Not with an E1 speculation amount: that one must be declared.
+        if ((kvCrypto || fo.any) && declared <= 22.0 && spec <= 0.005) kn("FREIGRENZE", cents(declared));
         for (const auto &[code, arg]: y.warnings) kn(code, arg);
     }
     return out;

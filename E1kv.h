@@ -1,9 +1,11 @@
 // The Austrian E1kv (Beilage zur Einkommensteuererklärung für Einkünfte aus
 // Kapitalvermögen): the Kennzahlen the tax overview's figures go into, per
 // tax year. Informational, not tax advice. The table follows the official
-// BMF forms (formulare.bmf.gv.at): E1kv 2023 (Version vom 11.03.2024),
-// 2024 (02.10.2024), 2025 (27.06.2025) - the same Kennzahlen for every
-// figure this app computes.
+// BMF forms (formulare.bmf.gv.at): E1kv 2021 (Version vom 27.10.2021), 2022
+// (12.04.2023), 2023 (11.03.2024), 2024 (02.10.2024), 2025 (27.06.2025) -
+// the same Kennzahlen for every figure this app computes, except that 2021
+// has no crypto point (1.3.5). The old regime's crypto speculation income
+// goes on the E1 (2021 / 2022: point 20.2, KZ 801), listed here too.
 
 #ifndef NF_TX_CORE_E1KV_H
 #define NF_TX_CORE_E1KV_H
@@ -15,7 +17,11 @@
 namespace E1kv {
 
 //! The first and the last form year the table was checked against.
-constexpr int kFirstFormYear = 2023;
+constexpr int kFirstFormYear = 2021;
+//! The first form year with the crypto point 1.3.5 (171-176).
+constexpr int kFirstCryptoFormYear = 2022;
+//! § 31 Abs. 3 EStG: speculation income of a year up to this is tax-free.
+constexpr double kSpeculationFreigrenze = 440.0;
 constexpr int kLastFormYear = 2025;
 
 //! The usual treaty rate of creditable foreign withholding tax on dividends.
@@ -34,7 +40,13 @@ constexpr double kCreditableWhtRate = 0.15;
 //!       CRYPTO_INCOME (rewards at 0 cost: taxed on sale, KZ 172 needs
 //!       lending interest only), FREIGRENZE (the self-declared total is at
 //!       most 22 EUR: nothing needs declaring), and the Tax warnings
-//!       INCOMPLETE / DEEMED / NETSALE / UNCOVERED for the year.
+//!       INCOMPLETE / DEEMED / NETSALE / UNCOVERED for the year; for the
+//!       old regime: SPEC (E1 KZ 801 holds speculation income, taxed at the
+//!       progressive rate with the other income), SPEC_FREI (the year's
+//!       speculation income is at most 440 EUR: tax-free, <arg> = it),
+//!       SPEC_LOSS (a net speculation loss: not offsettable, <arg> = it),
+//!       and the Tax warnings OPT2022 / OPT2022ON / OLDREWARD.
+//!   "KZ;<year>;801;..." the E1 line (speculation income), a positive net.
 std::vector<std::string> compute(const std::vector<std::string> &taxLines,
                                  const std::map<int, double> &foreignWht = {});
 

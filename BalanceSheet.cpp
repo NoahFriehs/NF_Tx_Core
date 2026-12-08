@@ -377,6 +377,26 @@ bool BalanceSheet::parseForeignTaxLine(const std::string &line, std::string &out
     return true;
 }
 
+bool BalanceSheet::parseTaxOptionLine(const std::string &line, std::string &outId, TaxOption &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 3 || f[0] != "TO") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    int year = 0;
+    try {
+        size_t used = 0;
+        year = std::stoi(f[2], &used);
+        if (used != f[2].size()) return false;
+    } catch (const std::exception &) {
+        return false;
+    }
+    if (year < 1900 || year > 2100) return false;
+    out = TaxOption();
+    out.id = outId;
+    out.year = year;
+    return true;
+}
+
 bool BalanceSheet::parseFundSplitLine(const std::string &line, std::string &outId, FundSplit &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 5 || f[0] != "FS") return false;
@@ -419,6 +439,10 @@ std::string BalanceSheet::fundSplitLine(const FundSplit &s) {
 
 std::string BalanceSheet::foreignTaxLine(const ForeignTax &t) {
     return "QW;" + t.id + ";" + std::to_string(t.year) + ";" + SheetSerde::formatDecimal(t.eur);
+}
+
+std::string BalanceSheet::taxOptionLine(const TaxOption &t) {
+    return "TO;" + t.id + ";" + std::to_string(t.year);
 }
 
 std::string BalanceSheet::deemedLine(const DeemedDistribution &d) {
@@ -732,6 +756,19 @@ bool BalanceSheet::setLine(const std::string &line) {
         else foreignTax_.push_back(t);
         return true;
     }
+    if (kind == "TO") {
+        std::string id;
+        TaxOption t;
+        if (!parseTaxOptionLine(line, id, t)) {
+            FileLog::w("BalanceSheet", "setLine rejected a tax option line");
+            return false;
+        }
+        auto it = std::find_if(taxOptions_.begin(), taxOptions_.end(),
+                               [&](const TaxOption &x) { return x.id == id; });
+        if (it != taxOptions_.end()) *it = t;
+        else taxOptions_.push_back(t);
+        return true;
+    }
     if (kind == "DD") {
         std::string id;
         DeemedDistribution d;
@@ -846,6 +883,14 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const ForeignTax &x) { return x.id == qid; });
         if (it == foreignTax_.end()) return false;
         foreignTax_.erase(it);
+        return true;
+    }
+    if (kindId.size() > 2 && kindId.compare(0, 2, "TO") == 0) {
+        const std::string oid = kindId.substr(2);
+        auto it = std::find_if(taxOptions_.begin(), taxOptions_.end(),
+                               [&](const TaxOption &x) { return x.id == oid; });
+        if (it == taxOptions_.end()) return false;
+        taxOptions_.erase(it);
         return true;
     }
     if (kindId.size() > 2 && kindId.compare(0, 2, "DD") == 0) {
@@ -1047,6 +1092,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &d: deemed_) lines.push_back(deemedLine(d));
     } else if (kind == "QW") {
         for (const auto &t: foreignTax_) lines.push_back(foreignTaxLine(t));
+    } else if (kind == "TO") {
+        for (const auto &t: taxOptions_) lines.push_back(taxOptionLine(t));
     } else if (kind == "FS") {
         for (const auto &s: fundSplits_) lines.push_back(fundSplitLine(s));
     } else if (kind == "MP") {
@@ -1105,6 +1152,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
         if (!text.empty()) text += '\n';
         text += foreignTaxLine(t);
     }
+    for (const auto &t: taxOptions_) {
+        if (!text.empty()) text += '\n';
+        text += taxOptionLine(t);
+    }
     for (const auto &s: fundSplits_) {
         if (!text.empty()) text += '\n';
         text += fundSplitLine(s);
@@ -1161,6 +1212,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::vector<WatchItem> nextWatchlist;
     std::vector<DeemedDistribution> nextDeemed;
     std::vector<ForeignTax> nextForeignTax;
+    std::vector<TaxOption> nextTaxOptions;
     std::vector<FundSplit> nextFundSplits;
     std::vector<std::pair<std::string, std::string>> nextProfiles;
     FireSettings nextFire;
@@ -1264,6 +1316,16 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "TO") {
+                std::string id;
+                TaxOption t;
+                if (parseTaxOptionLine(line, id, t)) {
+                    nextTaxOptions.push_back(t);
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "MP") {
                 MappedCsv::Profile profile;
                 if (MappedCsv::fromLine(line, profile)) {
@@ -1335,6 +1397,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     watchlist_ = std::move(nextWatchlist);
     deemed_ = std::move(nextDeemed);
     foreignTax_ = std::move(nextForeignTax);
+    taxOptions_ = std::move(nextTaxOptions);
     fundSplits_ = std::move(nextFundSplits);
     mappedProfiles_ = std::move(nextProfiles);
     fire_ = nextFire;

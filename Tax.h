@@ -2,7 +2,12 @@
 // Crypto: lots per coin consumed FIFO across Alt- and Neuvermögen, Neu
 // realized against the moving-average basis, crypto -> crypto tax-neutral
 // (an Alt portion becomes Neu with its cost carried), rewards at 0 cost,
-// transfers in at their market value.
+// transfers in at their market value. Sales and swaps before 1.3.2022 follow
+// the old speculation rule (§ 31): a portion held at most a year is
+// speculation income, a longer-held one tax-free; such a swap is a sale at
+// the out coin's market value and its in coin a fresh acquisition at that
+// value. With the 2022 option, Neu sold or swapped 1.1.-28.2.2022 follows
+// the 27.5 % rules instead.
 // Securities (ISIN wallets: the broker import, manual Stock/ETF trades):
 // realized against the moving-average basis per ISIN, plus the broker's
 // dividends ("Ertrag") at 27.5 % KESt and interest ("Zinsen", bank-deposit
@@ -24,6 +29,7 @@
 
 #include <ctime>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,10 +45,12 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 
 //! The overview of [rows]; [prices] = needs() lines with ";<value>"
 //! appended, '|'-joined. Lines:
-//!   "TY;<year>;<gainsNeu>;<lossesNeu>;<taxFreeAlt>;<net>;<estimate>;<disposals>;<rewards>"
+//!   "TY;<year>;<gainsNeu>;<lossesNeu>;<taxFreeAlt>;<net>;<estimate>;<disposals>;<rewards>;<specGains>;<specLosses>"
 //!       per year with a disposal or a reward (taxFreeAlt = the proceeds of
-//!       Alt disposals; estimate = 27.5 % of a positive net)
-//!   "TD;<YYYY-MM-DD>;<coin>;<qty>;<proceeds>;<basis>;<gain>;<ALT|NEU>" per
+//!       tax-free Alt disposals; estimate = 27.5 % of a positive net;
+//!       spec* = the old regime's speculation income, taxed at the
+//!       progressive rate - not in net or estimate)
+//!   "TD;<YYYY-MM-DD>;<coin>;<qty>;<proceeds>;<basis>;<gain>;<ALT|NEU|SPEC>" per
 //!       disposal portion, chronological
 //!   "TS;<year>;<gains>;<losses>;<dividends>;<interest>;<net>;<kest>;<withheld>;<WITHHELD|OWED>;<disposals>;<deemed>"
 //!       per year with a security sale, dividend, interest, tax row or
@@ -68,14 +76,20 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 //!       without a broker tax row that day: the statement shows proceeds
 //!       after any tax withheld, the gain may be understated), INCOMPLETE
 //!       (year, count - the year's figures value that many missing prices
-//!       (NOPRICE) at 0 €)
+//!       (NOPRICE) at 0 €), OPT2022 / OPT2022ON (year, count - Neu sales of
+//!       1.1.-28.2.2022: speculation unless the option is on / taxed at
+//!       27.5 % by the option), OLDREWARD (year, count - rewards received
+//!       before 1.3.2022: their old-regime treatment is contested, here
+//!       0 cost and taxed on sale)
 //!   "TI;<ref>;<id,id,...>" the rows behind a figure, for the drill-down:
 //!       SELL:<year>, REWARD:<year> (crypto), SSELL:<year>, DIV:<year>,
 //!       INT:<year>, TAXPAID:<year> (securities / broker), SKIPPED:<kind>,
 //!       UNCOVERED:<coin>, NOPRICE
-//! [deemed] = (year, ISIN) -> the entered deemed distribution in EUR.
+//! [deemed] = (year, ISIN) -> the entered deemed distribution in EUR;
+//! [options] = the years whose tax option is on (only 2022 has one).
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
-                                 const std::map<std::pair<int, std::string>, double> &deemed = {});
+                                 const std::map<std::pair<int, std::string>, double> &deemed = {},
+                                 const std::set<int> &options = {});
 
 //! One income payment (a dividend, a fund distribution, interest) or the
 //! broker's tax row on it, classified and valued as compute() does.

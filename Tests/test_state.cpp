@@ -859,12 +859,12 @@ void testTaxOverview() {
         const auto out = Tax::compute(tm->getTransactions(), "");
         // 2023: 1 Alt (tax-free, 20000 of the proceeds) + 0.5 Neu at the
         // 35000 average (basis 17500, proceeds 10000 -> loss 7500).
-        CHECK(hasLine(out, "TY;2023;0;7500;20000;-7500;0;1;1"));
+        CHECK(hasLine(out, "TY;2023;0;7500;20000;-7500;0;1;1;0;0"));
         CHECK(hasLine(out, "TD;2023-03-01;BTC;1;20000;8000;12000;ALT"));
         CHECK(hasLine(out, "TD;2023-03-01;BTC;0.5;10000;17500;-7500;NEU"));
         // 2024: the 1.5 Neu left (basis 52500) for 60000 -> +7500; the
         // reward ETH (basis 0) for 300 -> +300; 27.5 % of 7800 = 2145.
-        CHECK(hasLine(out, "TY;2024;7800;0;0;7800;2145;2;0"));
+        CHECK(hasLine(out, "TY;2024;7800;0;0;7800;2145;2;0;0;0"));
         CHECK(hasLine(out, "TD;2024-02-01;BTC;1.5;60000;52500;7500;NEU"));
         CHECK(hasLine(out, "TD;2024-03-01;ETH;0.1;300;0;300;NEU"));
     }
@@ -909,7 +909,79 @@ void testTaxOverview() {
         // The Alt BTC (cost 6000 at arrival) became Neu ETH carrying 6000;
         // sold for 30000 -> a taxable 24000 (no tax-free Alt left).
         CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;6000;24000;NEU"));
-        CHECK(hasLine(out, "TY;2024;24000;0;0;24000;6600;1;0"));
+        CHECK(hasLine(out, "TY;2024;24000;0;0;24000;6600;1;0;0;0"));
+    }
+
+    SECTION("tax: before 1.3.2022 the speculation rule - held at most a year vs longer, Neu always (hand fixture)");
+    {
+        auto tm = tmFromLines({
+                CDC_HEADER,
+                "2020-02-01 10:00:00,Buy,BTC,1,,,EUR,8000,8800,crypto_purchase,",
+                "2020-12-01 10:00:00,Buy,BTC,1,,,EUR,15000,16500,crypto_purchase,",
+                "2021-01-15 10:00:00,BTC -> EUR,BTC,-1,EUR,30000,EUR,30000,31000,crypto_viban_exchange,",
+                "2021-06-01 10:00:00,Buy,ETH,10,,,EUR,20000,22000,crypto_purchase,",
+                "2021-06-10 10:00:00,Earn,ETH,0.5,,,EUR,1000,1100,crypto_earn_interest_paid,",
+                "2021-12-15 10:00:00,BTC -> EUR,BTC,-1,EUR,40000,EUR,40000,41000,crypto_viban_exchange,",
+                "2021-12-20 10:00:00,ETH -> EUR,ETH,-2,EUR,6000,EUR,6000,6100,crypto_viban_exchange,",
+                "2022-02-10 10:00:00,ETH -> EUR,ETH,-3,EUR,4000,EUR,4000,4100,crypto_viban_exchange,",
+                "2022-05-01 10:00:00,ETH -> EUR,ETH,-5.5,EUR,15000,EUR,15000,15100,crypto_viban_exchange,",
+        }, Mode::CDC);
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        // 2021-01-15: the Feb-2020 lot, held under a year: speculation 22000.
+        CHECK(hasLine(out, "TD;2021-01-15;BTC;1;30000;8000;22000;SPEC"));
+        // 2021-12-15: the Dec-2020 lot, held over a year: tax-free.
+        CHECK(hasLine(out, "TD;2021-12-15;BTC;1;40000;15000;25000;ALT"));
+        // 2021-12-20: Neu (10.5 ETH, pool 20000): 2 at 3809.52 -> 2190.48.
+        CHECK(hasLine(out, "TD;2021-12-20;ETH;2;6000;3809.52381;2190.47619;SPEC"));
+        CHECK(hasLine(out, "TY;2021;0;0;40000;0;0;3;1;24190.47619;0"));
+        CHECK(hasLine(out, "TW;OLDREWARD;2021;1"));
+        // 2022-02-10 without the option: 3 of 8.5 (pool 16190.48) -> a
+        // speculation loss of 1714.29; flagged as the option's subject.
+        CHECK(hasLine(out, "TD;2022-02-10;ETH;3;4000;5714.285714;-1714.285714;SPEC"));
+        CHECK(hasLine(out, "TW;OPT2022;2022;1"));
+        // 2022-05-01, the new regime: 5.5 (basis 10476.19) -> 4523.81 at 27.5 %.
+        CHECK(hasLine(out, "TD;2022-05-01;ETH;5.5;15000;10476.19048;4523.809524;NEU"));
+        CHECK(hasLine(out, "TY;2022;4523.809524;0;0;4523.809524;1244.047619;2;0;0;1714.285714"));
+
+        // With the 2022 option the Feb sale is a 27.5 % loss instead.
+        const auto opt = Tax::compute(tm->getTransactions(), "", {}, {2022});
+        CHECK(hasLine(opt, "TD;2022-02-10;ETH;3;4000;5714.285714;-1714.285714;NEU"));
+        CHECK(hasLine(opt, "TW;OPT2022ON;2022;1"));
+        CHECK(hasLine(opt, "TY;2022;4523.809524;1714.285714;0;2809.52381;772.6190476;2;0;0;0"));
+        // The option does not reach 2021.
+        CHECK(hasLine(opt, "TY;2021;0;0;40000;0;0;3;1;24190.47619;0"));
+    }
+
+    SECTION("tax: an old-regime swap is a sale at market value, its in coin a fresh acquisition (BlockPit)");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.01.2020 10:00:00", "Kraken", "Deposit", "", "", "BTC", "1"),
+                bpLine("01.06.2020 10:00:00", "Kraken", "Trade", "BTC", "1", "ETH", "20"),
+                bpLine("01.06.2021 10:00:00", "Kraken", "Deposit", "", "", "SOL", "10"),
+                bpLine("01.09.2021 10:00:00", "Kraken", "Trade", "SOL", "10", "ADA", "1000"),
+                bpLine("01.01.2024 10:00:00", "Kraken", "Trade", "ETH", "20", "EUR", "30000"),
+                bpLine("01.02.2024 10:00:00", "Kraken", "Trade", "ADA", "1000", "EUR", "500"),
+        }, Mode::BlockPit);
+        const auto needs = Tax::needs(tm->getTransactions());
+        CHECK(hasLine(needs, "PX;BTC;2020-06-01"));
+        CHECK(hasLine(needs, "PX;SOL;2021-09-01"));
+        const auto out = Tax::compute(tm->getTransactions(),
+                                      "PX;BTC;2020-01-01;6000|PX;BTC;2020-06-01;8000|PX;SOL;2021-06-01;30|"
+                                      "PX;SOL;2021-09-01;100");
+        // Alt BTC held five months: speculation 2000; the ETH is a fresh
+        // Alt lot at 8000 and its 2024 sale tax-free.
+        CHECK(hasLine(out, "TD;2020-06-01;BTC;1;8000;6000;2000;SPEC"));
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;8000;22000;ALT"));
+        // Neu SOL swapped in 2021: speculation 700; the ADA is Neu at 1000,
+        // its 2024 sale a 27.5 % loss of 500.
+        CHECK(hasLine(out, "TD;2021-09-01;SOL;10;1000;300;700;SPEC"));
+        CHECK(hasLine(out, "TD;2024-02-01;ADA;1000;500;1000;-500;NEU"));
+        CHECK(hasLine(out, "TY;2024;0;500;30000;-500;0;2;0;0;0"));
+        // Without the swap day's price the realization is valued 0, flagged.
+        const auto noPx = Tax::compute(tm->getTransactions(), "PX;BTC;2020-01-01;6000|PX;SOL;2021-06-01;30");
+        CHECK(hasLine(noPx, "TW;NOPRICE;BTC;2020-06-01"));
+        CHECK(hasLine(noPx, "TW;INCOMPLETE;2020;1"));
     }
 
     SECTION("tax: the query surface over the fixture exports");

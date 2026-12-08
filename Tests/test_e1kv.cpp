@@ -16,7 +16,7 @@ static size_t countPrefix(const std::vector<std::string> &lines, const std::stri
 static void testE1kvTable() {
     SECTION("e1kv: the tax lines placed on the form, hand-computed");
     const std::vector<std::string> tax = {
-            "TY;2021;50;0;0;50;13.75;1;0",
+            "TY;2020;50;0;0;50;13.75;1;0",
             "TY;2023;10;0;0;10;2.75;1;0",
             "TY;2024;100;30;5;70;19.25;3;2",
             "TK;2024;F;200;50;40;60;10;12;0",
@@ -27,8 +27,8 @@ static void testE1kvTable() {
     };
     const auto out = E1kv::compute(tax, {{2024, 20.0}});
     // Before the first checked form: no numbers.
-    CHECK(has(out, "KN;2021;NOFORM;2023"));
-    CHECK(countPrefix(out, "KZ;2021;") == 0);
+    CHECK(has(out, "KN;2020;NOFORM;2021"));
+    CHECK(countPrefix(out, "KZ;2020;") == 0);
     // Below the 22 EUR limit: a note, the figure still shown.
     CHECK(has(out, "KZ;2023;174;10.00;SELL:2023"));
     CHECK(has(out, "KN;2023;FREIGRENZE;10.00"));
@@ -132,6 +132,59 @@ static void testE1kvDomesticAndSheet() {
     clearAll();
 }
 
+static void testE1kvOldRegime() {
+    SECTION("e1kv: 2021 / 2022 - E1 KZ 801 for speculation income, no crypto point in 2021, the notes");
+    const std::vector<std::string> tax = {
+            "TY;2021;0;0;40000;0;0;3;1;300;0",
+            "TY;2022;5000;0;0;5000;1375;2;0;0;1500",
+            "TW;OPT2022;2022;1",
+            "TW;OLDREWARD;2021;1",
+            "TY;2019;0;0;0;0;0;1;0;900;0",
+    };
+    const auto out = E1kv::compute(tax);
+    CHECK(has(out, "KZ;2021;801;300.00;SELL:2021"));
+    CHECK(has(out, "KN;2021;SPEC;-"));
+    CHECK(has(out, "KN;2021;SPEC_FREI;300.00"));
+    CHECK(has(out, "KN;2021;OLDREWARD;1"));
+    CHECK(countPrefix(out, "KZ;2021;17") == 0);
+    CHECK(!has(out, "KN;2021;CRYPTO_INCOME;1"));
+    CHECK(countPrefix(out, "KN;2021;FREIGRENZE") == 0);
+    // 2022: the crypto point, a net speculation loss shown, no 801 amount.
+    CHECK(has(out, "KZ;2022;174;5000.00;SELL:2022"));
+    CHECK(countPrefix(out, "KZ;2022;801") == 0);
+    CHECK(has(out, "KN;2022;SPEC_LOSS;1500.00"));
+    CHECK(has(out, "KN;2022;OPT2022;1"));
+    CHECK(has(out, "KN;2019;NOFORM;2021"));
+    CHECK(countPrefix(out, "KZ;2019;") == 0);
+
+    SECTION("e1kv: the TO sheet entry turns the 2022 option on for the queries");
+    CHECK(initWithData({CDC_HEADER,
+                        "2021-06-01 10:00:00,Buy,ETH,10,,,EUR,20000,22000,crypto_purchase,",
+                        "2022-02-10 10:00:00,ETH -> EUR,ETH,-5,EUR,13000,EUR,13000,13100,crypto_viban_exchange,"},
+                       Mode::CDC, "tests.log", 0));
+    auto lines = coreQuery("E1KV;");
+    CHECK(has(lines, "KZ;2022;801;3000.00;SELL:2022"));
+    CHECK(has(lines, "KN;2022;OPT2022;1"));
+    // Nothing on the E1kv, but KZ 801 is due: no "nothing to declare" note.
+    CHECK(countPrefix(lines, "KN;2022;FREIGRENZE") == 0);
+    CHECK(sheetSet("TO;o2022;2022"));
+    CHECK(!sheetSet("TO;o1;1800"));
+    CHECK(!sheetSet("TO;o1;2022;x"));
+    CHECK(sheetList("TO") == std::vector<std::string>{"TO;o2022;2022"});
+    lines = coreQuery("E1KV;");
+    CHECK(has(lines, "KZ;2022;174;3000.00;SELL:2022"));
+    CHECK(countPrefix(lines, "KZ;2022;801") == 0);
+    CHECK(has(lines, "KN;2022;OPT2022ON;1"));
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("TO;o2022;2022"));
+    BalanceSheet copy;
+    CHECK(copy.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0);
+    CHECK(copy.getTaxOptions().size() == 1 && copy.getTaxOptions()[0].year == 2022);
+    CHECK(sheetDelete("TOo2022"));
+    CHECK(sheetList("TO").empty());
+    clearAll();
+}
+
 static void testE1kvTradeRepublic() {
     SECTION("e1kv: the Trade Republic export - from 2025 the broker withholds");
     const auto lines = loadFixture("tr_transactions.csv");
@@ -154,4 +207,5 @@ void testE1kv() {
     testE1kvMappedForeign();
     testE1kvDomesticAndSheet();
     testE1kvTradeRepublic();
+    testE1kvOldRegime();
 }

@@ -338,7 +338,9 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     if (head == "TAX" || head == "E1KV") {
         std::map<std::pair<int, std::string>, double> deemed;
         for (const auto &d: sheet_.getDeemed()) deemed[{d.year, d.isin}] = d.eur;
-        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed);
+        std::set<int> options;
+        for (const auto &o: sheet_.getTaxOptions()) options.insert(o.year);
+        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed, options);
         if (head == "TAX") return lines;
         std::map<int, double> foreignWht;
         for (const auto &t: sheet_.getForeignTax()) foreignWht[t.year] += t.eur;
