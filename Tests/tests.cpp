@@ -65,6 +65,7 @@ void testCardFixture();
 void testCurveCard();
 void testKrakenFixture();
 void testKrakenLedgerFixture();
+void testOnchainProfile();
 void testBlockPitFixture();
 void testImportStateSemantics();
 void testMultiFileAppend();
@@ -150,6 +151,7 @@ int main() {
     testCurveCard();
     testKrakenFixture();
     testKrakenLedgerFixture();
+    testOnchainProfile();
     testBlockPitFixture();
     testImportStateSemantics();
     testMultiFileAppend();

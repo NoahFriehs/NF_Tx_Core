@@ -1,0 +1,3 @@
+chain_time,direction,asset,quantity,txid,note
+2024-03-07 09:00:00,in,BTC,0.0002,aa11,bc1q... receive
+2024-03-08 12:30:00,out,BTC,0.00005,bb22,bc1q... send incl. fee 0.000002

@@ -601,6 +601,26 @@ const std::vector<Profile> &builtins() {
         // flatex.at, the Austrian bank: it withholds the KESt.
         flatex.domestic = true;
         list.push_back(flatex);
+
+        // The app's watch-only address sync (its own rendering of public
+        // chain data): coins in and out of the user's own addresses. An
+        // outgoing quantity already includes the network fee.
+        Profile onchain;
+        onchain.id = "onchain";
+        onchain.name = "On-chain";
+        onchain.delimiter = ',';
+        onchain.decimal = '.';
+        onchain.dateFormat = "auto";
+        onchain.signature = "chain_time,direction,asset,quantity,txid,note";
+        onchain.columns = {{"date", "chain_time"}, {"kind", "direction"}, {"asset", "asset"},
+                           {"quantity", "quantity"}, {"id", "txid"}, {"description", "note"}};
+        onchain.kinds = {{"in", Kind::TransferIn}, {"out", Kind::TransferOut}};
+        onchain.defaultKind = Kind::Ignore;
+        onchain.sign = Sign::ByKind;
+        onchain.currency = "EUR";
+        onchain.target = Target::Crypto;
+        onchain.bookCash = false;
+        list.push_back(onchain);
         return list;
     }();
     return kBuiltins;

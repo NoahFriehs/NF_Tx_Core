@@ -1,6 +1,7 @@
 // Core unit tests: the fixture imports, import state, the dlsym surface, the multi-file append.
 
 #include "test_util.h"
+#include "../MappedCsv.h"
 
 void testCdcCryptoFixture() {
     SECTION("fixture: CDC crypto export");
@@ -273,6 +274,32 @@ void testKrakenFixture() {
     CHECK(getKrakenCurrencyType("DOT.S") == "DOT");
     CHECK(getKrakenCurrencyType("ETH2.S") == "ETH");
     CHECK(getKrakenCurrencyType("XXDG") == "DOGE");
+}
+
+void testOnchainProfile() {
+    SECTION("on-chain built-in: detected by header, in/out as uncosted transfers; an exchange withdrawal + own receive keep money spent");
+    auto lines = loadFixture("onchain_btc.csv");
+    if (lines.empty()) return;
+    const MappedCsv::Profile *p = MappedCsv::matchBuiltin(lines);
+    CHECK(p != nullptr && p->id == "onchain");
+    TransactionManager tm;
+    // The Kraken trades buy 0.0007 BTC for 49.50 and sell 0.0003; the ledger withdraws 0.00021 to an own address.
+    auto trades = loadFixture("kraken_trades.csv");
+    TransactionParser tp(trades);
+    tp.parseFromCsv(Mode::Kraken);
+    auto ledgerLines = loadFixture("kraken_ledger.csv");
+    TransactionParser lp(ledgerLines);
+    lp.parseFromCsv(Mode::Kraken);
+    auto all = tp.getTransactions();
+    for (const auto &t: lp.getTransactions()) all.push_back(t);
+    tm.setTransactions(all, Mode::Kraken);
+    tm.processTransactions();
+    const double spentBefore = tm.getWallets().at("BTC").getMoneySpent();
+    // The own wallet: 0.0002 arrive (the withdrawal), 0.00005 leave later.
+    CHECK(tm.importMapped(lines, *p) == 2);
+    const auto &w = tm.getWallets();
+    CHECK_NEAR(w.at("BTC").getBalance(), 0.0007 - 0.0003 - 0.00021 + 0.0002 - 0.00005, 1e-15);
+    CHECK_NEAR(w.at("BTC").getMoneySpent(), spentBefore, 1e-12);
 }
 
 void testKrakenLedgerFixture() {
