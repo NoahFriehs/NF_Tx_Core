@@ -22,6 +22,7 @@
 #ifndef NF_TX_CORE_TAX_H
 #define NF_TX_CORE_TAX_H
 
+#include <ctime>
 #include <map>
 #include <string>
 #include <utility>
@@ -75,6 +76,35 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 //! [deemed] = (year, ISIN) -> the entered deemed distribution in EUR.
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
                                  const std::map<std::pair<int, std::string>, double> &deemed = {});
+
+//! One income payment (a dividend, a fund distribution, interest) or the
+//! broker's tax row on it, classified and valued as compute() does.
+struct IncomeRow {
+    int id = 0;
+    std::tm date{};
+    //! The security the row names ("" = none, e.g. the cash account's interest).
+    std::string isin;
+    bool interest = false;
+    //! A broker tax row on a day with income and no security sale.
+    bool tax = false;
+    //! EUR; a statement's net income in a withholding year grossed up.
+    double gross = 0;
+    //! EUR withheld: inside [gross] (the gross-up), or the tax row's amount.
+    double withheld = 0;
+    //! The named security's quantity held when it paid (0 = unknown).
+    double heldQty = 0;
+    //! false = a foreign amount without its FX line (valued 0).
+    bool priced = true;
+};
+
+//! The income rows of [rows] in date order, plus the securities still held
+//! (ISIN -> quantity) after the last row. [prices] as for compute(). A
+//! deemed distribution's KESt is not a payment and is left out.
+struct IncomeData {
+    std::vector<IncomeRow> rows;
+    std::map<std::string, double> held;
+};
+IncomeData income(const std::vector<BaseTransaction> &rows, const std::string &prices);
 
 } // namespace Tax
 

@@ -75,6 +75,8 @@ struct Event {
     bool broker = false;
     //! Income from a fund (an IE/LU ISIN named in the row).
     bool fund = false;
+    //! The security an income row names ("" = none, e.g. cash interest).
+    std::string named;
 };
 
 bool isIsin(const std::string &c) {
@@ -176,7 +178,10 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
     static const std::regex isinIn("[A-Z]{2}[A-Z0-9]{9}[0-9]");
     {
         std::smatch m;
-        if (std::regex_search(d.description, m, isinIn)) e.fund = isFundIsin(m.str());
+        if (std::regex_search(d.description, m, isinIn)) {
+            e.named = m.str();
+            e.fund = isFundIsin(e.named);
+        }
     }
     // A mapped file's cash income and tax rows (gross, the tax its own row).
     const std::string mapped = isFiat(coin) && !isIsin(coin) ? mappedKindOf(d.transactionHash) : std::string();
@@ -375,6 +380,29 @@ struct SecYear {
     Scope foreign, domestic;
 };
 
+//! The caller's price lines ("FX;USD;2024-03-01;0.92", '|'-joined) by key.
+std::map<std::string, double> parsePrices(const std::string &prices) {
+    std::map<std::string, double> price;
+    size_t start = 0;
+    while (start <= prices.size()) {
+        const size_t end = std::min(prices.find('|', start), prices.size());
+        const std::string line = prices.substr(start, end - start);
+        const size_t semi = line.rfind(';');
+        double v = 0;
+        if (semi != std::string::npos && SheetSerde::parseDecimal(line.substr(semi + 1), v) && v > 0)
+            price[line.substr(0, semi)] = v;
+        start = end + 1;
+    }
+    return price;
+}
+
+//! A statement's NET income in a withholding year stands for this gross
+//! (no tax row of its own); otherwise the amount is the gross.
+double grossOf(const Event &e, double eurValue, int year) {
+    if (!(e.net && year >= kWithheldFromYear)) return eurValue;
+    return e.value / (1.0 - (e.kind == Kind::Interest ? kInterestRate : kRate));
+}
+
 std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
     std::vector<Event> events;
     for (const auto &tx: rows) {
@@ -409,17 +437,7 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows) {
 
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
                                  const std::map<std::pair<int, std::string>, double> &deemed) {
-    std::map<std::string, double> price;   // "FX;USD;2024-03-01" -> value
-    size_t start = 0;
-    while (start <= prices.size()) {
-        const size_t end = std::min(prices.find('|', start), prices.size());
-        const std::string line = prices.substr(start, end - start);
-        const size_t semi = line.rfind(';');
-        double v = 0;
-        if (semi != std::string::npos && SheetSerde::parseDecimal(line.substr(semi + 1), v) && v > 0)
-            price[line.substr(0, semi)] = v;
-        start = end + 1;
-    }
+    const std::map<std::string, double> price = parsePrices(prices);   // "FX;USD;2024-03-01" -> value
 
     std::vector<std::string> warnings;
     std::set<std::string> missing;
@@ -530,7 +548,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                         // The statement credits the income NET of the KESt
                         // (no tax row of its own): gross it up, the
                         // difference is tax already paid.
-                        gross = e.value / (1.0 - (interest ? kInterestRate : kRate));
+                        gross = grossOf(e, gross, year);
                         sy.withheld += gross - e.value;
                         scope.withheld += gross - e.value;
                         note("TAXPAID:" + y4, e.id);
@@ -699,6 +717,67 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
         std::string line = "TI;" + ref + ";";
         for (size_t i = 0; i < list.size(); ++i) line += (i ? "," : "") + std::to_string(list[i]);
         out.push_back(line);
+    }
+    return out;
+}
+
+IncomeData income(const std::vector<BaseTransaction> &rows, const std::string &prices) {
+    const std::map<std::string, double> price = parsePrices(prices);
+    IncomeData out;
+    const std::vector<Event> events = allEvents(rows);
+    // The days with a security sale: a broker tax row there may be the
+    // sale's tax, so it is not read as tax on that day's income.
+    std::set<long> saleDays;
+    std::set<long> incomeDays;
+    for (const auto &e: events) {
+        if (e.kind == Kind::SecSell) saleDays.insert(e.day);
+        if (e.kind == Kind::Dividend || e.kind == Kind::Interest) incomeDays.insert(e.day);
+    }
+    for (const auto &e: events) {
+        switch (e.kind) {
+            case Kind::SecBuy:
+                out.held[e.coin] += e.qty;
+                break;
+            case Kind::SecSell:
+                out.held[e.coin] -= e.qty;
+                break;
+            case Kind::Dividend:
+            case Kind::Interest:
+            case Kind::TaxPaid: {
+                // A deemed distribution's KESt is no payment: no income row.
+                if (e.kind == Kind::TaxPaid &&
+                    (!e.brokerTaxRow || !incomeDays.count(e.day) || saleDays.count(e.day)))
+                    break;
+                IncomeRow r;
+                r.id = e.id;
+                r.date = e.date;
+                r.isin = e.named;
+                r.interest = e.kind == Kind::Interest;
+                r.tax = e.kind == Kind::TaxPaid;
+                double value = e.value;
+                if (e.valueCur != "EUR") {
+                    auto it = price.find("FX;" + e.valueCur + ";" + dayOf(e.date));
+                    r.priced = it != price.end();
+                    value = r.priced ? e.value * it->second : 0.0;
+                }
+                if (r.tax) {
+                    r.withheld = value;
+                } else {
+                    r.gross = grossOf(e, value, e.date.tm_year + 1900);
+                    r.withheld = r.gross - value;
+                    if (!r.isin.empty() && out.held.count(r.isin))
+                        r.heldQty = std::max(0.0, out.held[r.isin]);
+                }
+                out.rows.push_back(std::move(r));
+                break;
+            }
+            default:
+                break;
+        }
+    }
+    for (auto it = out.held.begin(); it != out.held.end();) {
+        if (it->second <= 1e-9) it = out.held.erase(it);
+        else ++it;
     }
     return out;
 }

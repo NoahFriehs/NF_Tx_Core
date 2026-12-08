@@ -92,6 +92,7 @@ void testTradeRepublicExport();
 void testFire();
 void testMappedCsv();
 void testE1kv();
+void testIncome();
 
 int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
@@ -174,6 +175,7 @@ int main() {
     testFire();
     testMappedCsv();
     testE1kv();
+    testIncome();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

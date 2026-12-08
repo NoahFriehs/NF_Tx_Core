@@ -13,6 +13,7 @@
 #include "Fire.h"
 #include "Tax.h"
 #include "E1kv.h"
+#include "Income.h"
 #include "TransactionParser.h"
 #include "Util/Util.h"
 #include "FileLog.h"
@@ -315,6 +316,12 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         return transactionManager->getSpentSeriesOf(currencies, window);
     }
     if (head == "TAXNEEDS") return Tax::needs(transactionManager->getTransactions());
+    if (head == "INCOME") {
+        // "INCOME;<prices>": the TAXNEEDS lines with their values, '|'-joined.
+        const std::tm today = SheetSerde::todayWallClock();
+        return Income::compute(Tax::income(transactionManager->getTransactions(), arg),
+                               Spending::epochDay(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday));
+    }
     if (head == "TAX" || head == "E1KV") {
         std::map<std::pair<int, std::string>, double> deemed;
         for (const auto &d: sheet_.getDeemed()) deemed[{d.year, d.isin}] = d.eur;
