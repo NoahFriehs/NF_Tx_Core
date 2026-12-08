@@ -807,7 +807,7 @@ void testMultiFileAppend() {
         CHECK_NEAR(getTotalMoneySpent(), ref->getTotalMoneySpent(), 1e-6);
     }
 
-    // 6. BUDGET: the parse budget applies to appends too (051 discipline).
+    // 6. BUDGET: the parse budget applies to appends too, like to a first parse.
     CHECK(initWithData(APPEND_FILE_A, cdc, log, 0));
     // 6a. already-expired budget: the parse aborts before taking any row -
     // a clean false, the live model untouched.
