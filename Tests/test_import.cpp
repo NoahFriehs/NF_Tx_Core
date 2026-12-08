@@ -250,17 +250,64 @@ void testKrakenFixture() {
     CHECK_NEAR(txs[0].getAmount(), 0.0007, 1e-15);
     CHECK_NEAR(txs[0].getNativeAmount(), 49.5, 1e-12);
     CHECK_NEAR(txs[0].getFeeAmount(), 0.15, 1e-12);
-    CHECK(txs[1].getCurrencyType() == "ZEUR");          // sell takes the quote part
+    CHECK(txs[1].getCurrencyType() == "BTC");           // a sale moves the base coin too
     CHECK(txs[1].getTransactionTypeString() == "sell");
+    CHECK(txs[1].getTransactionType() == crypto_viban_exchange);
     CHECK_NEAR(txs[1].getAmount(), -0.0003, 1e-15);
-    CHECK_NEAR(txs[1].getNativeAmount(), -21.0, 1e-12);
+    CHECK_NEAR(txs[1].getNativeAmount(), 21.0, 1e-12);
     TransactionManager tm;
     tm.setTransactions(parser.getTransactions(), Mode::Kraken);
     tm.processTransactions();
     const auto &w = tm.getWallets();
-    CHECK(w.size() == 2);                       // BTC (buy) + ZEUR (sell row)
-    CHECK_NEAR(w.at("BTC").getBalance(), 0.0007, 1e-15);
-    CHECK_NEAR(w.at("BTC").getMoneySpent(), 49.5, 1e-12);
+    CHECK(w.count("ZEUR") == 0);
+    // 0.0007 bought, 0.0003 sold; the proceeds arrive in cash.
+    CHECK_NEAR(w.at("BTC").getBalance(), 0.0004, 1e-15);
+    CHECK_NEAR(w.at("EUR").getBalance(), 21.0, 1e-12);
+
+    SECTION("kraken: pairs split into app symbols");
+    CHECK(splitKrakenPair("XXBTZEUR") == std::make_pair(std::string("BTC"), std::string("EUR")));
+    CHECK(splitKrakenPair("SOLEUR") == std::make_pair(std::string("SOL"), std::string("EUR")));
+    CHECK(splitKrakenPair("ETHUSDT") == std::make_pair(std::string("ETH"), std::string("USDT")));
+    CHECK(splitKrakenPair("XETHXXBT") == std::make_pair(std::string("ETH"), std::string("BTC")));
+    CHECK(splitKrakenPair("DOTUSD") == std::make_pair(std::string("DOT"), std::string("USD")));
+    CHECK(getKrakenCurrencyType("DOT.S") == "DOT");
+    CHECK(getKrakenCurrencyType("ETH2.S") == "ETH");
+    CHECK(getKrakenCurrencyType("XXDG") == "DOGE");
+}
+
+void testKrakenLedgerFixture() {
+    SECTION("fixture: Kraken ledger CSV - rewards and coin moves booked, trades / internal / fiat not");
+    auto lines = loadFixture("kraken_ledger.csv");
+    if (lines.empty()) return;
+    CHECK(TransactionParser::detectMode(lines) == Mode::Kraken);
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::Kraken);
+    const auto &txs = parser.getTransactions();
+    CHECK(txs.size() == 3);
+    CHECK(parser.getFailedLines() == 0);
+    if (txs.size() != 3) return;
+    CHECK(txs[0].getCurrencyType() == "DOT" && txs[0].getTransactionType() == crypto_earn_interest_paid);
+    CHECK_NEAR(txs[0].getAmount(), 0.25, 1e-12);
+    CHECK(txs[1].getCurrencyType() == "BTC" && txs[1].getTransactionType() == crypto_withdrawal);
+    CHECK_NEAR(txs[1].getAmount(), -0.00021, 1e-15);   // the fee on top
+    CHECK(txs[2].getCurrencyType() == "ETH" && txs[2].getTransactionType() == crypto_deposit);
+    CHECK(txs[2].getTransactionHash() == "krl:L6");
+
+    // Trades + ledger together: the trade's ledger rows are not booked twice.
+    auto trades = loadFixture("kraken_trades.csv");
+    TransactionParser tradeParser(trades);
+    tradeParser.parseFromCsv(Mode::Kraken);
+    auto all = tradeParser.getTransactions();
+    for (const auto &t: txs) all.push_back(t);
+    TransactionManager tm;
+    tm.setTransactions(all, Mode::Kraken);
+    tm.processTransactions();
+    const auto &w = tm.getWallets();
+    CHECK_NEAR(w.at("BTC").getBalance(), 0.0007 - 0.0003 - 0.00021, 1e-15);
+    CHECK_NEAR(w.at("BTC").getMoneySpent(), 49.5 - 21.0, 1e-12);   // the sale lowers it (as on CDC), the withdrawal does not
+    CHECK_NEAR(w.at("DOT").getBalance(), 0.25, 1e-12);
+    CHECK_NEAR(w.at("ETH").getBalance(), 0.5, 1e-12);
+    CHECK_NEAR(w.at("EUR").getBalance(), 21.0, 1e-12);       // the deposit stays out
 }
 
 void testBlockPitFixture() {

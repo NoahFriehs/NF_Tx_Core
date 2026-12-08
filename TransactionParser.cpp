@@ -57,6 +57,28 @@ bool isBlank(const std::string &line) {
 }
 }  // namespace
 
+void TransactionParser::parseKrakenLedgerRows(const BaseTransaction::KrakenLedgerColumns &columns) {
+    int skipped = 0;
+    for (size_t row = 0; row < data.size(); ++row) {
+        if (TransactionManager::parseBudgetExceeded()) {
+            FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
+            TransactionManager::markLastParseCut(static_cast<int>(data.size() - row));
+            break;
+        }
+        if (isBlank(data[row])) continue;
+        BaseTransaction transaction;
+        try {
+            if (transaction.parseKrakenLedger(cleanCsvLine(data[row]), columns)) transactions.push_back(transaction);
+            else ++skipped;
+        } catch (const std::exception &e) {
+            failedLines++;
+            FileLog::w("TransactionParser", "Skipping unparsable ledger line: " + std::string(e.what()));
+        }
+    }
+    FileLog::i("TransactionParser", "Parsed " + std::to_string(transactions.size()) + " Kraken ledger rows, " +
+                                            std::to_string(skipped) + " not booked (trades, internal, fiat)");
+}
+
 int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     if (lines.empty() || isBlank(lines[0])) return -1;
     const std::string header = cleanCsvLine(lines[0]);
@@ -65,6 +87,8 @@ int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     if (header.find("Date (UTC)") != std::string::npos) return BlockPit;
     if (header.find(R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw")
         != std::string::npos) return Kraken;
+    if (BaseTransaction::KrakenLedgerColumns ledger; BaseTransaction::KrakenLedgerColumns::fromHeader(header, ledger))
+        return Kraken;
     BaseTransaction::CurveColumns curve;
     if (BaseTransaction::CurveColumns::fromHeader(header, curve)) return CurveCard;
     if (header.find("Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,"
@@ -245,6 +269,12 @@ void TransactionParser::parseKraken() {
     if (R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw" ==
         cleanCsvLine(data[0]))
         data.erase(data.begin());   // remove header row, if needed
+    else if (BaseTransaction::KrakenLedgerColumns columns;
+             !data.empty() && BaseTransaction::KrakenLedgerColumns::fromHeader(cleanCsvLine(data[0]), columns)) {
+        data.erase(data.begin());
+        parseKrakenLedgerRows(columns);
+        return;
+    }
 
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];

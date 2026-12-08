@@ -45,6 +45,16 @@ public:
 
     void parseKraken(const std::string &txString);
 
+    //! The column positions of a Kraken ledger export (with or without "wallet").
+    struct KrakenLedgerColumns {
+        int txid = -1, time = -1, type = -1, subtype = -1, asset = -1, amount = -1, fee = -1;
+        static bool fromHeader(const std::string &header, KrakenLedgerColumns &out);
+    };
+
+    //! One Kraken ledger export row; false = a row the app does not book
+    //! (trades, internal moves, fiat), true = filled.
+    bool parseKrakenLedger(const std::string &txString, const KrakenLedgerColumns &c);
+
     void parseBlockPit(const std::string &txString);
 
     //! Return the transaction id

@@ -355,19 +355,83 @@ void BaseTransaction::parseKraken(const std::string &txString) {
     transactionDate = TimestampConverter::stringToTm(tx[3]);
     description = tx[2] + "   " + tx[11];
     transactionTypeString = tx[4];
+    // The base coin moves either way; cost and fee are in the quote.
+    const auto [base, quote] = splitKrakenPair(tx[2]);
+    currencyType = base;
+    if (quote != "EUR" && !quote.empty()) notes = quote;   // the tax reads the native currency here
     if (tx[4] == "buy") {
-        currencyType = getKrakenCurrencyType(tx[2].substr(0, 4));   //only if type == buy
         amount = std::stold(tx[9]);
         nativeAmount = std::stold(tx[7]);
         transactionType = crypto_purchase;
     } else {
-        currencyType = getKrakenCurrencyType(tx[2].substr(4, 7));   //only if type == sell and untested
+        // A sale: the coin leaves, the proceeds arrive in cash (as a CDC sale).
         amount = -std::stold(tx[9]);
-        nativeAmount = -std::stold(tx[7]);
-        transactionType = STRING;
+        nativeAmount = std::stold(tx[7]);
+        transactionType = crypto_viban_exchange;
+        toCurrencyType = quote;
+        toAmount = std::stold(tx[7]);
     }
     feeAmount = std::stold(tx[8]);
 
+}
+
+bool BaseTransaction::KrakenLedgerColumns::fromHeader(const std::string &header, KrakenLedgerColumns &out) {
+    const auto f = splitCsvLine(header, ',');
+    auto at = [&](const char *name) {
+        for (size_t i = 0; i < f.size(); ++i)
+            if (f[i] == name) return static_cast<int>(i);
+        return -1;
+    };
+    KrakenLedgerColumns c;
+    c.txid = at("txid");
+    c.time = at("time");
+    c.type = at("type");
+    c.subtype = at("subtype");
+    c.asset = at("asset");
+    c.amount = at("amount");
+    c.fee = at("fee");
+    if (c.txid < 0 || c.time < 0 || c.type < 0 || c.asset < 0 || c.amount < 0 || at("refid") < 0) return false;
+    out = c;
+    return true;
+}
+
+bool BaseTransaction::parseKrakenLedger(const std::string &txString, const KrakenLedgerColumns &c) {
+    auto tx = splitCsvLine(txString, ',');
+    const int need = std::max({c.txid, c.time, c.type, c.subtype, c.asset, c.amount, c.fee});
+    if (static_cast<int>(tx.size()) <= need) {
+        throw std::invalid_argument(
+                "Kraken ledger line needs " + std::to_string(need + 1) + " columns, got " + std::to_string(tx.size()));
+    }
+    auto col = [&](int i) { return i < 0 ? std::string() : tx[static_cast<size_t>(i)]; };
+    const std::string type = col(c.type);
+    const std::string asset = getKrakenCurrencyType(col(c.asset));
+    const long double value = std::stold(col(c.amount));
+    const long double fee = col(c.fee).empty() ? 0.0L : std::stold(col(c.fee));
+    // Trades are booked from the trades history; spot <-> staking moves,
+    // margin and adjustments move nothing the app tracks. Fiat deposits and
+    // withdrawals stay out too: the trades path books no cash side for buys,
+    // so deposited money would count twice (as cash and as the coins).
+    const bool reward = (type == "staking" || type == "earn" || type == "reward" || type == "dividend") && value > 0;
+    const bool move = (type == "deposit" || type == "withdrawal") && !isFiatCurrency(asset);
+    if (!reward && !move) return false;
+    transactionId = txIdCounter++;
+    transactionDate = TimestampConverter::stringToTm(col(c.time));
+    transactionHash = "krl:" + col(c.txid);
+    description = "Kraken " + type + (col(c.subtype).empty() ? "" : " " + col(c.subtype));
+    transactionTypeString = type;
+    currencyType = asset;
+    if (reward) {
+        transactionType = crypto_earn_interest_paid;
+        amount = value - fee;
+    } else if (type == "deposit") {
+        transactionType = crypto_deposit;
+        amount = value - fee;
+    } else {
+        // The ledger's withdrawal amount is negative; the fee is on top.
+        transactionType = crypto_withdrawal;
+        amount = value - fee;
+    }
+    return true;
 }
 
 void BaseTransaction::parseBlockPit(const std::string &txString) {

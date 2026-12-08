@@ -2,6 +2,7 @@
 #include "Util.h"
 #include "../FileLog.h"
 #include <iomanip>
+#include <map>
 #include <algorithm>
 
 TransactionType ttConverter(const std::string &s) {
@@ -211,11 +212,32 @@ std::string removePrefix(std::string string, const std::string &prefixToRemove) 
 }
 
 std::string getKrakenCurrencyType(const std::string &currencyType) {
-    if (currencyType == "XXBT") return "BTC";
-    if (currencyType == "XETH") return "ETH";
-    if (currencyType == "XXRP") return "XRP";
+    // Staked / earn variants ("ETH2.S", "DOT.S", "USDC.M", "SOL.F") are the coin itself.
+    std::string c = currencyType.substr(0, currencyType.find('.'));
+    if (c == "ETH2") return "ETH";
+    static const std::map<std::string, std::string> legacy = {
+            {"XXBT", "BTC"}, {"XBT", "BTC"}, {"XETH", "ETH"}, {"XXRP", "XRP"}, {"XLTC", "LTC"},
+            {"XXLM", "XLM"}, {"XXDG", "DOGE"}, {"XDG", "DOGE"}, {"XETC", "ETC"}, {"XXMR", "XMR"},
+            {"XZEC", "ZEC"}, {"XREP", "REP"}, {"XMLN", "MLN"}, {"ZEUR", "EUR"}, {"ZUSD", "USD"},
+            {"ZGBP", "GBP"}, {"ZCAD", "CAD"}, {"ZJPY", "JPY"}, {"ZCHF", "CHF"}, {"ZAUD", "AUD"},
+    };
+    const auto it = legacy.find(c);
+    return it == legacy.end() ? c : it->second;
+}
 
-    return currencyType;
+std::pair<std::string, std::string> splitKrakenPair(const std::string &pair) {
+    // The quote is one of Kraken's quote assets at the end ("XXBTZEUR",
+    // "SOLEUR", "ETHUSDT"); longest first, so "USDT" wins over "USD".
+    static const std::vector<std::string> quotes = {
+            "ZEUR", "ZUSD", "ZGBP", "ZCAD", "ZJPY", "ZCHF", "ZAUD", "USDT", "USDC", "XXBT", "XETH",
+            "EUR", "USD", "GBP", "CAD", "JPY", "CHF", "AUD", "XBT", "ETH", "DAI",
+    };
+    for (const auto &q: quotes) {
+        if (pair.size() > q.size() && pair.compare(pair.size() - q.size(), q.size(), q) == 0)
+            return {getKrakenCurrencyType(pair.substr(0, pair.size() - q.size())), getKrakenCurrencyType(q)};
+    }
+    return {getKrakenCurrencyType(pair.substr(0, std::min<size_t>(4, pair.size()))),
+            getKrakenCurrencyType(pair.size() > 4 ? pair.substr(4) : std::string())};
 }
 
 std::string removeAllOccurrences(std::string str, char charToRemove) {

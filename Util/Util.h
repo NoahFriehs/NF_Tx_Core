@@ -6,6 +6,7 @@
 #include <iostream>
 #include <sstream>
 #include <ctime>
+#include <utility>
 #include <vector>
 #include "../Enums.h"
 
@@ -56,5 +57,8 @@ std::string removeAllOccurrences(std::string str, char charToRemove);
 
 //! Utility function to return thr Kraken currencyType
 std::string getKrakenCurrencyType(const std::string &currencyType);
+
+//! A Kraken pair's (base, quote) as app symbols ("XXBTZEUR" -> BTC, EUR).
+std::pair<std::string, std::string> splitKrakenPair(const std::string &pair);
 
 #endif //NF_TX_CORE_UTIL_H

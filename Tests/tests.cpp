@@ -64,6 +64,7 @@ void testCdcCryptoFixture();
 void testCardFixture();
 void testCurveCard();
 void testKrakenFixture();
+void testKrakenLedgerFixture();
 void testBlockPitFixture();
 void testImportStateSemantics();
 void testMultiFileAppend();
@@ -148,6 +149,7 @@ int main() {
     testCardFixture();
     testCurveCard();
     testKrakenFixture();
+    testKrakenLedgerFixture();
     testBlockPitFixture();
     testImportStateSemantics();
     testMultiFileAppend();

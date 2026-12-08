@@ -64,6 +64,7 @@ private:
     void parseCurveCard();
 
     void parseKraken();
+    void parseKrakenLedgerRows(const BaseTransaction::KrakenLedgerColumns &columns);
 
     void parseBlockPit();
 };
