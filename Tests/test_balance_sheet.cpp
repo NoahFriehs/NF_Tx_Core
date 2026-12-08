@@ -428,6 +428,23 @@ void testBalanceSheet() {
         CHECK(sheetList("L").empty());
         CHECK(dh.getSheet().getLiabilities().empty());
 
+        // The delete-all wipe: clearAll keeps the sheet, sheetClear empties
+        // it (the manual rows it mirrored go too) and a later save keeps
+        // nothing of it.
+        CHECK(sheetSet("L;loan-2;Car;9000;4;2024-01-01;2029-01-01;150"));
+        CHECK(sheetSet("T;m9;2023-06-01T12:00:00;BUY;BTC;0.5;40;dca"));
+        CHECK(!getTransactionsAsStrings().empty());
+        clearAll();
+        CHECK(sheetList("L").size() == 1);
+        sheetClear();
+        CHECK(sheetList("L").empty());
+        CHECK(sheetList("T").empty());
+        CHECK(getTransactionsAsStrings().empty());
+        CHECK(save(saveDir));
+        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.loadData(saveDir);
+        CHECK(sheetList("L").empty());
+
         // A never-ready manager again.
         dh.SetTransactionManager(std::make_unique<TransactionManager>());
         CHECK(!dh.isInitialized());

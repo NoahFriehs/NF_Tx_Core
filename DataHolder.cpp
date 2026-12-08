@@ -217,6 +217,14 @@ bool DataHolder::sheetDelete(const std::string &kindId) {
     return true;
 }
 
+void DataHolder::sheetClear() {
+    std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
+    sheet_ = BalanceSheet();
+    if (!transactionManager) return;
+    transactionManager->setBalanceSheetText("");
+    syncManualLocked();
+}
+
 std::vector<std::string> DataHolder::sheetList(const std::string &kind) {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     if (!transactionManager) return {};

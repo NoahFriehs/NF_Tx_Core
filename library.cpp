@@ -512,6 +512,10 @@ bool sheetDelete(const std::string &kindId) {
     return DataHolder::GetInstance().sheetDelete(kindId);
 }
 
+void sheetClear() {
+    DataHolder::GetInstance().sheetClear();
+}
+
 std::vector<std::string> sheetList(const std::string &kind) {
     return DataHolder::GetInstance().sheetList(kind);
 }
@@ -1154,6 +1158,16 @@ Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_sheetDelet
     } catch (const std::exception &e) {
         FileLog::e("library", "JNI sheetDelete failed: " + std::string(e.what()));
         return JNI_FALSE;
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_00024Companion_sheetClear(JNIEnv *, jclass) {
+    try {
+        sheetClear();
+    } catch (const std::exception &e) {
+        FileLog::e("library", "JNI sheetClear failed: " + std::string(e.what()));
     }
 }
 

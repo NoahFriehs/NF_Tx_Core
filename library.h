@@ -180,6 +180,9 @@ bool sheetSet(const std::string &line);
 //! false = unknown entry or no live core.
 bool sheetDelete(const std::string &kindId);
 
+//! Empties the whole sheet (the delete-all-data wipe; clearAll keeps it).
+void sheetClear();
+
 //! \brief The current balance-sheet entries of [kind] ("L") as lines, in
 //! stored order; each line carries the core-computed current balance in
 //! its trailing ;bal;<value> field. Empty for inactive kinds or no live

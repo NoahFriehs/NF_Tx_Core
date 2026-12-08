@@ -110,6 +110,11 @@ public:
     //! false when the entry is unknown or there is no live core.
     bool sheetDelete(const std::string &kindId);
 
+    //! Empties the whole sheet (the delete-all-data wipe): the import
+    //! state's reset keeps the sheet, so the wipe clears it here. No
+    //! auto-save - the wipe deletes the save files next.
+    void sheetClear();
+
     //! The current sheet entry lines of [kind] ("L"), the balance of each
     //! computed at today. Empty when no live core.
     std::vector<std::string> sheetList(const std::string &kind);
