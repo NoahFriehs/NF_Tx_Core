@@ -444,6 +444,31 @@ void testKrakenLedgerFixture() {
     CHECK_NEAR(w.at("EUR").getBalance(), 20.95, 1e-12);      // the deposit stays out
 }
 
+void testKrakenCashReinvested() {
+    SECTION("kraken: a buy pays from the cash its sales left, the rest is new money");
+    auto lines = loadFixture("kraken_trades.csv");
+    if (lines.empty()) return;
+    const std::vector<std::string> trades{
+            lines[0],
+            R"("T1","O1","XXBTZEUR","2024-03-01 10:00:00","buy","limit",50000.0,100.0,0.0,0.002,0.0,"x","L1")",
+            R"("T2","O2","XXBTZEUR","2024-03-02 10:00:00","sell","limit",60000.0,60.0,0.0,0.001,0.0,"x","L2")",
+            R"("T3","O3","XETHZEUR","2024-03-03 10:00:00","buy","limit",3000.0,80.0,0.0,0.02,0.0,"x","L3")",
+    };
+    TransactionParser parser(trades);
+    parser.parseFromCsv(Mode::Kraken);
+    TransactionManager tm;
+    tm.setTransactions(parser.getTransactions(), Mode::Kraken);
+    tm.processTransactions();
+    tm.calculateWalletBalances();
+    const auto &w = tm.getWallets();
+    // The 60 back from the sale paid for the ETH first.
+    CHECK_NEAR(static_cast<double>(w.at("EUR").getBalance()), 0.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(w.at("ETH").getMoneySpent()), 80.0, 1e-9);   // the coin's full cost
+    // 100 + the 20 the cash did not cover.
+    CHECK_NEAR(tm.getTotalMoneySpent(), 120.0, 1e-9);
+    checkLedgersSurviveLoad(tm, "kraken-cash");
+}
+
 void testBlockPitForeignFiat() {
     SECTION("blockpit: a USD trade costs EUR at the day's rate, the USD cash stays USD");
     const std::string header = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;"

@@ -208,8 +208,11 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
 
         switch (tx.getTransactionType()) {
             case dust_conversion_credited:
+                wallet->addTransaction(tx);
+                break;
             case crypto_purchase:
                 wallet->addTransaction(tx);
+                if (tx.getTransactionTypeString() == "buy") drawExchangeCash(tx);
                 break;
             case supercharger_deposit:
             case crypto_earn_program_created:
@@ -296,6 +299,24 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
         }
 
     }
+}
+
+void TransactionManager::drawExchangeCash(const BaseTransaction &tx) {
+    // A Kraken trade-history buy is paid from the account's cash, which
+    // only its sales fill (the ledger's fiat deposits stay out): the cash
+    // there pays first, so reinvested proceeds are not counted twice. The
+    // coin keeps its full cost. The quote is EUR, or the code of a cost
+    // not converted yet.
+    const std::string &quote = tx.getNotes();
+    auto &cash = getOrCreateWallet(wallets, BaseTransaction::isFiatCurrency(quote) ? quote : std::string("EUR"));
+    const long double draw = std::min(std::max(cash.getBalance(), 0.0L), std::fabs(tx.getNativeAmount()));
+    if (draw <= 0.0L) return;
+    // A stored copy on the cash wallet, like a BlockPit trade's fiat side
+    // (the ledger rebuild reads it the same way).
+    BaseTransaction cashTx = tx;
+    cashTx.setAmount(draw);
+    cashTx.setNativeAmount(draw);
+    cash.withdraw(cashTx);
 }
 
 void TransactionManager::bookSwap(BaseTransaction &tx) {

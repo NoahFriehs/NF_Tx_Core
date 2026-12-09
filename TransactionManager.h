@@ -462,6 +462,9 @@ private:
     //! Book a crypto-to-crypto swap row: [currencyType] in, [toCurrencyType] out
     void bookSwap(BaseTransaction &transaction);
 
+    //! A Kraken buy draws the account's cash first (see the definition).
+    void drawExchangeCash(const BaseTransaction &tx);
+
     //! Remove the empty wallets
     void removeEmptyWallets();
 
