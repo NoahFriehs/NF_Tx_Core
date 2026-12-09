@@ -387,7 +387,9 @@ void BaseTransaction::parseKraken(const std::string &txString) {
     // A non-EUR fiat cost is converted to EUR by the parser (the native
     // currency rides in notes, as on a CDC row).
     if (quote != "EUR" && !quote.empty()) notes = quote;
-    nativeAmount = cost;
+    // The fee is part of what a buy cost and comes out of what a sale
+    // returns (the rule every source follows).
+    nativeAmount = buy ? cost + fee : cost - fee;
     if (buy) {
         amount = vol;
         transactionType = crypto_purchase;
@@ -396,7 +398,7 @@ void BaseTransaction::parseKraken(const std::string &txString) {
         amount = -vol;
         transactionType = crypto_viban_exchange;
         toCurrencyType = quote;
-        toAmount = cost;
+        toAmount = cost - fee;
     }
 }
 

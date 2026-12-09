@@ -383,10 +383,11 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
             }
 
             case crypto_earn_interest_paid: {
-                // Interest/Staking: incoming credit
+                // Interest/Staking: a reward, like CDC earn and Kraken staking
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());
+                tx.setAmountToAmountBonus();
                 wallet->addTransaction(tx);
                 break;
             }

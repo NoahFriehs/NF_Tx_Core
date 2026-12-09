@@ -192,7 +192,7 @@ void testParserModes() {
         auto &tx = parser.getTransactions()[0];
         CHECK(tx.getCurrencyType() == "BTC");
         CHECK_NEAR(tx.getAmount(), 0.00205761, 1e-12);   // vol
-        CHECK_NEAR(tx.getNativeAmount(), 49.99992, 1e-9); // cost
+        CHECK_NEAR(tx.getNativeAmount(), 49.99992 + 0.13, 1e-9);   // cost + fee
         // sell flips the sign
         const char *sellLine = R"raw("T0","O0","XXBTZEUR","2023-06-19 13:34:05","sell","limit",24300.0,49.99,0.13,0.002,0.0,"initiated","L1,L2")raw";
         BaseTransaction stx;

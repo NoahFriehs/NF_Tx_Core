@@ -300,21 +300,21 @@ void testKrakenFixture() {
     CHECK(txs[0].getCurrencyType() == "BTC");           // buy keeps the base coin
     CHECK(txs[0].getTransactionTypeString() == "buy");
     CHECK_NEAR(txs[0].getAmount(), 0.0007, 1e-15);
-    CHECK_NEAR(txs[0].getNativeAmount(), 49.5, 1e-12);
+    CHECK_NEAR(txs[0].getNativeAmount(), 49.65, 1e-12);    // cost + fee
     CHECK_NEAR(txs[0].getFeeAmount(), 0.15, 1e-12);
     CHECK(txs[1].getCurrencyType() == "BTC");           // a sale moves the base coin too
     CHECK(txs[1].getTransactionTypeString() == "sell");
     CHECK(txs[1].getTransactionType() == crypto_viban_exchange);
     CHECK_NEAR(txs[1].getAmount(), -0.0003, 1e-15);
-    CHECK_NEAR(txs[1].getNativeAmount(), 21.0, 1e-12);
+    CHECK_NEAR(txs[1].getNativeAmount(), 20.95, 1e-12);    // proceeds - fee
     TransactionManager tm;
     tm.setTransactions(parser.getTransactions(), Mode::Kraken);
     tm.processTransactions();
     const auto &w = tm.getWallets();
     CHECK(w.count("ZEUR") == 0);
-    // 0.0007 bought, 0.0003 sold; the proceeds arrive in cash.
+    // 0.0007 bought, 0.0003 sold; the proceeds less the fee arrive in cash.
     CHECK_NEAR(w.at("BTC").getBalance(), 0.0004, 1e-15);
-    CHECK_NEAR(w.at("EUR").getBalance(), 21.0, 1e-12);
+    CHECK_NEAR(w.at("EUR").getBalance(), 20.95, 1e-12);
 
     SECTION("kraken: pairs split into app symbols");
     CHECK(splitKrakenPair("XXBTZEUR") == std::make_pair(std::string("BTC"), std::string("EUR")));
@@ -360,8 +360,8 @@ void testKrakenFixture() {
             CHECK_NEAR(rows[2].getAmount(), 0.0049, 1e-15);
             CHECK_NEAR(rows[2].getToAmount(), 0.1, 1e-15);
             CHECK(rows[3].getCurrencyType() == "SOL");
-            CHECK_NEAR(rows[3].getNativeAmount(), 180.0, 1e-9);
-            CHECK(rows[3].getNotes() == "EUR (USD 200)");
+            CHECK_NEAR(rows[3].getNativeAmount(), 180.45, 1e-9);   // (200 + 0.5 fee) * 0.9
+            CHECK(rows[3].getNotes() == "EUR (USD 200.5)");
         }
         TransactionManager swapTm;
         swapTm.setTransactions(swapParser.getTransactions(), Mode::Kraken);
@@ -373,7 +373,7 @@ void testKrakenFixture() {
         // Only the EUR buys count as money spent; no cash moved.
         CHECK_NEAR(static_cast<double>(sw.at("BTC").getMoneySpent()), 1000.0, 1e-9);
         CHECK_NEAR(static_cast<double>(sw.at("ETH").getMoneySpent()), 0.0, 1e-12);
-        CHECK_NEAR(static_cast<double>(sw.at("SOL").getMoneySpent()), 180.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(sw.at("SOL").getMoneySpent()), 180.45, 1e-9);
         CHECK(sw.count("EUR") == 0);
     }
 }
@@ -433,10 +433,10 @@ void testKrakenLedgerFixture() {
     tm.processTransactions();
     const auto &w = tm.getWallets();
     CHECK_NEAR(w.at("BTC").getBalance(), 0.0007 - 0.0003 - 0.00021, 1e-15);
-    CHECK_NEAR(w.at("BTC").getMoneySpent(), 49.5 - 21.0, 1e-12);   // the sale lowers it (as on CDC), the withdrawal does not
+    CHECK_NEAR(w.at("BTC").getMoneySpent(), 49.65 - 20.95, 1e-12);   // the sale lowers it (as on CDC), the withdrawal does not
     CHECK_NEAR(w.at("DOT").getBalance(), 0.25, 1e-12);
     CHECK_NEAR(w.at("ETH").getBalance(), 0.5, 1e-12);
-    CHECK_NEAR(w.at("EUR").getBalance(), 21.0, 1e-12);       // the deposit stays out
+    CHECK_NEAR(w.at("EUR").getBalance(), 20.95, 1e-12);      // the deposit stays out
 }
 
 void testBlockPitFixture() {
@@ -454,7 +454,8 @@ void testBlockPitFixture() {
     CHECK_NEAR(w.at("KFEE").getBalance(), 1.49, 1e-9);    // 30 gift - 28.51 fee
     CHECK_NEAR(w.at("SCX").getBalance(), 0.5, 1e-12);
     CHECK_NEAR(w.at("SCX").getBonusBalance(), 0.5, 1e-12);
-    CHECK_NEAR(w.at("ETH").getBalance(), 0.0005, 1e-12);  // Staking: balance, no bonus
+    CHECK_NEAR(w.at("ETH").getBalance(), 0.0005, 1e-12);  // Staking: balance and bonus
+    CHECK_NEAR(w.at("ETH").getBonusBalance(), 0.0005, 1e-12);
     CHECK_NEAR(w.at("BTC").getBalance(), 0.00321752, 1e-12);
     CHECK_NEAR(w.at("BTC").getMoneySpent(), 150.8298, 1e-9);
     CHECK_NEAR(w.at("EUR").getBalance(), -120.8298, 1e-9);
@@ -470,7 +471,7 @@ void testBlockPitFixture() {
         bonus += wc.second.getBonusBalance();
     }
     CHECK_NEAR(spent, 150.8298, 1e-9);
-    CHECK_NEAR(bonus, 52.0, 1e-9);
+    CHECK_NEAR(bonus, 52.0005, 1e-9);
     const auto &out = tm->getOutWallets();
     CHECK(out.size() == 1);                       // only BCH left the inner wallets
     CHECK_NEAR(out.at("BCH").getBalance(), -0.05, 1e-12);
