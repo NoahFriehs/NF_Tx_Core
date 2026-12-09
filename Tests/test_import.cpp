@@ -582,6 +582,36 @@ void testImportStateSemantics() {
     }
 }
 
+// The cloud restore's set*Data state (wallet balances, rows outside the
+// wallets) is saved as the next start's state: a load gives it back whole.
+void testRestoredStateSurvivesLoad() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("import state: a set*Data restore survives save + load");
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_restore_load").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(!init("tests.log", ""));
+    clearAll();
+    setTransactionData({txDataXml(40, "BTC", 0.5)});
+    setWalletData({walletDataXml(4, "BTC", 0.5)});
+    setCardWalletData({walletDataXml(104, "Shop", 12.0)});
+    setCardTransactionData({txDataXml(41, "EUR", -12.0)});
+    calculateBalances();
+    const auto wallets = getWalletsAsStrings();
+    const auto txs = getTransactionsAsStrings();
+    const auto cardTxs = getCardTransactionsAsStrings();
+    CHECK(save(dir));
+
+    DataHolder::GetInstance().resetForTests();
+    CHECK(init("tests.log", dir));
+    calculateBalances();
+    CHECK(getActiveModes() == 3);
+    CHECK(getWalletsAsStrings() == wallets);
+    CHECK(getTransactionsAsStrings() == txs);
+    CHECK(getCardTransactionsAsStrings() == cardTxs);
+    DataHolder::GetInstance().resetForTests();
+}
+
 // The dlsym surface — the C API the CLI tester loads via dlopen. Pins the
 // C linkage of the three series accessors: taking the addresses below only
 // LINKS if the definitions in library.cpp (compiled into this target)

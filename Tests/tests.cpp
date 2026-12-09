@@ -68,6 +68,7 @@ void testKrakenLedgerFixture();
 void testOnchainProfile();
 void testBlockPitFixture();
 void testImportStateSemantics();
+void testRestoredStateSurvivesLoad();
 void testMultiFileAppend();
 void testInitWithoutRowsAndSaveStaging();
 void testCsvExport();
@@ -156,6 +157,7 @@ int main() {
     testOnchainProfile();
     testBlockPitFixture();
     testImportStateSemantics();
+    testRestoredStateSurvivesLoad();
     testMultiFileAppend();
     testInitWithoutRowsAndSaveStaging();
     testCsvExport();

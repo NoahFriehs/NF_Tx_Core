@@ -454,7 +454,7 @@ std::map<std::string, double> parsePrices(const std::string &prices) {
 //! (no tax row of its own); otherwise the amount is the gross.
 double grossOf(const Event &e, double eurValue, int year) {
     if (!(e.net && year >= kWithheldFromYear)) return eurValue;
-    return e.value / (1.0 - (e.kind == Kind::Interest ? kInterestRate : kRate));
+    return eurValue / (1.0 - (e.kind == Kind::Interest ? kInterestRate : kRate));
 }
 
 std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
@@ -657,9 +657,10 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                         // The statement credits the income NET of the KESt
                         // (no tax row of its own): gross it up, the
                         // difference is tax already paid.
-                        gross = grossOf(e, gross, year);
-                        sy.withheld += gross - e.value;
-                        scope.withheld += gross - e.value;
+                        const double net = gross;
+                        gross = grossOf(e, net, year);
+                        sy.withheld += gross - net;
+                        scope.withheld += gross - net;
                         note("TAXPAID:" + y4, e.id);
                     }
                     (interest ? sy.interest : sy.dividends) += gross;
@@ -674,10 +675,10 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     // The KESt withheld on a deemed distribution stands for
                     // the distribution itself: count the income it taxed.
                     if (e.deemedTax && year >= kWithheldFromYear) {
-                        sy.deemed += e.value / kRate;
-                        scope.deemed += e.value / kRate;
+                        sy.deemed += paid / kRate;
+                        scope.deemed += paid / kRate;
                         // Taxed now, so a later sale must not tax it again.
-                        if (p.qty > 1e-9) p.cost += e.value / kRate;
+                        if (p.qty > 1e-9) p.cost += paid / kRate;
                     }
                     if (e.brokerTaxRow) taxRowDays.insert(e.day);
                     note("TAXPAID:" + y4, e.id);
