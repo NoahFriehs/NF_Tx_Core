@@ -83,6 +83,10 @@ public:
 
     void registerAppendKeys(bool isCard, const std::vector<BaseTransaction> &txs);
 
+    //! BlockPit next to an exchange export: the exchange rows BlockPit
+    //! already holds (see the definition). Returns the rows dropped.
+    size_t dropBlockPitOverlaps(std::vector<BaseTransaction> &fresh, bool freshIsBlockPit);
+
     //! Rows skipped as exact-tuple duplicates by appendTransactions since
     //! the last manager create/clearAll (0 for a single-file import)
     size_t getDuplicateSkips() const { return appendedDuplicateSkips_; }

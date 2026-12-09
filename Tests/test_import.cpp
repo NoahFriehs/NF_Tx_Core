@@ -469,6 +469,43 @@ void testKrakenCashReinvested() {
     checkLedgersSurviveLoad(tm, "kraken-cash");
 }
 
+void testBlockPitNextToExchange() {
+    SECTION("blockpit next to an exchange export: the rows BlockPit holds count once, in either order");
+    const std::string header = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;"
+                               "Incoming Amount;Fee Asset (optional);Fee Amount (optional);Comment (optional);"
+                               "Trx. ID (optional);Source Type;Source Name";
+    const std::vector<std::string> blockPitLines{
+            header,
+            // The CDC buy, 30 s apart in BlockPit's clock.
+            "01.03.2024 10:00:30;CDC;Trade;EUR;100;BTC;0.002;;;;b1;API;Crypto.com",
+            // Only in BlockPit (another exchange).
+            "05.03.2024 10:00:00;Kraken;Trade;EUR;50;ETH;0.02;;;;b2;API;Kraken",
+    };
+    const std::vector<std::string> cdcLines{
+            CDC_HEADER,
+            cdcLine("2024-03-01 10:00:00", "BTC", "0.002", "100", "crypto_purchase", "buy1"),
+            // Same coin and day, another amount: no match.
+            cdcLine("2024-03-01 10:00:10", "BTC", "0.001", "50", "crypto_purchase", "buy2"),
+    };
+    TransactionParser bp(blockPitLines);
+    bp.parseFromCsv(Mode::BlockPit);
+    TransactionParser cdc(std::vector<std::string>(cdcLines.begin() + 1, cdcLines.end()));
+    cdc.parseFromCsv(Mode::CDC);
+    for (const bool blockPitFirst: {false, true}) {
+        TransactionManager tm;
+        auto first = blockPitFirst ? bp.getTransactions() : cdc.getTransactions();
+        auto second = blockPitFirst ? cdc.getTransactions() : bp.getTransactions();
+        tm.setTransactions(first, blockPitFirst ? Mode::BlockPit : Mode::CDC);
+        tm.processTransactions();
+        tm.appendTransactions(second, blockPitFirst ? Mode::CDC : Mode::BlockPit);
+        const auto &w = tm.getWallets();
+        CHECK(tm.getTransactions().size() == 3);
+        CHECK_NEAR(static_cast<double>(w.at("BTC").getBalance()), 0.003, 1e-12);
+        CHECK_NEAR(static_cast<double>(w.at("ETH").getBalance()), 0.02, 1e-12);
+        CHECK(tm.getDuplicateSkips() == 1);
+    }
+}
+
 void testBlockPitForeignFiat() {
     SECTION("blockpit: a USD trade costs EUR at the day's rate, the USD cash stays USD");
     const std::string header = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;"
