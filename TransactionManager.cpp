@@ -261,11 +261,15 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
             case crypto_viban_exchange: {
                 // The export's coin amount is negative, its native positive:
                 // the coin leaves, the EUR proceeds (the native, EUR after
-                // the import conversion) arrive in the cash wallet.
+                // the import conversion) arrive in the cash wallet. A sale
+                // with no EUR rate yet keeps its quote's code in the notes:
+                // its proceeds stay in that currency's cash wallet.
                 wallet->book(tx, sellDelta(tx));
-                auto &eur = getOrCreateWallet(wallets, "EUR");
-                tx.setWalletId(eur.getWalletId());
-                eur.book(tx, proceedsDelta(tx));
+                const std::string quote = tx.getNotes();
+                auto &cash = getOrCreateWallet(
+                        wallets, BaseTransaction::isFiatCurrency(quote) ? quote : std::string("EUR"));
+                tx.setWalletId(cash.getWalletId());
+                cash.book(tx, proceedsDelta(tx));
                 break;
             }
             case dust_conversion_debited:

@@ -1,4 +1,5 @@
 // TransactionManager: the own-export restore and the Trade Republic statement / export import.
+#include "TransactionParser.h"
 
 #include <set>
 #include <unordered_set>
@@ -567,6 +568,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
 
     size_t booked = 0;
     size_t duplicates = 0;
+    size_t unconverted = 0;
     for (const auto &row: parsed.rows) {
         const std::string token = MappedCsv::kindToken(row.kind);
         // The kind token rides the hash: later passes (tax, income) read
@@ -638,14 +640,14 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         switch (row.kind) {
             case Kind::Buy:
                 tx = make(row.date, row.asset, row.quantity, std::fabs(row.cash) + row.fee, 0.0L,
-                          "crypto_purchase", crypto_purchase, row.description, hash, "EUR");
+                          "crypto_purchase", crypto_purchase, row.description, hash, row.currency);
                 break;
             case Kind::Sell: {
                 const long double proceeds = std::fabs(row.cash) - row.fee - row.tax;
                 tx = make(row.date, row.asset, row.quantity, -proceeds, 0.0L, "crypto_viban_exchange",
-                          crypto_viban_exchange, row.description, hash, "EUR");
+                          crypto_viban_exchange, row.description, hash, row.currency);
                 TransactionStruct s = tx.getTransactionStruct();
-                s.toCurrencyType = "EUR";
+                s.toCurrencyType = row.currency;
                 s.toAmount = proceeds;
                 tx.fromTransactionStruct(s);
                 break;
@@ -666,6 +668,10 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
                 if (rowBooked) ++booked;
                 continue;
         }
+        // A cost in another currency is EUR at the day's rate; without a
+        // rate yet the code stays in the notes (FXNEEDS asks for it, the
+        // re-import after the fetch converts it).
+        if (!TransactionParser::convertNativeToEur(tx)) ++unconverted;
         if (!rowBooked) {
             // A position leg without a cash row: its own duplicate key.
             if (beforeCrypto.count(appendKeyOf(tx, restoredBase_)) > 0) {
@@ -683,6 +689,10 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     hasTxData = hasTxData || !transactions.empty();
     appendedDuplicateSkips_ += duplicates;
     isReadyFlag = true;
+    if (unconverted > 0) {
+        FileLog::w("TransactionManager", std::to_string(unconverted) +
+                                                 " mapped row(s) kept in their currency: no EUR rate yet");
+    }
     FileLog::i("TransactionManager", "Mapped import (" + profile.id + "): " + std::to_string(booked) +
                                              " row(s) booked, " + std::to_string(duplicates) + " already booked, " +
                                              std::to_string(parsed.ignored) + " ignored, " +

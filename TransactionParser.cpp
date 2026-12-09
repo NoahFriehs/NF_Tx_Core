@@ -326,6 +326,7 @@ void TransactionParser::parseBlockPit() {
         data.erase(data.begin());   // remove header row, if needed
     }
 
+    size_t unconverted = 0;
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
         if (TransactionManager::parseBudgetExceeded()) {
@@ -337,6 +338,7 @@ void TransactionParser::parseBlockPit() {
         BaseTransaction transaction;
         try {
             transaction.parseBlockPit(cleanCsvLine(item));
+            if (!convertNativeToEur(transaction)) ++unconverted;
             transactions.push_back(transaction);
         } catch (const std::exception &e) {
             // Skip the broken line, continue with the rest (same behavior
@@ -347,6 +349,10 @@ void TransactionParser::parseBlockPit() {
         }
     }
 
+    if (unconverted > 0) {
+        FileLog::w("TransactionParser", std::to_string(unconverted) +
+                                                " BlockPit trade(s) kept in their fiat currency: no EUR rate yet");
+    }
     FileLog::i("TransactionParser",
                "Parsed " + std::to_string(transactions.size()) + " transactions" +
                        (failedLines > 0
@@ -415,12 +421,16 @@ double TransactionParser::fxRateOn(const std::string &currency, const std::tm &d
 }
 
 bool TransactionParser::convertNativeToEur(BaseTransaction &tx) {
-    const std::string currency = tx.getNotes();
+    // The code leads the notes; a source note may follow after " | ".
+    const std::string &notes = tx.getNotes();
+    const size_t cut = notes.find(" | ");
+    const std::string currency = notes.substr(0, cut);
+    const std::string rest = cut == std::string::npos ? "" : notes.substr(cut);
     if (currency.empty() || currency == "EUR") return true;
     const double rate = fxRateOn(currency, tx.getTransactionData().transactionDate);
     if (rate <= 0) return false;
     const long double native = tx.getNativeAmount();
     tx.setNativeAmount(native * rate);
-    tx.setNotes("EUR (" + currency + " " + SheetSerde::formatDecimalSigned(static_cast<double>(native)) + ")");
+    tx.setNotes("EUR (" + currency + " " + SheetSerde::formatDecimalSigned(static_cast<double>(native)) + ")" + rest);
     return true;
 }

@@ -341,14 +341,16 @@ void testKrakenFixture() {
                 R"("T3","O3","XETHXXBT","2024-03-03 10:00:00","sell","limit",0.05,0.005,0.0001,0.1,0.0,"x","L3")",
                 // Empty misc and ledgers: the split ends at margin.
                 R"("T4","O4","SOLUSD","2024-03-04 10:00:00","buy","market",100.0,200.0,0.5,2.0,0.0,"","")",
+                // No USD rate near this day: the sale stays in USD.
+                R"("T5","O5","XXBTZUSD","2024-03-20 10:00:00","sell","limit",60000.0,600.0,1.0,0.01,0.0,"","")",
         };
         TransactionParser swapParser(trades);
         swapParser.parseFromCsv(Mode::Kraken);
         TransactionParser::setFxRates({});
         CHECK(swapParser.getFailedLines() == 0);
         const auto &rows = swapParser.getTransactions();
-        CHECK(rows.size() == 4);
-        if (rows.size() == 4) {
+        CHECK(rows.size() == 5);
+        if (rows.size() == 5) {
             // Buy: ETH in, the cost plus the fee in BTC out.
             CHECK(rows[1].getTransactionType() == STRING && rows[1].getTransactionTypeString() == "Swap");
             CHECK(rows[1].getCurrencyType() == "ETH" && rows[1].getToCurrencyType() == "BTC");
@@ -367,11 +369,14 @@ void testKrakenFixture() {
         swapTm.setTransactions(swapParser.getTransactions(), Mode::Kraken);
         swapTm.processTransactions();
         const auto &sw = swapTm.getWallets();
-        CHECK_NEAR(sw.at("BTC").getBalance(), 0.02 - 0.0101 + 0.0049, 1e-15);
+        CHECK_NEAR(sw.at("BTC").getBalance(), 0.02 - 0.0101 + 0.0049 - 0.01, 1e-15);
+        // The unconverted sale's proceeds land in USD cash, never as EUR.
+        CHECK_NEAR(sw.at("USD").getBalance(), 599.0, 1e-9);
         CHECK_NEAR(sw.at("ETH").getBalance(), 0.1, 1e-15);
         CHECK_NEAR(sw.at("SOL").getBalance(), 2.0, 1e-15);
-        // Only the EUR buys count as money spent; no cash moved.
-        CHECK_NEAR(static_cast<double>(sw.at("BTC").getMoneySpent()), 1000.0, 1e-9);
+        // Only the EUR buys count as money spent (the USD sale lowers it
+        // by its unconverted native until the rate arrives); no EUR moved.
+        CHECK_NEAR(static_cast<double>(sw.at("BTC").getMoneySpent()), 1000.0 - 599.0, 1e-9);
         CHECK_NEAR(static_cast<double>(sw.at("ETH").getMoneySpent()), 0.0, 1e-12);
         CHECK_NEAR(static_cast<double>(sw.at("SOL").getMoneySpent()), 180.45, 1e-9);
         CHECK(sw.count("EUR") == 0);
@@ -437,6 +442,31 @@ void testKrakenLedgerFixture() {
     CHECK_NEAR(w.at("DOT").getBalance(), 0.25, 1e-12);
     CHECK_NEAR(w.at("ETH").getBalance(), 0.5, 1e-12);
     CHECK_NEAR(w.at("EUR").getBalance(), 20.95, 1e-12);      // the deposit stays out
+}
+
+void testBlockPitForeignFiat() {
+    SECTION("blockpit: a USD trade costs EUR at the day's rate, the USD cash stays USD");
+    const std::string header = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;"
+                               "Incoming Amount;Fee Asset (optional);Fee Amount (optional);Comment (optional);"
+                               "Trx. ID (optional);Source Type;Source Name";
+    const std::vector<std::string> lines{
+            header,
+            "01.03.2024 10:00:00;Kraken;Trade;USD;200;BTC;0.004;;;;t1;API;Kraken",
+            "20.03.2024 10:00:00;Kraken;Trade;BTC;0.001;USD;60;;;;t2;API;Kraken",
+    };
+    TransactionParser::setFxRates({"USD;2024-03-01;0.9"});
+    auto tm = buildTmFromBlockPitLines(lines);
+    TransactionParser::setFxRates({});
+    const auto &txs = tm->getTransactions();
+    CHECK(txs.size() == 2);
+    if (txs.size() != 2) return;
+    CHECK_NEAR(static_cast<double>(txs[0].getNativeAmount()), 180.0, 1e-9);
+    CHECK(txs[0].getNotes().rfind("EUR (USD 200) | ", 0) == 0);
+    // No rate for the sale yet: the code leads the notes, FXNEEDS sees it.
+    CHECK(txs[1].getNotes().rfind("USD | ", 0) == 0);
+    const auto &w = tm->getWallets();
+    CHECK_NEAR(w.at("USD").getBalance(), -140.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(w.at("BTC").getMoneySpent()), 180.0 - 60.0, 1e-9);
 }
 
 void testBlockPitFixture() {

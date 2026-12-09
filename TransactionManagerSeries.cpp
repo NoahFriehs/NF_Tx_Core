@@ -28,10 +28,10 @@
 std::vector<std::string> TransactionManager::getMoneySpentSeries() const {
     std::map<std::string, long double> months;
     for (const auto &entry: wallets) {
-        // Same rule as WalletsBalance::fillFromWalletBalanceMap: the inner
-        // fiat (EUR) wallet balances the fiat side of trades but is not
-        // part of the "money spent" card total.
-        if (entry.first == "EUR") continue;
+        // Same rule as WalletsBalance::fillFromWalletBalanceMap: the fiat
+        // cash wallets balance the fiat side of trades but are not part of
+        // the "money spent" card total.
+        if (BaseTransaction::isFiatCurrency(entry.first)) continue;
         for (const auto &tx: entry.second.getTransactions()) {
             const auto &date = tx.getTransactionData().transactionDate;
             if (date.tm_year <= 0) continue;

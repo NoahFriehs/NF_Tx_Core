@@ -64,6 +64,7 @@ void testCdcCryptoFixture();
 void testCardFixture();
 void testCurveCard();
 void testKrakenFixture();
+void testBlockPitForeignFiat();
 void testKrakenLedgerFixture();
 void testOnchainProfile();
 void testBlockPitFixture();
@@ -153,6 +154,7 @@ int main() {
     testCardFixture();
     testCurveCard();
     testKrakenFixture();
+    testBlockPitForeignFiat();
     testKrakenLedgerFixture();
     testOnchainProfile();
     testBlockPitFixture();

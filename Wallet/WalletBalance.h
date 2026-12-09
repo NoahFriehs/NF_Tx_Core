@@ -47,8 +47,9 @@ struct WalletsBalance {
 
     void fillFromWalletBalanceMap(const std::map<std::string, WalletBalance> &walletBalanceMap) {
         for (const auto &pair: walletBalanceMap) {
-            // Fiat cash is tracked via the outside wallets, not as a crypto asset
-            if (pair.first == "EUR") {
+            // Fiat cash (the EUR buffer, a USD balance) is not an asset
+            // bought: it stays out of the money spent and the asset value.
+            if (BaseTransaction::isFiatCurrency(pair.first)) {
                 continue;
             }
             const auto &walletBalance = pair.second;

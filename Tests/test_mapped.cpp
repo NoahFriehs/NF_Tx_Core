@@ -227,6 +227,46 @@ static void testMappedExchange() {
     CHECK(r.rows[4].kind == Kind::Withdrawal && std::fabs(r.rows[4].cash + 100.0) < 1e-9);
 }
 
+static void testMappedForeignCurrency() {
+    SECTION("mapped: a USD profile - trades in EUR at the day's rate, the USD cash out of the totals");
+    const auto lines = loadFixture("mapped_exchange.csv");
+    if (lines.empty()) return;
+    MappedCsv::Profile p = exchangeProfile();
+    p.currency = "USD";
+    {
+        // No rate yet: the asset legs keep the code (FXNEEDS asks for it).
+        TransactionManager tm;
+        CHECK(tm.importMapped(lines, p) == 6);
+        tm.calculateWalletBalances();
+        size_t needRate = 0;
+        for (const auto &tx: tm.getTransactions())
+            if (tx.getNotes() == "USD" && tx.getCurrencyType() != "USD") ++needRate;
+        CHECK(needRate == 2);
+        CHECK(tm.getWallets().count("USD") == 1);
+        // Only the BTC cost counts: the USD cash wallet is no asset bought.
+        CHECK_NEAR(tm.getTotalMoneySpent(), 141.75 + 0.0, 1e-9);
+    }
+    TransactionParser::setFxRates({"USD;2025-02-02;0.5", "USD;2025-02-04;0.5"});
+    TransactionManager tm;
+    CHECK(tm.importMapped(lines, p) == 6);
+    TransactionParser::setFxRates({});
+    tm.calculateWalletBalances();
+    const auto &w = tm.getWallets();
+    // (250 + 1.25) * 0.5 bought, (110 - 0.5) * 0.5 back.
+    CHECK_NEAR(static_cast<double>(w.at("BTC").getMoneySpent()), 125.625 - 54.75, 1e-9);
+    bool sale = false;
+    for (const auto &tx: tm.getTransactions()) {
+        if (tx.getTransactionType() == crypto_viban_exchange) {
+            sale = true;
+            CHECK(tx.getNotes() == "EUR (USD -109.5)");
+            CHECK(tx.getToCurrencyType() == "USD");
+        }
+        if (tx.getTransactionType() == crypto_purchase) CHECK(tx.getNotes() == "EUR (USD 251.25)");
+    }
+    CHECK(sale);
+    CHECK_NEAR(tm.getTotalMoneySpent(), 125.625 - 54.75, 1e-9);
+}
+
 static void testMappedBank() {
     SECTION("mapped: bank file - title block, card target, a summary row fails");
     const auto lines = loadFixture("mapped_bank.csv");
@@ -369,6 +409,7 @@ void testMappedCsv() {
     testMappedNumbersAndDates();
     testMappedBroker();
     testMappedExchange();
+    testMappedForeignCurrency();
     testMappedBank();
     testMappedPreview();
     testMappedFlatex();

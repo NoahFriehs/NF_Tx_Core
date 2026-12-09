@@ -608,6 +608,9 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
                 nativeAmount = toAmount;
                 transactionTypeString = "crypto_purchase";
                 transactionType = crypto_purchase;
+                // A non-EUR cost is converted to EUR by the parser: the
+                // code leads the notes (the cash side stays in its fiat).
+                if (outgoingAsset != "EUR") notes = outgoingAsset + " | " + notes;
             } else if (isFiatCurrency(incomingAsset)) {
                 // Sale: the opposite of the purchase above. The crypto wallet is
                 // debited (negative amount) and the fiat proceeds land in the
@@ -621,6 +624,7 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
                 nativeAmount = -toAmount;
                 transactionTypeString = "crypto_purchase";
                 transactionType = crypto_purchase;
+                if (incomingAsset != "EUR") notes = incomingAsset + " | " + notes;
             } else {
                 // Crypto-to-crypto swap: +incoming here, -outgoing is applied by
                 // the manager to the outgoing asset's wallet.
