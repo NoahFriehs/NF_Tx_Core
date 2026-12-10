@@ -30,6 +30,20 @@ std::string upper(std::string s) {
     return s;
 }
 
+std::string trim(const std::string &s);
+
+// A cell that becomes a wallet name: every core line splits on ';' and a
+// row on line breaks, so neither may ride it.
+std::string nameOf(const std::string &cell) {
+    std::string out;
+    for (char c: cell)
+        if (c != ';' && c != '\n' && c != '\r') out += c;
+    return trim(out);
+}
+
+// An asset or currency cell as a code.
+std::string codeOf(const std::string &cell) { return upper(nameOf(cell)); }
+
 std::string trim(const std::string &s) {
     size_t a = 0, b = s.size();
     while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
@@ -622,16 +636,16 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         double fee = 0.0, tax = 0.0;
         if (number("fee", fee)) row.fee = std::fabs(fee);
         if (number("tax", tax)) row.tax = std::fabs(tax);
-        row.currency = upper(cell("currency"));
+        row.currency = codeOf(cell("currency"));
         if (row.currency.empty()) row.currency = profile.currency;
         row.name = cell("name");
         row.id = cell("id");
         if (profile.target == Target::Crypto) {
-            row.asset = upper(cell("asset"));
+            row.asset = codeOf(cell("asset"));
         } else if (profile.target == Target::Securities) {
             const std::string isin = upper(cell("isin"));
-            row.asset = validIsin(isin) ? isin : upper(cell("asset"));
-            if (row.asset.empty()) row.asset = row.name;
+            row.asset = validIsin(isin) ? isin : codeOf(cell("asset"));
+            if (row.asset.empty()) row.asset = nameOf(row.name);
         }
         if (assetLeg && row.asset.empty()) {
             result.errors.push_back({row.line, "columns"});

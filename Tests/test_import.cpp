@@ -1,6 +1,7 @@
 // Core unit tests: the fixture imports, import state, the dlsym surface, the multi-file append.
 
 #include "test_util.h"
+#include "../E1kv.h"
 #include "../MappedCsv.h"
 
 void testCdcCryptoFixture() {
@@ -407,6 +408,21 @@ void testOnchainProfile() {
     const auto &w = tm.getWallets();
     CHECK_NEAR(w.at("BTC").getBalance(), 0.0007 - 0.0003 - 0.00021 + 0.0002 - 0.00005, 1e-15);
     CHECK_NEAR(w.at("BTC").getMoneySpent(), spentBefore, 1e-12);
+
+    // An asset cell holding the core's field separator (a fuzz find): the
+    // code drops it, so no ';' reaches the query lines (E1KV threw stoi).
+    const std::vector<std::string> odd{lines[0], "2024-03-07 09:00:00,in,;BTC;,0.0002,aa11,bc1q... receive",
+                                       "2024-03-08 12:30:00,in,;,0.0001,cc33,bc1q... receive"};
+    const auto parsed = MappedCsv::parse(odd, *p);
+    CHECK(parsed.rows.size() == 1);
+    if (!parsed.rows.empty()) CHECK(parsed.rows[0].asset == "BTC");
+    bool threw = false;
+    try {
+        E1kv::compute({"TW;NOPRICE;;;2024-03-07", "TW;INCOMPLETE;;202;1", "TY;x;0;0;0;0;0;0;1"});
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    CHECK(!threw);   // a shifted line is left out
 }
 
 void testKrakenLedgerFixture() {
@@ -529,6 +545,15 @@ void testBlockPitForeignFiat() {
     const auto &w = tm->getWallets();
     CHECK_NEAR(w.at("USD").getBalance(), -140.0, 1e-9);
     CHECK_NEAR(static_cast<double>(w.at("BTC").getMoneySpent()), 180.0 - 60.0, 1e-9);
+
+    // A EUR row's notes start with its source, which is no currency code:
+    // nothing to convert, nothing counted as waiting for a rate.
+    BaseTransaction eur;
+    eur.parseBlockPit("01.03.2024 10:00:00;Kraken;Trade;EUR;100;BTC;0.002;;;;t3;API;Kraken");
+    CHECK(eur.getNotes() == "Source: Kraken");
+    CHECK(TransactionParser::convertNativeToEur(eur));
+    CHECK(eur.getNotes() == "Source: Kraken");
+    CHECK_NEAR(static_cast<double>(eur.getNativeAmount()), 100.0, 1e-9);
 }
 
 void testBlockPitFixture() {

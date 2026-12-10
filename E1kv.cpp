@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <set>
 
 #include "BalanceSheet.h"
@@ -50,20 +51,33 @@ struct YearData {
 
 std::vector<std::string> compute(const std::vector<std::string> &taxLines, const std::map<int, double> &foreignWht) {
     std::map<int, YearData> years;
+    // A field that is no whole number (a coin name with a ';' shifts the
+    // fields) leaves its line out instead of failing the whole report.
+    auto whole = [](const std::string &s, int &out) {
+        char *end = nullptr;
+        const long v = std::strtol(s.c_str(), &end, 10);
+        if (s.empty() || *end != '\0') return false;
+        out = static_cast<int>(v);
+        return true;
+    };
     for (const auto &line: taxLines) {
         const std::vector<std::string> f = split(line);
+        int year = 0;
         if (f[0] == "TY" && f.size() >= 9) {
-            YearData &y = years[std::stoi(f[1])];
+            int rewards = 0;
+            if (!whole(f[1], year) || !whole(f[8], rewards)) continue;
+            YearData &y = years[year];
             y.crypto = true;
             y.cryptoGains = num(f[2]);
             y.cryptoLosses = num(f[3]);
-            y.rewards = std::stoi(f[8]);
+            y.rewards = rewards;
             if (f.size() >= 11) {
                 y.specGains = num(f[9]);
                 y.specLosses = num(f[10]);
             }
         } else if (f[0] == "TK" && f.size() >= 10) {
-            Figures &s = f[2] == "D" ? years[std::stoi(f[1])].domestic : years[std::stoi(f[1])].foreign;
+            if (!whole(f[1], year)) continue;
+            Figures &s = f[2] == "D" ? years[year].domestic : years[year].foreign;
             s.any = true;
             s.gains = num(f[3]);
             s.losses = num(f[4]);
@@ -75,7 +89,8 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
         } else if (f[0] == "TW" && f.size() >= 4 &&
                    (f[1] == "INCOMPLETE" || f[1] == "DEEMED" || f[1] == "NETSALE" || f[1] == "OPT2022" ||
                     f[1] == "OPT2022ON" || f[1] == "OLDREWARD")) {
-            years[std::stoi(f[2])].warnings.emplace_back(f[1], f[3]);
+            if (!whole(f[2], year)) continue;
+            years[year].warnings.emplace_back(f[1], f[3]);
         }
     }
 

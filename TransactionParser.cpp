@@ -1,4 +1,5 @@
 
+#include <algorithm>
 #include <vector>
 #include <map>
 #include <mutex>
@@ -426,7 +427,11 @@ bool TransactionParser::convertNativeToEur(BaseTransaction &tx) {
     const size_t cut = notes.find(" | ");
     const std::string currency = notes.substr(0, cut);
     const std::string rest = cut == std::string::npos ? "" : notes.substr(cut);
-    if (currency.empty() || currency == "EUR") return true;
+    // Only a code needs a rate (the FXNEEDS rule): a EUR BlockPit row's
+    // notes start with its "Source: ..." text.
+    const bool code = currency.size() == 3 &&
+                      std::all_of(currency.begin(), currency.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+    if (!code || currency == "EUR") return true;
     const double rate = fxRateOn(currency, tx.getTransactionData().transactionDate);
     if (rate <= 0) return false;
     const long double native = tx.getNativeAmount();

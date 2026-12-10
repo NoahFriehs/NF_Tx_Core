@@ -843,7 +843,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);
     // The figures of these years count a missing price as 0 €.
     std::map<std::string, int> incomplete;
-    for (const auto &m: missing) ++incomplete[m.substr(m.find(';') + 1, 4)];
+    for (const auto &m: missing) ++incomplete[m.substr(m.rfind(';') + 1, 4)];   // coin;YYYY-MM-DD
     for (const auto &[year, count]: incomplete)
         out.push_back("TW;INCOMPLETE;" + year + ";" + std::to_string(count));
     for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));

@@ -538,6 +538,24 @@ void testOwnExportRestore() {
         checkExportRestores(*tm);
     }
 
+    SECTION("own export: export -> restore -> export is the identity (Kraken buy paid from sale cash)");
+    {
+        auto lines = loadFixture("kraken_trades.csv");
+        if (!lines.empty()) {
+            TransactionParser parser({
+                    lines[0],
+                    R"("T1","O1","XXBTZEUR","2024-03-01 10:00:00","buy","limit",50000.0,100.0,0.5,0.002,0.0,"x","L1")",
+                    R"("T2","O2","XXBTZEUR","2024-03-02 10:00:00","sell","limit",60000.0,60.0,0.5,0.001,0.0,"x","L2")",
+                    R"("T3","O3","XETHZEUR","2024-03-03 10:00:00","buy","limit",3000.0,80.0,0.5,0.02,0.0,"x","L3")",
+            });
+            parser.parseFromCsv(Mode::Kraken);
+            TransactionManager tm;
+            tm.setTransactions(parser.getTransactions(), Mode::Kraken);
+            tm.processTransactions();
+            checkExportRestores(tm);
+        }
+    }
+
     SECTION("own export: export -> restore -> export is the identity (Curve card, 10k CDC)");
     {
         TransactionParser parser(loadFixture("curve_card.csv"));
