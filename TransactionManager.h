@@ -421,6 +421,10 @@ private:
     std::vector<BaseTransaction> transactions;
     std::vector<BaseTransaction> cardTransactions;
     std::map<std::string, Wallet> wallets;
+    //! Per cash currency: what Kraken trade-history sales put into the
+    //! (shared) cash wallet and Kraken buys have not drawn yet. Another
+    //! source's cash in the same wallet never pays a Kraken buy.
+    std::map<std::string, long double> krakenCash;
     std::map<std::string, Wallet> outWallets;
     std::map<std::string, Wallet> cardWallets;
     WalletsBalance walletsBalance;
@@ -468,6 +472,9 @@ private:
 
     //! A Kraken buy draws the account's cash first (see the definition).
     void drawExchangeCash(const BaseTransaction &tx);
+
+    //! Re-reads krakenCash from the cash wallets' stored rows (before an append).
+    void rebuildKrakenCash();
 
     //! Remove the empty wallets
     void removeEmptyWallets();

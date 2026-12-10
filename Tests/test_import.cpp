@@ -521,6 +521,49 @@ void testKrakenCashReinvested() {
     checkLedgersSurviveLoad(tm, "kraken-cash");
 }
 
+// The EUR cash wallet is shared: CDC's sale proceeds never pay a Kraken
+// buy, only what Kraken's own sales left - also after a save + load and an
+// append of the next Kraken file.
+void testKrakenCashIsKrakensOwn() {
+    SECTION("kraken: a buy draws only the cash Kraken's own sales left");
+    auto lines = loadFixture("kraken_trades.csv");
+    if (lines.empty()) return;
+    auto tm = buildTmFromCdcLines({
+            CDC_HEADER,
+            "2024-02-01 10:00:00,x,BTC,1,,,EUR,40000,40000,crypto_purchase,",
+            "2024-02-02 10:00:00,x,BTC,-0.5,EUR,500,EUR,500,500,crypto_viban_exchange,",
+    });
+    auto kraken = [&lines](std::vector<std::string> rows) {
+        rows.insert(rows.begin(), lines[0]);
+        TransactionParser parser(rows);
+        parser.parseFromCsv(Mode::Kraken);
+        return parser.getTransactions();
+    };
+    auto first = kraken({
+            R"("T1","O1","XETHZEUR","2024-03-01 10:00:00","buy","limit",3000.0,80.0,0.0,0.02,0.0,"x","L1")",
+            R"("T2","O2","XETHZEUR","2024-03-02 10:00:00","sell","limit",3000.0,30.0,0.0,0.01,0.0,"x","L2")",
+    });
+    tm->appendTransactions(first, Mode::Kraken);
+    tm->calculateWalletBalances();
+    // The 80 is new money (CDC's 500 stays); the 30 from the Kraken sale arrive.
+    CHECK_NEAR(static_cast<double>(tm->getWallets().at("EUR").getBalance()), 530.0, 1e-9);
+
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_kraken_own_cash").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(tm->saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+    auto second = kraken({
+            R"("T3","O3","XETHZEUR","2024-03-03 10:00:00","buy","limit",3000.0,50.0,0.0,0.0166,0.0,"x","L3")",
+    });
+    loaded.appendTransactions(second, Mode::Kraken);
+    loaded.calculateWalletBalances();
+    // Only the 30 Kraken left pay; 20 of the 50 are new money.
+    CHECK_NEAR(static_cast<double>(loaded.getWallets().at("EUR").getBalance()), 500.0, 1e-9);
+    checkLedgersSurviveLoad(loaded, "kraken-own-cash");
+}
+
 void testBlockPitNextToExchange() {
     SECTION("blockpit next to an exchange export: the rows BlockPit holds count once, in either order");
     const std::string header = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;"

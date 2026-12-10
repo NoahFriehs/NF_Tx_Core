@@ -197,6 +197,8 @@ static LedgerDelta proceedsDelta(const BaseTransaction &tx) {
 
 void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count) {
     const size_t end = std::min(begin + count, transactions.size());
+    if (begin == 0) krakenCash.clear();
+    else rebuildKrakenCash();
     for (size_t i = begin; i < end; ++i) {
         auto &tx = transactions[i];
         FileLog::v("TransactionManager", "Adding transaction to wallet: " + tx.getCurrencyType());
@@ -279,6 +281,8 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                         wallets, BaseTransaction::isFiatCurrency(quote) ? quote : std::string("EUR"));
                 tx.setWalletId(cash.getWalletId());
                 cash.book(tx, proceedsDelta(tx));
+                if (tx.getTransactionTypeString() == "sell")
+                    krakenCash[cash.getCurrencyType()] += std::fabs(tx.getNativeAmount());
                 break;
             }
             case dust_conversion_debited:
@@ -307,17 +311,38 @@ void TransactionManager::drawExchangeCash(const BaseTransaction &tx) {
     // only its sales fill (the ledger's fiat deposits stay out): the cash
     // there pays first, so reinvested proceeds are not counted twice. The
     // coin keeps its full cost. The quote is EUR, or the code of a cost
-    // not converted yet.
+    // not converted yet. The cash wallet is shared with other exchanges'
+    // proceeds: only what Kraken's own sales left pays.
     const std::string &quote = tx.getNotes();
     auto &cash = getOrCreateWallet(wallets, BaseTransaction::isFiatCurrency(quote) ? quote : std::string("EUR"));
-    const long double draw = std::min(std::max(cash.getBalance(), 0.0L), std::fabs(tx.getNativeAmount()));
+    long double &left = krakenCash[cash.getCurrencyType()];
+    const long double draw = std::min({std::max(cash.getBalance(), 0.0L), left, std::fabs(tx.getNativeAmount())});
     if (draw <= 0.0L) return;
+    left -= draw;
     // A stored copy on the cash wallet, like a BlockPit trade's fiat side
     // (the ledger rebuild reads it the same way).
     BaseTransaction cashTx = tx;
     cashTx.setAmount(draw);
     cashTx.setNativeAmount(draw);
     cash.withdraw(cashTx);
+}
+
+void TransactionManager::rebuildKrakenCash() {
+    // The cash wallets hold both halves as stored rows: a Kraken sale's
+    // proceeds (type string "sell") and a buy's draw copy ("buy", its
+    // amount = the draw). Only Kraken trade rows carry those type strings.
+    krakenCash.clear();
+    for (const auto &[currency, wallet]: wallets) {
+        if (!BaseTransaction::isFiatCurrency(wallet.getCurrencyType())) continue;
+        long double left = 0.0L;
+        for (const auto &row: wallet.getTransactions()) {
+            if (row.getTransactionType() == crypto_viban_exchange && row.getTransactionTypeString() == "sell")
+                left += std::fabs(row.getNativeAmount());
+            else if (row.getTransactionType() == crypto_purchase && row.getTransactionTypeString() == "buy")
+                left -= std::fabs(row.getAmount());
+        }
+        if (left > 0.0L) krakenCash[wallet.getCurrencyType()] = left;
+    }
 }
 
 void TransactionManager::bookSwap(BaseTransaction &tx) {

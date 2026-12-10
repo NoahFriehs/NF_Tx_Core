@@ -270,6 +270,7 @@ void TransactionManager::clearAll() {
     // sheet - the restore sequence runs through this reset and must not
     // wipe it) and saveDir_ (the auto-save target of the live store).
     hasTxData = false;
+    krakenCash.clear();
     hasCardTxData = false;
 
     transactions.clear();
