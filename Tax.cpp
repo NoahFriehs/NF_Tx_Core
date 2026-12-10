@@ -12,6 +12,7 @@
 #include "BalanceSheet.h"
 #include "FlatexNote.h"
 #include "TradeRepublic.h"
+#include "Util/Util.h"
 
 namespace {
 
@@ -130,10 +131,8 @@ std::string nativeCurrencyOf(const BaseTransaction &tx, const TransactionData &d
     (void) tx;
     // A manual row's notes are the user's text ("DCA buy"), never a code.
     if (d.transactionHash.rfind("manual:", 0) == 0) return "EUR";
-    const std::string code = d.notes.substr(0, d.notes.find(' '));
-    const bool isCode = code.size() == 3 &&
-                        std::all_of(code.begin(), code.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
-    return isCode ? code : "EUR";
+    const std::string code = leadingNotesCurrency(d.notes);
+    return code.empty() ? "EUR" : code;
 }
 
 //! The Trade Republic cash row kind ("Trade Republic Ertrag" -> "Ertrag").

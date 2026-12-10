@@ -61,4 +61,10 @@ std::string getKrakenCurrencyType(const std::string &currencyType);
 //! A Kraken pair's (base, quote) as app symbols ("XXBTZEUR" -> BTC, EUR).
 std::pair<std::string, std::string> splitKrakenPair(const std::string &pair);
 
+//! The native currency code an unconverted row keeps at the head of its
+//! notes ("USD", "USD | Source: Kraken"), or "" when the notes lead with
+//! anything else (a converted "EUR (USD -12.5)", a BlockPit "Source: ...",
+//! a user's note). Only the text up to " | " counts, and only 3 capitals.
+std::string leadingNotesCurrency(const std::string &notes);
+
 #endif //NF_TX_CORE_UTIL_H

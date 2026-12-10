@@ -11,6 +11,23 @@ void testSplitString() {
     CHECK((splitString("a;b", ';') == std::vector<std::string>({"a", "b"})));
 }
 
+// Every reader of an unconverted row's native currency (FXNEEDS, the tax
+// overview, the EUR conversion) takes it from the same notes rule.
+void testLeadingNotesCurrency() {
+    SECTION("leadingNotesCurrency: the code leading a row's notes");
+    CHECK(leadingNotesCurrency("USD") == "USD");                       // CDC / Kraken / mapped
+    CHECK(leadingNotesCurrency("EUR") == "EUR");
+    CHECK(leadingNotesCurrency("USD | Source: Kraken") == "USD");      // BlockPit
+    CHECK(leadingNotesCurrency("Source: Kraken").empty());             // a EUR BlockPit row
+    CHECK(leadingNotesCurrency("EUR (USD -12.5)").empty());            // converted at import
+    CHECK(leadingNotesCurrency("EUR (USD -12.5) | Source: Kraken").empty());
+    CHECK(leadingNotesCurrency("DCA buy").empty());                    // a manual note
+    CHECK(leadingNotesCurrency("ATM withdrawal").empty());             // a code-like first word
+    CHECK(leadingNotesCurrency("usd").empty());
+    CHECK(leadingNotesCurrency("USDC").empty());
+    CHECK(leadingNotesCurrency("").empty());
+}
+
 // A quoted field may hold a line break: the physical lines rejoin into one
 // record; a stray quote never swallows the rest of the file.
 void testJoinQuotedRecords() {

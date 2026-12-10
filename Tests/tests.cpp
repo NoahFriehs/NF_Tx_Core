@@ -15,6 +15,7 @@ int g_failures = 0;
 // The areas (Tests/test_*.cpp). main() runs them in a fixed order: several
 // tests share the process DataHolder and rely on the state the earlier ones leave.
 void testSplitString();
+void testLeadingNotesCurrency();
 void testSplitCsvLine();
 void testJoinQuotedRecords();
 void testStringToCharArray();
@@ -107,6 +108,7 @@ int main() {
     FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
 
     testSplitString();
+    testLeadingNotesCurrency();
     testSplitCsvLine();
     testJoinQuotedRecords();
     testStringToCharArray();

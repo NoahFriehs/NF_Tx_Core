@@ -282,10 +282,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         std::map<std::string, size_t> rows;
         for (const auto &tx: transactionManager->getTransactions()) {
             if (tx.getTransactionHash().rfind(kManualHashPrefix, 0) == 0) continue;   // a user's note
-            const std::string notes = tx.getNotes().substr(0, tx.getNotes().find(" | "));
-            const bool code = notes.size() == 3 &&
-                              std::all_of(notes.begin(), notes.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
-            if (code && notes != "EUR" && tx.getCurrencyType() != notes) ++rows[notes];
+            const std::string code = leadingNotesCurrency(tx.getNotes());
+            if (!code.empty() && code != "EUR" && tx.getCurrencyType() != code) ++rows[code];
         }
         std::vector<std::string> out;
         for (const auto &[currency, n]: rows) out.push_back(currency + ";" + std::to_string(n));

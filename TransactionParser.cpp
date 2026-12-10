@@ -12,6 +12,7 @@
 #include "TradeRepublic.h"
 #include "TransactionManager.h"
 #include "FileLog.h"
+#include "Util/Util.h"
 
 TransactionParser::TransactionParser() = default;
 
@@ -422,16 +423,12 @@ double TransactionParser::fxRateOn(const std::string &currency, const std::tm &d
 }
 
 bool TransactionParser::convertNativeToEur(BaseTransaction &tx) {
-    // The code leads the notes; a source note may follow after " | ".
-    const std::string &notes = tx.getNotes();
-    const size_t cut = notes.find(" | ");
-    const std::string currency = notes.substr(0, cut);
-    const std::string rest = cut == std::string::npos ? "" : notes.substr(cut);
     // Only a code needs a rate (the FXNEEDS rule): a EUR BlockPit row's
-    // notes start with its "Source: ..." text.
-    const bool code = currency.size() == 3 &&
-                      std::all_of(currency.begin(), currency.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
-    if (!code || currency == "EUR") return true;
+    // notes start with its "Source: ..." text. A source note may follow
+    // the code after " | " and is kept.
+    const std::string currency = leadingNotesCurrency(tx.getNotes());
+    if (currency.empty() || currency == "EUR") return true;
+    const std::string rest = tx.getNotes().substr(currency.size());
     const double rate = fxRateOn(currency, tx.getTransactionData().transactionDate);
     if (rate <= 0) return false;
     const long double native = tx.getNativeAmount();

@@ -249,3 +249,10 @@ std::string removeAllOccurrences(std::string str, char charToRemove) {
     str.erase(std::remove(str.begin(), str.end(), charToRemove), str.end());
     return str;
 }
+
+std::string leadingNotesCurrency(const std::string &notes) {
+    std::string code = notes.substr(0, notes.find(" | "));
+    const bool isCode = code.size() == 3 &&
+                        std::all_of(code.begin(), code.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+    return isCode ? code : std::string();
+}
