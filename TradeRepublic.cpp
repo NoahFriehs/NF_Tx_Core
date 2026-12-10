@@ -290,15 +290,33 @@ bool parseTrade(const std::string &description, Trade &out) {
     out.isin = m[2];
     out.name = m[3];
     std::string q = m[5];
-    // The separator that comes last is the decimal point ("1.234,5" German,
-    // "1,234.5" English); the other one only groups thousands.
+    // Both separators: the one that comes last is the decimal point
+    // ("1.234,5" German, "1,234.5" English). Only one: the label's language
+    // decides - its grouping mark ("Menge: 1.000", "quantity: 1,000") groups
+    // when every group after it has exactly 3 digits; otherwise it is the
+    // decimal point ("Menge: 0.5", "quantity: 8.181966").
+    const bool german = m[4] != "quantity";
+    const char group = german ? '.' : ',';
     const size_t comma = q.rfind(','), dot = q.rfind('.');
-    if (comma != std::string::npos && (dot == std::string::npos || comma > dot)) {
-        q.erase(std::remove(q.begin(), q.end(), '.'), q.end());
-        q[q.find(',')] = '.';
-    } else if (comma != std::string::npos) {
-        q.erase(std::remove(q.begin(), q.end(), ','), q.end());
+    char decimal = 0;
+    if (comma != std::string::npos && dot != std::string::npos) {
+        decimal = comma > dot ? ',' : '.';
+    } else if (comma != std::string::npos || dot != std::string::npos) {
+        const char only = comma != std::string::npos ? ',' : '.';
+        bool groups = only == group;
+        for (size_t at = q.find(only); groups && at != std::string::npos; at = q.find(only, at + 1)) {
+            const size_t next = q.find(only, at + 1);
+            const size_t end = next == std::string::npos ? q.size() : next;
+            groups = at > 0 && end - at - 1 == 3;
+        }
+        decimal = groups ? 0 : only;
     }
+    std::string plain;
+    for (char c: q) {
+        if (c == decimal) plain += '.';
+        else if (c != ',' && c != '.') plain += c;
+    }
+    q = plain;
     try {
         out.quantity = std::stod(q);
     } catch (...) {

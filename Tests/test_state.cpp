@@ -1059,6 +1059,22 @@ void testTradeRepublicStatement() {
         CHECK(t.quantity == 0.25);
         CHECK(TrStatement::parseTrade("Buy trade IE00B4L5Y983 iShares Core MSCI World, quantity: 1,234.5", t));
         CHECK(t.quantity == 1234.5);
+        // One separator: the label's language decides whether it groups.
+        auto qty = [&t](const std::string &label, const std::string &q) {
+            t.quantity = 0;
+            return TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, " + label + ": " + q, t)
+                   ? t.quantity : -1.0;
+        };
+        CHECK(qty("Menge", "1.000") == 1000.0);
+        CHECK(qty("Menge", "1.000.000") == 1000000.0);
+        CHECK(qty("Menge", "0.5") == 0.5);              // not a 3-digit group: a decimal dot
+        CHECK(qty("Menge", "1,000") == 1.0);            // German comma = decimal
+        CHECK(qty("Stück", "2.500") == 2500.0);
+        CHECK(qty("quantity", "1,000") == 1000.0);
+        CHECK(qty("quantity", "1.000") == 1.0);
+        CHECK(qty("quantity", "8.181966") == 8.181966); // the real statement's format
+        CHECK(qty("quantity", "0,5") == 0.5);           // not a 3-digit group: a decimal comma
+        CHECK(qty("quantity", "12") == 12.0);
         CHECK(TrStatement::mentionsIsin("Saveback IE00B4L5Y983 iShares Core MSCI World"));
         CHECK(!TrStatement::mentionsIsin("Private Markets Kauforder"));
         CHECK(TrStatement::cryptoSymbolOf("XF000BTC0017") == "BTC");
