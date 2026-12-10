@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "TransactionManager.h"
+#include "RowSource.h"
 #include "FileLog.h"
 #include "BinaryUtil.h"
 #include "ExportCsv.h"
@@ -343,6 +344,20 @@ void TransactionManager::rebuildKrakenCash() {
         }
         if (left > 0.0L) krakenCash[wallet.getCurrencyType()] = left;
     }
+}
+
+void TransactionManager::fillMissingSources() {
+    auto fill = [](std::vector<BaseTransaction> &rows, bool card) {
+        for (auto &tx: rows) {
+            if (tx.getSource().empty())
+                tx.setSource(guessRowSource(tx.getTransactionHash(), tx.getNotes(), tx.getTransactionTypeString(), card));
+        }
+    };
+    fill(transactions, false);
+    fill(cardTransactions, true);
+    for (auto &[currency, wallet]: wallets) wallet.fillMissingSources(false);
+    for (auto &[currency, wallet]: outWallets) wallet.fillMissingSources(false);
+    for (auto &[currency, wallet]: cardWallets) wallet.fillMissingSources(true);
 }
 
 void TransactionManager::bookSwap(BaseTransaction &tx) {

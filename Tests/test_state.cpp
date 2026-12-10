@@ -1517,3 +1517,64 @@ void testDataHolderInstances() {
         CHECK(a.sheetList("L").empty());    // no live core: empty, no throw
     }
 }
+
+// Every row carries the export it came from (RowSource.h): the parsers tag
+// it, the v7 save keeps it, and rows without one (an older save, the own
+// export) get it from their marks.
+void testRowSource() {
+    SECTION("row source: tagged by the parser, kept by the save, guessed for old rows");
+    CHECK(parseCdc(cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")).getSource() == "cdc");
+    CHECK(parseBlockPit("01.03.2024 10:00:00;Kraken;Trade;EUR;100;BTC;0.002;;;;t3;API;Kraken").getSource() == "blockpit");
+    ManualTx m;
+    m.id = "s1";
+    m.time = "2024-01-10T10:00:00";
+    m.type = ManualType::Buy;
+    m.symbol = "BTC";
+    m.amount = 1.0;
+    m.eur = 100.0;
+    CHECK(DataHolder::manualRow(m).getSource() == "manual");
+
+    // The guess reads the marks the rows already carry.
+    CHECK(guessRowSource("manual:x", "", "", false) == "manual");
+    CHECK(guessRowSource("mpd:p:BUY:1", "", "", false) == "mapped");
+    CHECK(guessRowSource("trs:abc", "EUR", "", false) == "tr");
+    CHECK(guessRowSource("flx:1", "EUR", "", false) == "flatex");
+    CHECK(guessRowSource("krl:L1", "", "", false) == "kraken");
+    CHECK(guessRowSource("", "Source: Kraken", "Trade", false) == "blockpit");
+    CHECK(guessRowSource("t3", "EUR (USD 200) | Source: Kraken", "Trade", false) == "blockpit");
+    CHECK(guessRowSource("", "", "Swap", false) == "kraken");
+    CHECK(guessRowSource("", "EUR", "buy", false) == "kraken");
+    CHECK(guessRowSource("", "USD", "crypto_purchase", false) == "cdc");
+    CHECK(guessRowSource("", "", "", true) == "card");
+    CHECK(guessRowSource("curve-1", "Food: x", "", true) == "curve");
+
+    // The XML the app reads carries it.
+    TransactionData d;
+    d.source = "blockpit";
+    TransactionData back;
+    back.deserializeFromXml(TransactionData::serializeToXml(d));
+    CHECK(back.source == "blockpit");
+
+    // A v7 save + load keeps every row's tag.
+    auto tm = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")});
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_row_source").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(tm->saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+    CHECK(!loaded.getTransactions().empty());
+    for (const auto &tx: loaded.getTransactions()) CHECK(tx.getSource() == "cdc");
+    for (const auto &[c, w]: loaded.getWallets())
+        for (const auto &tx: w.getTransactions()) CHECK(tx.getSource() == "cdc");
+
+    // Rows handed in without a tag (an older cloud document) get the guess.
+    TransactionData blockPitRow;
+    blockPitRow.transactionId = 1;
+    blockPitRow.currencyType = "BTC";
+    blockPitRow.transactionTypeOrdinal = crypto_purchase;
+    blockPitRow.notes = "Source: Bitpanda";
+    TransactionManager fresh;
+    fresh.setTransactionData({blockPitRow});
+    CHECK(fresh.getTransactions().size() == 1 && fresh.getTransactions()[0].getSource() == "blockpit");
+}

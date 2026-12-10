@@ -3,6 +3,7 @@
 #include <cctype>
 #include <algorithm>
 #include "BaseTransaction.h"
+#include "../RowSource.h"
 #include "../Util/Util.h"
 
 // Monotonic per process; the v3 state blob restores it via the guarded
@@ -14,6 +15,7 @@ BaseTransaction::BaseTransaction() = default;
 BaseTransaction::~BaseTransaction() = default;
 
 void BaseTransaction::parseCDC(const std::string &txString) {
+    source = RowSourceTag::kCdc;
     auto tx = splitCsvLine(txString, ',');
 
     // Guard the unbounded column accesses below (operator[] does not check).
@@ -152,6 +154,7 @@ TransactionData BaseTransaction::getTransactionData() const {
     txData.isOutsideTransaction = isOutsideTransaction;
     txData.excludedFromTotals = excludedFromTotals;
     txData.notes = notes;
+    txData.source = source;
 
     return txData;
 }
@@ -190,6 +193,7 @@ void BaseTransaction::parseCurve(const std::string &txString) {
 }
 
 void BaseTransaction::parseCurve(const std::string &txString, const CurveColumns &cols) {
+    source = RowSourceTag::kCurve;
     auto tx = splitCsvLine(txString, ',');
 
     // splitCsvLine drops TRAILING empty fields, so a line ending in empty
@@ -247,6 +251,7 @@ void BaseTransaction::parseCurve(const std::string &txString, const CurveColumns
 }
 
 void BaseTransaction::parseCard(const std::string &txString) {
+    source = RowSourceTag::kCard;
     auto tx = splitCsvLine(txString, ',');
 
     // Guard the unbounded column accesses below (operator[] does not check).
@@ -285,6 +290,7 @@ TransactionStruct BaseTransaction::getTransactionStruct() {
     data.isOutsideTransaction = isOutsideTransaction;
     data.excludedFromTotals = excludedFromTotals;
     data.notes = notes;
+    data.source = source;
     return data;
 }
 
@@ -307,6 +313,7 @@ void BaseTransaction::fromTransactionStruct(const TransactionStruct &data) {
     isOutsideTransaction = data.isOutsideTransaction;
     excludedFromTotals = data.excludedFromTotals;
     notes = data.notes;
+    source = data.source;
 }
 
 void BaseTransaction::setTxIdCounter(int txIdCounter_) {
@@ -350,9 +357,11 @@ void BaseTransaction::setTransactionData(const TransactionStruct &txStruct) {
     isOutsideTransaction = txStruct.isOutsideTransaction;
     excludedFromTotals = txStruct.excludedFromTotals;
     notes = txStruct.notes;
+    source = txStruct.source;
 }
 
 void BaseTransaction::parseKraken(const std::string &txString) {
+    source = RowSourceTag::kKraken;
     //"txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers"
     //"T67CDX-SB6EI-XIRITS","O3VT22-PENXL-5BRYNG","XXBTZEUR","2023-06-19 13:34:05.4856","buy","limit",24300.00000,49.99992,0.13000,0.00205761,0.00000,"initiated","LUBMNQ-ZAVX6-IGKZMJ,LWLY4J-OZSCV-P4RHND"
     // Quote-aware split: the ledgers field contains commas.
@@ -435,6 +444,7 @@ bool BaseTransaction::KrakenLedgerColumns::fromHeader(const std::string &header,
 }
 
 bool BaseTransaction::parseKrakenLedger(const std::string &txString, const KrakenLedgerColumns &c) {
+    source = RowSourceTag::kKraken;
     auto tx = splitCsvLine(txString, ',');
     const int need = std::max({c.txid, c.time, c.type, c.subtype, c.asset, c.amount, c.fee});
     if (static_cast<int>(tx.size()) <= need) {
@@ -474,6 +484,7 @@ bool BaseTransaction::parseKrakenLedger(const std::string &txString, const Krake
 }
 
 void BaseTransaction::parseBlockPit(const std::string &txString) {
+    source = RowSourceTag::kBlockPit;
     // BlockPit CSV uses semicolons as delimiter with this format:
     // Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;
     // Incoming Asset;Incoming Amount;Fee Asset (optional);Fee Amount (optional);

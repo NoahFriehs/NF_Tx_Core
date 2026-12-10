@@ -109,6 +109,9 @@ public:
     [[nodiscard]]
     bool getIsOutWallet() const;
 
+    //! Gives every stored row without a source the guessed one (RowSource.h).
+    void fillMissingSources(bool card);
+
 private:
     int walletId{};
     std::vector<BaseTransaction> transactions = {};

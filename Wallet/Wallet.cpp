@@ -1,5 +1,6 @@
 
 #include "Wallet.h"
+#include "../RowSource.h"
 #include "../FileLog.h"
 
 #include <utility>
@@ -236,4 +237,11 @@ void Wallet::restoreRow(BaseTransaction &transaction, const LedgerDelta &delta) 
     moneySpent += delta.spent;
     bonusBalance += delta.bonus;
     ledger.push_back(delta);
+}
+
+void Wallet::fillMissingSources(bool card) {
+    for (auto &tx: transactions) {
+        if (tx.getSource().empty())
+            tx.setSource(guessRowSource(tx.getTransactionHash(), tx.getNotes(), tx.getTransactionTypeString(), card));
+    }
 }

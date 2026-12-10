@@ -16,6 +16,7 @@ int g_failures = 0;
 // tests share the process DataHolder and rely on the state the earlier ones leave.
 void testSplitString();
 void testLeadingNotesCurrency();
+void testRowSource();
 void testSplitCsvLine();
 void testJoinQuotedRecords();
 void testStringToCharArray();
@@ -111,6 +112,7 @@ int main() {
 
     testSplitString();
     testLeadingNotesCurrency();
+    testRowSource();
     testSplitCsvLine();
     testJoinQuotedRecords();
     testStringToCharArray();

@@ -1,4 +1,4 @@
-// Native binary persistence (format v6; v2 to v5 readable legacy).
+// Native binary persistence (format v7; v2 to v6 readable legacy).
 //
 // The portable layout (v3/v4) is an explicit byte layout:
 //   * all integers   : fixed width, little-endian
@@ -14,7 +14,7 @@
 // carries no ABI data, so the format is portable between architectures,
 // compilers and endiannesses.
 //
-// Version history (the reader accepts 2 to 6; writes are always v6):
+// Version history (the reader accepts 2 to 7; writes are always v7):
 //   v2 - raw memory dumps of fixed-size C structs. Reading requires the
 //        writing machine's long double ABI (checked via the v2 header);
 //        a v2 file from another ABI is rejected.
@@ -31,16 +31,19 @@
 //        collections in one line-based section). The transaction and
 //        wallet layout are UNCHANGED from v4. Legacy v3/v4 state files
 //        read with an empty sheet (the in-memory upgrade).
-//   v6 - current: the STATE file gained a second additive tail after the
+//   v6 - the STATE file gained a second additive tail after the
 //        sheet text: a flag byte (bit 0 = the store was built from the
 //        app's own export, so appends compare at export precision) and
 //        the parse-bucket rows no wallet books (crypto, then card; the
 //        v4 record layout). Without them a store load lost those rows
 //        from the lists until a re-parse. v5 and older read with no
 //        unbooked rows and the flag off.
+//   v7 - current: the transaction record gained a trailing string, the
+//        row's source (RowSource.h). Older rows read with an empty source
+//        and TransactionManager::fillMissingSources guesses it on load.
 //
-// Legacy v2 to v5 files are READ (so user data survives an app update) and
-// re-saved in v6 on the next store. A wallet store that fails MID-RECORD
+// Legacy v2 to v6 files are READ (so user data survives an app update) and
+// re-saved in v7 on the next store. A wallet store that fails MID-RECORD
 // reads as UNREADABLE (0 + an error log; the loader treats the store as
 // absent) - never as a silent half-state. The app's guarded re-import is
 // the recovery (Room fallback + the fast-start re-parse).
@@ -86,15 +89,19 @@ inline constexpr uint8_t kVersionV5 = 5;
 // Current: + the restored-base flag and the unbooked bucket rows in the
 // state file (the transaction/wallet layout unchanged from v4).
 inline constexpr uint8_t kVersionV6 = 6;
-inline constexpr uint8_t kVersionCurrent = kVersionV6;
+// Current: the transaction record gained a trailing string - the row's
+// source (RowSource.h). Older rows read with "" and get it guessed on load.
+inline constexpr uint8_t kVersionV7 = 7;
+inline constexpr uint8_t kVersionCurrent = kVersionV7;
 
 // The transaction record layout of a readable file version (v2 is
 // converted struct-by-struct and never reaches the record reader).
-enum class TxRecordLayout { V3, V4 };
+enum class TxRecordLayout { V3, V4, V7 };
 
 // The v4, v5 and v6 records are byte-identical (v5 and v6 only touch the
-// STATE file), so all ride the V4 record layout.
+// STATE file), so all ride the V4 record layout; v7 appends the source.
 inline TxRecordLayout txLayoutOf(int version) {
+    if (version >= kVersionV7) return TxRecordLayout::V7;
     return version >= kVersionV4 ? TxRecordLayout::V4 : TxRecordLayout::V3;
 }
 
@@ -361,6 +368,7 @@ inline void writeTransaction(Writer &w, const TransactionData &t) {
     w.string(t.transactionTypeString);
     w.string(t.transactionHash);
     w.string(t.notes);
+    w.string(t.source);
 }
 
 // [layout] selects the record shape of the FILE (the v3 record has no
@@ -383,8 +391,8 @@ inline bool readTransaction(Reader &r, TransactionData &t, TxRecordLayout layout
     uint8_t outside = 0;
     if (!r.u8(outside)) return false;
     t.isOutsideTransaction = outside != 0;
-    if (layout == TxRecordLayout::V4) {
-        // The excludedFromTotals byte exists only in the v4 record; a v3
+    if (layout != TxRecordLayout::V3) {
+        // The excludedFromTotals byte exists from the v4 record on; a v3
         // file has none, so the flag defaults to false for it.
         uint8_t excluded = 0;
         if (!r.u8(excluded)) return false;
@@ -395,7 +403,8 @@ inline bool readTransaction(Reader &r, TransactionData &t, TxRecordLayout layout
     if (!r.string(t.toCurrencyType)) return false;
     if (!r.string(t.transactionTypeString)) return false;
     if (!r.string(t.transactionHash)) return false;
-    return r.string(t.notes);
+    if (!r.string(t.notes)) return false;
+    return layout != TxRecordLayout::V7 || r.string(t.source);
 }
 
 inline TransactionData toTransactionData(const TransactionStruct &s) {
@@ -417,6 +426,7 @@ inline TransactionData toTransactionData(const TransactionStruct &s) {
     d.isOutsideTransaction = s.isOutsideTransaction;
     d.excludedFromTotals = s.excludedFromTotals;
     d.notes = s.notes;
+    d.source = s.source;
     return d;
 }
 
@@ -443,13 +453,19 @@ inline constexpr size_t kMinTransactionSizeV3 =
         16 /*i32x4*/ + 9 /*date*/ + 32 /*f64x4*/ + 1 /*flags*/ + 24 /*string lens*/;
 inline constexpr size_t kMinTransactionSizeV4 =
         16 /*i32x4*/ + 9 /*date*/ + 32 /*f64x4*/ + 2 /*flags*/ + 24 /*string lens*/;
+inline constexpr size_t kMinTransactionSizeV7 = kMinTransactionSizeV4 + 4 /*source len*/;
+
+inline size_t minTransactionSize(TxRecordLayout layout) {
+    if (layout == TxRecordLayout::V7) return kMinTransactionSizeV7;
+    return layout == TxRecordLayout::V4 ? kMinTransactionSizeV4 : kMinTransactionSizeV3;
+}
 // Smallest valid encoded wallet: fixed fields + 2 empty strings + zero
 // transactions. The count clamp must bound the count from ABOVE, so the
 // worst case (no transactions) is what keeps it safe.
 inline constexpr size_t kMinWalletSize = 4 /*id*/ + 32 /*4xf64*/ + 1 /*flags*/ + 4 + 4 /*2 string lens*/ + 4 /*tx count*/;
 
 inline bool readTransactionBody(Reader &r, TransactionData &t) {
-    return readTransaction(r, t, TxRecordLayout::V4);
+    return readTransaction(r, t, txLayoutOf(kVersionCurrent));
 }
 
 inline bool readWalletBody(Reader &r, WalletStruct &w, TxRecordLayout layout) {
@@ -470,8 +486,7 @@ inline bool readWalletBody(Reader &r, WalletStruct &w, TxRecordLayout layout) {
     w.isOutsideWallet = (flags & 1) != 0;
     if (!r.string(w.currencyType)) return false;
     if (!r.string(w.notes)) return false;
-    const size_t minTx =
-            layout == TxRecordLayout::V4 ? kMinTransactionSizeV4 : kMinTransactionSizeV3;
+    const size_t minTx = minTransactionSize(layout);
     const uint32_t txCount = r.count(static_cast<int>(minTx));
     w.transactions.reserve(txCount);
     for (uint32_t i = 0; i < txCount; i++) {
@@ -808,11 +823,12 @@ inline int readStateFile(const std::string &path, TransactionManagerState &st) {
             if (!r.u8(tailFlags)) return 0;
             st.restoredBase = (tailFlags & 1) != 0;
             for (auto *rows: {&st.unbookedTransactions, &st.unbookedCardTransactions}) {
-                const uint32_t n = r.count(static_cast<int>(kMinTransactionSizeV4));
+                const TxRecordLayout rowLayout = txLayoutOf(version);
+                const uint32_t n = r.count(static_cast<int>(minTransactionSize(rowLayout)));
                 rows->reserve(n);
                 for (uint32_t i = 0; i < n; i++) {
                     TransactionData tx;
-                    if (!readTransaction(r, tx, TxRecordLayout::V4)) return 0;
+                    if (!readTransaction(r, tx, rowLayout)) return 0;
                     rows->push_back(tx.getTransactionStruct());
                 }
             }

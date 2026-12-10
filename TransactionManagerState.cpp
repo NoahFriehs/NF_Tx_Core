@@ -208,6 +208,8 @@ void TransactionManager::loadData(const std::string &dirPath) {
     registerAppendKeys(true, cardTransactions);
 
     rebuildLedgers();
+    // Rows of a pre-v7 save carry no source yet.
+    fillMissingSources();
 
     FileLog::i("TransactionManager", "Finished loading data");
 }
@@ -306,6 +308,7 @@ void TransactionManager::setWalletData(const std::vector<WalletData> &_wallets) 
         auto txs = wallet.getTransactions();
         transactions.insert(transactions.end(), txs.begin(), txs.end());
     }
+    fillMissingSources();
     rebuildLedgers();
 }
 
@@ -321,6 +324,7 @@ void TransactionManager::setCardWalletData(const std::vector<WalletData> &_cardW
         auto txs = wallet.getTransactions();
         cardTransactions.insert(cardTransactions.end(), txs.begin(), txs.end());
     }
+    fillMissingSources();
     rebuildLedgers();
 }
 
@@ -332,6 +336,7 @@ void TransactionManager::setTransactionData(const std::vector<TransactionData> &
         transaction.setTransactionData(tx.getTransactionStruct());
         transactions.push_back(transaction);
     }
+    fillMissingSources();
 }
 
 void TransactionManager::setCardTransactionData(const std::vector<TransactionData> &txData) {
@@ -342,6 +347,7 @@ void TransactionManager::setCardTransactionData(const std::vector<TransactionDat
         transaction.setTransactionData(tx.getTransactionStruct());
         cardTransactions.push_back(transaction);
     }
+    fillMissingSources();
 }
 
 // Unlocked helper: DataHolder serializes all TransactionManager access,

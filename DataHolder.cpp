@@ -16,6 +16,7 @@
 #include "Income.h"
 #include "LookThrough.h"
 #include "TransactionParser.h"
+#include "RowSource.h"
 #include "Util/Util.h"
 #include "FileLog.h"
 
@@ -56,6 +57,7 @@ BaseTransaction DataHolder::manualRow(const ManualTx &t) {
     s.transactionDate = TimestampConverter::stringToTm(stamp);
     s.transactionHash = std::string(kManualHashPrefix) + t.id;
     s.notes = t.note;
+    s.source = RowSourceTag::kManual;
     const auto amount = static_cast<long double>(t.amount);
     const auto eur = static_cast<long double>(t.eur);
     if (t.type == ManualType::Spend) {

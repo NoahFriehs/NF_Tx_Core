@@ -1,5 +1,6 @@
 // TransactionManager: the own-export restore and the Trade Republic statement / export import.
 #include "TransactionParser.h"
+#include "RowSource.h"
 
 #include <set>
 #include <unordered_set>
@@ -128,6 +129,8 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
                                         : ttConverter(row.txKind);
             s.transactionHash = row.hash;
             s.notes = row.notes;
+            // The export has no source column: the row's own marks tell it.
+            s.source = guessRowSource(row.hash, row.notes, row.txKind, card);
             s.excludedFromTotals = (row.flags & 1) != 0;
             s.isOutsideTransaction = (row.flags & 2) != 0;
             BaseTransaction tx;
@@ -235,6 +238,7 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
     registerAppendKeys(true, cardTransactions);
     failedLines = failed;
     isReadyFlag = true;
+    fillMissingSources();
     FileLog::i("TransactionManager",
                "Restored " + std::to_string(restored) + " row(s) from the app's own export (v" +
                        (v3 ? "3" : v2 ? "2" : "1") + "), " + std::to_string(failed) + " line(s) failed");
@@ -295,6 +299,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         s.description = description;
         s.transactionHash = hash;
         s.notes = "EUR";
+        s.source = RowSourceTag::kTradeRepublic;
         BaseTransaction tx;
         tx.fromTransactionStruct(s);
         return tx;
@@ -510,6 +515,7 @@ size_t TransactionManager::importFlatex(const std::vector<std::string> &lines) {
     s.description = std::string("flatex ") + (note->buy ? "Kauf " : "Verkauf ") + note->name + " " + note->isin;
     s.transactionHash = hash;
     s.notes = "EUR";
+    s.source = RowSourceTag::kFlatex;
     if (!note->buy) {
         s.toCurrencyType = "EUR";
         s.toAmount = note->value - note->fees;
@@ -558,6 +564,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         s.description = description;
         s.transactionHash = hash;
         s.notes = native;
+        s.source = RowSourceTag::kMapped;
         BaseTransaction tx;
         tx.fromTransactionStruct(s);
         return tx;

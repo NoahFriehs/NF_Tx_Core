@@ -28,6 +28,8 @@ struct TransactionStruct {
     bool isOutsideTransaction = false;
     bool excludedFromTotals = false;
     std::string notes = {};
+    //! Which export the row came from (RowSource.h); "" = unknown (filled on load).
+    std::string source = {};
 };
 
 #endif //NF_TX_CORE_TRANSACTIONSTRUCT_H

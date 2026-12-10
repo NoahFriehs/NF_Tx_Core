@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "../RowSource.h"
 #include "../BalanceSheet.h"
 #include "../BinaryUtil.h"
 #include "../FileLog.h"

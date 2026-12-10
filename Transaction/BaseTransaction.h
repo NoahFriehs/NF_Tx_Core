@@ -133,6 +133,11 @@ public:
 
     void setNotes(const std::string &notes_) { notes = notes_; }
 
+    //! Which export the row came from (RowSource.h); "" = not known yet.
+    const std::string &getSource() const { return source; }
+
+    void setSource(const std::string &source_) { source = source_; }
+
     //! Set the to amount
     void setToAmount(long double toAmount_);
 
@@ -168,6 +173,7 @@ private:
     bool isOutsideTransaction = false;
     bool excludedFromTotals = false;   // wallet totals skip this row
     std::string notes = {};
+    std::string source = {};
 
 public:
     //! Check if a currency string represents a fiat currency

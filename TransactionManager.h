@@ -476,6 +476,10 @@ private:
     //! Re-reads krakenCash from the cash wallets' stored rows (before an append).
     void rebuildKrakenCash();
 
+    //! Gives every row without a source (an older save, the own export) the
+    //! guessed one - the lists and every wallet's stored rows.
+    void fillMissingSources();
+
     //! Remove the empty wallets
     void removeEmptyWallets();
 

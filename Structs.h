@@ -35,6 +35,7 @@ struct TransactionData {
     bool isOutsideTransaction = false;
     bool excludedFromTotals = false;
     std::string notes = {};
+    std::string source = {};
 
     [[nodiscard]] TransactionStruct getTransactionStruct() const {
         TransactionStruct transactionStruct;
@@ -56,6 +57,7 @@ struct TransactionData {
         transactionStruct.isOutsideTransaction = isOutsideTransaction;
         transactionStruct.excludedFromTotals = excludedFromTotals;
         transactionStruct.notes = notes;
+        transactionStruct.source = source;
         return transactionStruct;
     }
 
@@ -105,6 +107,7 @@ struct TransactionData {
         addNode("outTx", transaction.isOutsideTransaction ? "true" : "false");
         addNode("excludedFromTotals", transaction.excludedFromTotals ? "true" : "false");
         addNode("notes", transaction.notes);
+        addNode("source", transaction.source);
 
         std::string xmlString;
         rapidxml::print(std::back_inserter(xmlString), doc, 0);
@@ -169,6 +172,7 @@ struct TransactionData {
         isOutsideTransaction = (outTx == "true");
         excludedFromTotals = (getTagValue("excludedFromTotals") == "true");
         notes = getTagValue("notes");
+        source = getTagValue("source");
     }
 
 
