@@ -1,4 +1,5 @@
 
+#include <cmath>
 #include <cctype>
 #include <algorithm>
 #include "BaseTransaction.h"
@@ -36,6 +37,17 @@ void BaseTransaction::parseCDC(const std::string &txString) {
     if (transactionType == viban_purchase) {
         toCurrencyType = tx[4];
         toAmount = std::stold(tx[5]);
+    }
+    if (transactionTypeString == "crypto_exchange" && !tx[4].empty() && !tx[5].empty()) {
+        // An in-app coin -> coin conversion: the export's Currency/Amount
+        // is the coin given (negative), To Currency/To Amount the coin
+        // received. Booked as a swap - the row's own coin is the incoming
+        // one, the to-side the outgoing one (the Kraken coin-pair layout).
+        toCurrencyType = currencyType;
+        toAmount = std::fabs(amount);
+        currencyType = tx[4];
+        amount = std::fabs(std::stold(tx[5]));
+        nativeAmount = std::fabs(nativeAmount);
     }
 
 }

@@ -62,6 +62,7 @@ void testParseBudgetWalletBuildAbort();
 void testThreadLocalBudgetIsolation();
 void testThreadStress();
 void testCdcCryptoFixture();
+void testCdcUnbookedKinds();
 void testCardFixture();
 void testCurveCard();
 void testKrakenFixture();
@@ -155,6 +156,7 @@ int main() {
     testThreadLocalBudgetIsolation();
     testThreadStress();
     testCdcCryptoFixture();
+    testCdcUnbookedKinds();
     testCardFixture();
     testCurveCard();
     testKrakenFixture();

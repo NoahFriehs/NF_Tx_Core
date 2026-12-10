@@ -229,6 +229,9 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
             case card_cashback_reverted:
             case admin_wallet_credited:
             case crypto_wallet_swap_credited:
+            case crypto_airdrop_credited:
+            case crypto_bounty_credited:
+            case crypto_gift_received:
                 tx.setAmountToAmountBonus();
                 wallet->addTransaction(tx);
                 break;
@@ -252,9 +255,12 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                 getOrCreateWallet(outWallets, tx.getCurrencyType()).withdraw(tx);
                 break;
             }
-            case crypto_deposit: {
+            case crypto_deposit:
+            case crypto_transfer: {
                 // Incoming from the outside wallet: the same outside-only
-                // native booking as crypto_withdrawal.
+                // native booking as crypto_withdrawal. A transfer to or from
+                // another app user moves the coin the same way (its sign
+                // says which direction).
                 BaseTransaction innerTx = tx;
                 innerTx.setNativeAmount(0.0L);
                 wallet->addTransaction(innerTx);
@@ -278,14 +284,9 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
             case dust_conversion_debited:
                 wallet->book(tx, sellDelta(tx));
                 break;
-            case crypto_transfer:
-            case crypto_airdrop_credited:
-            case crypto_bounty_credited:
-            case crypto_gift_received:
-                // Parsed (the tax overview reads them) but not booked into a wallet.
-                break;
             case STRING:
-                // A crypto-to-crypto trade (a Kraken pair quoted in a coin).
+                // A crypto-to-crypto trade (a Kraken pair quoted in a coin,
+                // a CDC crypto_exchange).
                 if (!tx.getToCurrencyType().empty() && tx.getToAmount() > 0) {
                     bookSwap(tx);
                     break;

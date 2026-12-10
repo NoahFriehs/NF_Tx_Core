@@ -61,6 +61,42 @@ void testCdcCryptoFixture() {
     CHECK_NEAR(value, 768.4346, 1e-9);
 }
 
+// CDC kinds that used to be parsed but booked into no wallet: an in-app
+// coin -> coin conversion is a swap, a transfer between app users moves the
+// coin like a deposit / withdrawal, airdrops / bounties / gifts are bonuses.
+void testCdcUnbookedKinds() {
+    SECTION("CDC: crypto_exchange, crypto_transfer and bonus kinds are booked");
+    auto line = [](const char *ts, const char *cur, const char *amount, const char *toCur,
+                   const char *toAmount, const char *native, const char *kind) {
+        return std::string(ts) + ",x," + cur + "," + amount + "," + toCur + "," + toAmount + ",EUR," +
+               native + "," + native + "," + kind + ",";
+    };
+    auto tm = buildTmFromCdcLines({
+            CDC_HEADER,
+            line("2024-01-01 10:00:00", "ETH", "2", "", "", "4000", "crypto_purchase"),
+            line("2024-01-02 10:00:00", "ETH", "-0.5", "BTC", "0.02", "1000", "crypto_exchange"),
+            line("2024-01-03 10:00:00", "ETH", "-0.25", "", "", "500", "crypto_transfer"),
+            line("2024-01-04 10:00:00", "BTC", "0.01", "", "", "0", "crypto_transfer"),
+            line("2024-01-05 10:00:00", "CRO", "10", "", "", "1", "airdrop"),
+            line("2024-01-06 10:00:00", "CRO", "5", "", "", "0.5", "bounty"),
+            line("2024-01-07 10:00:00", "CRO", "2", "", "", "0.2", "gift received"),
+    });
+    const auto &w = tm->getWallets();
+    CHECK(w.count("ETH") == 1 && w.count("BTC") == 1 && w.count("CRO") == 1);
+    if (w.count("ETH") == 0 || w.count("BTC") == 0 || w.count("CRO") == 0) return;
+    CHECK_NEAR(static_cast<double>(w.at("ETH").getBalance()), 2 - 0.5 - 0.25, 1e-12);
+    CHECK_NEAR(static_cast<double>(w.at("BTC").getBalance()), 0.02 + 0.01, 1e-12);
+    CHECK_NEAR(static_cast<double>(w.at("CRO").getBalance()), 17.0, 1e-12);
+    CHECK_NEAR(static_cast<double>(w.at("CRO").getBonusBalance()), 17.0, 1e-12);
+    // The exchange row: the incoming coin leads, the given coin is the to-side.
+    BaseTransaction swap;
+    swap.parseCDC(line("2024-01-02 10:00:00", "ETH", "-0.5", "BTC", "0.02", "1000", "crypto_exchange"));
+    CHECK(swap.getCurrencyType() == "BTC" && swap.getToCurrencyType() == "ETH");
+    CHECK_NEAR(static_cast<double>(swap.getAmount()), 0.02, 1e-12);
+    CHECK_NEAR(static_cast<double>(swap.getToAmount()), 0.5, 1e-12);
+    checkLedgersSurviveLoad(*tm, "cdc_unbooked_kinds");
+}
+
 void testCardFixture() {
     SECTION("fixture: CDC card export");
     auto lines = loadFixture("cdc_card.csv");
