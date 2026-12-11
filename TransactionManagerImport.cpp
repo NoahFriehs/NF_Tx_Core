@@ -392,8 +392,10 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         // the per-day quantity from the wallet ledger).
         const std::string crypto = TrStatement::cryptoSymbolOf(trade.isin);
         const std::string asset = crypto.empty() ? trade.isin : crypto;
+        // TR's order rows name no asset; Private Markets products are ELTIFs,
+        // so only an ELTIF sale can be what the orders bought.
         if (!trade.buy && held[asset] + 1e-9 < trade.quantity && !privateOrders.empty() &&
-            boughtHere.count(asset) == 0) {
+            boughtHere.count(asset) == 0 && trade.name.find("ELTIF") != std::string::npos) {
             // The sale names what the private-market orders bought: book
             // them as its buy, dated at the first order, at their summed cost.
             FileLog::w("TransactionManager", "Trade Republic: " + std::to_string(privateOrders.size()) +

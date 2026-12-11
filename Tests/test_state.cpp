@@ -1240,6 +1240,21 @@ void testTradeRepublicStatement() {
         }
     }
 
+    SECTION("trade republic: a private-market order never becomes the buy of a stock bought in an earlier statement");
+    {
+        // The ETF was bought before this statement; the order is unrelated
+        // (TR's order rows name no asset - only an ELTIF sale can be theirs).
+        TransactionManager tm;
+        CHECK(tm.importTradeRepublic(loadFixture("tr_private_earlier_buy.txt")) == 4);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 1020.0, 1e-9);
+        CHECK(tm.getWallets().count("LU1681043599") == 1);
+        if (tm.getWallets().count("LU1681043599") == 1) {
+            const auto &etf = tm.getWallets().at("LU1681043599");
+            CHECK(etf.getTransactions().size() == 1);   // the sale only, no invented buy
+            CHECK_NEAR(static_cast<double>(etf.getBalance()), -1.0, 1e-12);
+        }
+    }
+
     SECTION("trade republic: the C surface starts a model and adds onto one");
     {
         auto &dh = DataHolder::GetInstance();
