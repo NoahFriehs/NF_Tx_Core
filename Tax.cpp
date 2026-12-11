@@ -412,7 +412,10 @@ Consumed consume(Holding &h, double qty, long specFrom = std::numeric_limits<lon
         h.neuQty = 0;   // rounding dust
         h.neuCost = 0;
     }
-    c.uncovered = std::max(0.0, left);
+    // A remainder this small is the float residue of earlier part-sales and
+    // swaps, not a sale beyond the known buys.
+    const double dust = std::max(1e-12, qty * 1e-9);
+    c.uncovered = left > dust ? left : 0.0;
     return c;
 }
 

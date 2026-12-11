@@ -861,6 +861,21 @@ void testTaxOverview() {
         CHECK(hasLine(noRates, "TW;INCOMPLETE;2022;2"));
     }
 
+    SECTION("tax: float dust left after a sale is not an uncovered oversale");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.01.2023 10:00:00", "Kraken", "Trade", "EUR", "3000", "ETH", "0.3"),
+                bpLine("01.02.2023 10:00:00", "Kraken", "Trade", "ETH", "0.1", "EUR", "1000"),
+                bpLine("01.03.2023 10:00:00", "Kraken", "Trade", "ETH", "0.2", "EUR", "2000"),
+        }, Mode::BlockPit);
+        // 0.3 - 0.1 leaves 0.19999999999999998: the second sale's 2.8e-17
+        // beyond it is rounding, not a sale beyond the known buys.
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        CHECK(std::none_of(out.begin(), out.end(),
+                           [](const std::string &l) { return l.rfind("TW;UNCOVERED;", 0) == 0; }));
+    }
+
     SECTION("tax: transfer in at market value, a swap turns Alt into Neu with its cost (BlockPit)");
     {
         auto tm = tmFromLines({
