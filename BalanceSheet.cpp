@@ -402,6 +402,49 @@ std::string BalanceSheet::taxPriceLine(const TaxPrice &t) {
     return "TP;" + t.id + ";" + t.kind + ";" + t.symbol + ";" + t.day + ";" + SheetSerde::formatDecimal(t.eur);
 }
 
+bool BalanceSheet::parseReceivedLine(const std::string &line, std::string &outId, ReceivedMark &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 8 || f[0] != "GI") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    if (!validTicker(f[2])) return false;
+    // "YYYY-MM-DD HH:MM"
+    int y, m, d;
+    if (f[3].size() != 16 || f[3][10] != ' ' || f[3][13] != ':' || !SheetSerde::parseDate(f[3].substr(0, 10), y, m, d))
+        return false;
+    for (const size_t i: {11u, 12u, 14u, 15u})
+        if (f[3][i] < '0' || f[3][i] > '9') return false;
+    if (std::stoi(f[3].substr(11, 2)) > 23 || std::stoi(f[3].substr(14, 2)) > 59) return false;
+    double amount = 0.0;
+    if (!SheetSerde::parseDecimal(f[4], amount) || !(amount > 0.0)) return false;
+    if (f[5] != "GIFT" && f[5] != "INCOME") return false;
+    const bool gift = f[5] == "GIFT";
+    double basis = -1.0;
+    std::string acqDay;
+    if ((f[6] == "-") != (f[7] == "-")) return false;   // both or neither
+    if (f[6] != "-") {
+        if (!gift) return false;
+        if (!SheetSerde::parseDecimal(f[6], basis) || basis < 0.0) return false;
+        if (!SheetSerde::parseDate(f[7], y, m, d)) return false;
+        acqDay = f[7];
+    }
+    out = ReceivedMark();
+    out.id = outId;
+    out.coin = f[2];
+    out.minute = f[3];
+    out.amount = amount;
+    out.gift = gift;
+    out.basisEur = basis;
+    out.acqDay = acqDay;
+    return true;
+}
+
+std::string BalanceSheet::receivedLine(const ReceivedMark &r) {
+    return "GI;" + r.id + ";" + r.coin + ";" + r.minute + ";" + SheetSerde::formatDecimal(r.amount) + ";" +
+           (r.gift ? "GIFT" : "INCOME") + ";" + (r.basisEur >= 0 ? SheetSerde::formatDecimal(r.basisEur) : "-") +
+           ";" + (r.acqDay.empty() ? "-" : r.acqDay);
+}
+
 bool BalanceSheet::parseTaxOptionLine(const std::string &line, std::string &outId, TaxOption &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 3 || f[0] != "TO") return false;
@@ -768,6 +811,19 @@ bool BalanceSheet::setLine(const std::string &line) {
         else fundSplits_.push_back(s);
         return true;
     }
+    if (kind == "GI") {
+        std::string id;
+        ReceivedMark r;
+        if (!parseReceivedLine(line, id, r)) {
+            FileLog::w("BalanceSheet", "setLine rejected a received-transfer line");
+            return false;
+        }
+        auto it = std::find_if(receivedMarks_.begin(), receivedMarks_.end(),
+                               [&](const ReceivedMark &x) { return x.id == id; });
+        if (it != receivedMarks_.end()) *it = r;
+        else receivedMarks_.push_back(r);
+        return true;
+    }
     if (kind == "TP") {
         std::string id;
         TaxPrice t;
@@ -913,6 +969,15 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const FundSplit &x) { return x.id == sid; });
         if (it == fundSplits_.end()) return false;
         fundSplits_.erase(it);
+        return true;
+    }
+    // "GI" before the single-char goal kind "G".
+    if (kindId.size() > 2 && kindId.compare(0, 2, "GI") == 0) {
+        const std::string rid = kindId.substr(2);
+        auto it = std::find_if(receivedMarks_.begin(), receivedMarks_.end(),
+                               [&](const ReceivedMark &x) { return x.id == rid; });
+        if (it == receivedMarks_.end()) return false;
+        receivedMarks_.erase(it);
         return true;
     }
     if (kindId.size() > 2 && kindId.compare(0, 2, "TP") == 0) {
@@ -1140,6 +1205,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &t: foreignTax_) lines.push_back(foreignTaxLine(t));
     } else if (kind == "TP") {
         for (const auto &t: taxPrices_) lines.push_back(taxPriceLine(t));
+    } else if (kind == "GI") {
+        for (const auto &r: receivedMarks_) lines.push_back(receivedLine(r));
     } else if (kind == "TO") {
         for (const auto &t: taxOptions_) lines.push_back(taxOptionLine(t));
     } else if (kind == "FS") {
@@ -1204,6 +1271,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
         if (!text.empty()) text += '\n';
         text += taxPriceLine(t);
     }
+    for (const auto &r: receivedMarks_) {
+        if (!text.empty()) text += '\n';
+        text += receivedLine(r);
+    }
     for (const auto &t: taxOptions_) {
         if (!text.empty()) text += '\n';
         text += taxOptionLine(t);
@@ -1265,6 +1336,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::vector<DeemedDistribution> nextDeemed;
     std::vector<ForeignTax> nextForeignTax;
     std::vector<TaxPrice> nextTaxPrices;
+    std::vector<ReceivedMark> nextReceived;
     std::vector<TaxOption> nextTaxOptions;
     std::vector<FundSplit> nextFundSplits;
     std::vector<std::pair<std::string, std::string>> nextProfiles;
@@ -1369,6 +1441,16 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "GI") {
+                std::string id;
+                ReceivedMark r;
+                if (parseReceivedLine(line, id, r)) {
+                    nextReceived.push_back(r);
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "TP") {
                 std::string id;
                 TaxPrice t;
@@ -1461,6 +1543,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     deemed_ = std::move(nextDeemed);
     foreignTax_ = std::move(nextForeignTax);
     taxPrices_ = std::move(nextTaxPrices);
+    receivedMarks_ = std::move(nextReceived);
     taxOptions_ = std::move(nextTaxOptions);
     fundSplits_ = std::move(nextFundSplits);
     mappedProfiles_ = std::move(nextProfiles);

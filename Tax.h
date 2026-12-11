@@ -38,6 +38,19 @@
 
 namespace Tax {
 
+//! An incoming transfer someone else sent (the user's mark, sheet kind "GI"),
+//! found by coin + minute + amount. A gift continues the donor's cost and
+//! acquisition day (none entered: basis 0); a payment is income at its
+//! arrival value.
+struct Received {
+    std::string coin;
+    std::string minute;    // "YYYY-MM-DD HH:MM"
+    double amount = 0;
+    bool gift = false;
+    double basisEur = -1;  // < 0 = not entered
+    std::string acqDay;    // "YYYY-MM-DD", "" = not entered
+};
+
 //! The prices compute() needs for [rows] (the manager's parsed rows):
 //! "FX;<cur>;<YYYY-MM-DD>" (EUR per unit of a currency on a day) and
 //! "PX;<coin>;<YYYY-MM-DD>" (EUR per coin on a transfer-in day).
@@ -86,11 +99,18 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 //!       SELL:<year>, REWARD:<year> (crypto), SSELL:<year>, DIV:<year>,
 //!       INT:<year>, TAXPAID:<year> (securities / broker), SKIPPED:<kind>,
 //!       UNCOVERED:<coin>, NOPRICE
+//!   "TOI;<year>;<eur>" coins received as a payment (marked INCOME): income
+//!       outside the KESt (progressive rate), valued on arrival; drill ref
+//!       PAIDIN:<year>. Warning GIFTBASIS (coin, day - a gift without the
+//!       donor's cost: basis 0 until it is entered).
 //! [deemed] = (year, ISIN) -> the entered deemed distribution in EUR;
-//! [options] = the years whose tax option is on (only 2022 has one).
+//! [options] = the years whose tax option is on (only 2022 has one);
+//! [received] = the user's marks on incoming transfers from someone else.
+struct Received;
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
                                  const std::map<std::pair<int, std::string>, double> &deemed = {},
-                                 const std::set<int> &options = {});
+                                 const std::set<int> &options = {},
+                                 const std::vector<Received> &received = {});
 
 //! One income payment (a dividend, a fund distribution, interest) or the
 //! broker's tax row on it, classified and valued as compute() does.

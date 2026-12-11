@@ -667,6 +667,33 @@ void testTaxPriceLines() {
         // A manual line ("T") is not taken for a tax price, nor the reverse.
         CHECK(!sheet.deleteEntry("TPX-BTC-2021-05-01"));
     }
+
+    SECTION("received transfers: serde (the GI line) + validation");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("GI;r1;ETH;2024-02-02 10:00;0.25;INCOME;-;-"));
+        CHECK(sheet.setLine("GI;r2;BTC;2024-03-01 09:30;0.01;GIFT;150.5;2020-06-01"));
+        CHECK(sheet.setLine("GI;r3;BTC;2024-03-02 09:30;0.02;GIFT;-;-"));
+        CHECK(!sheet.setLine("GI;b1;ETH;2024-02-02 10:00;0.25;INCOME;10;2020-01-01"));  // a cost only on a gift
+        CHECK(!sheet.setLine("GI;b2;ETH;2024-02-02 10:00;0.25;GIFT;10;-"));             // both or neither
+        CHECK(!sheet.setLine("GI;b3;ETH;2024-02-02 10:00;0;GIFT;-;-"));
+        CHECK(!sheet.setLine("GI;b4;ETH;2024-02-02;0.25;GIFT;-;-"));                    // the minute is required
+        CHECK(!sheet.setLine("GI;b5;ETH;2024-02-02 24:00;0.25;GIFT;-;-"));
+        CHECK(!sheet.setLine("GI;b6;ETH;2024-02-02 10:00;0.25;LOAN;-;-"));
+        CHECK(!sheet.setLine("GI;b7;ETH;2024-02-02 10:00;0.25;GIFT;-1;2020-01-01"));
+        CHECK(sheet.setLine("GI;r1;ETH;2024-02-02 10:00;0.25;GIFT;-;-"));                // upsert
+        CHECK(sheet.listLines("GI", asof).size() == 3);
+        CHECK(sheet.listLines("GI", asof)[0] == "GI;r1;ETH;2024-02-02 10:00;0.25;GIFT;-;-");
+        BalanceSheet loaded;
+        CHECK(loaded.parse(sheet.serialize(asof)) == 0);
+        CHECK(loaded.getReceivedMarks().size() == 3);
+        CHECK(loaded.getReceivedMarks()[1].basisEur == 150.5 && loaded.getReceivedMarks()[1].acqDay == "2020-06-01");
+        // "GI" is matched before the goal kind "G".
+        CHECK(sheet.setLine("G;Ir2;Goal;1000;-;ASSETS"));
+        CHECK(sheet.deleteEntry("GIr2"));
+        CHECK(sheet.getReceivedMarks().size() == 2);
+        CHECK(sheet.listLines("G", asof).size() == 1);
+    }
 }
 
 void testRetiredStockLines() {

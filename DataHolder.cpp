@@ -366,7 +366,10 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &d: sheet_.getDeemed()) deemed[{d.year, d.isin}] = d.eur;
         std::set<int> options;
         for (const auto &o: sheet_.getTaxOptions()) options.insert(o.year);
-        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed, options);
+        std::vector<Tax::Received> received;
+        for (const auto &r: sheet_.getReceivedMarks())
+            received.push_back({r.coin, r.minute, r.amount, r.gift, r.basisEur, r.acqDay});
+        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed, options, received);
         if (head == "TAX") return lines;
         std::map<int, double> foreignWht;
         for (const auto &t: sheet_.getForeignTax()) foreignWht[t.year] += t.eur;

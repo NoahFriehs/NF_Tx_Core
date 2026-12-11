@@ -876,6 +876,43 @@ void testTaxOverview() {
                            [](const std::string &l) { return l.rfind("TW;UNCOVERED;", 0) == 0; }));
     }
 
+    SECTION("tax: an incoming transfer marked as a payment is income, as a gift carries the donor's cost");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.02.2024 10:00:00", "Kraken", "Deposit", "", "", "ETH", "1"),
+                bpLine("01.03.2024 10:00:00", "Kraken", "Deposit", "", "", "BTC", "0.1"),
+                bpLine("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "3000"),
+                bpLine("01.07.2024 10:00:00", "Kraken", "Trade", "BTC", "0.1", "EUR", "6000"),
+        }, Mode::BlockPit);
+        const std::string px = "PX;ETH;2024-02-01;2000|PX;BTC;2024-03-01;5000";
+        const auto plain = Tax::compute(tm->getTransactions(), px);
+        // Unmarked: both valued on arrival, no income.
+        CHECK(hasLine(plain, "TD;2024-06-01;ETH;1;3000;2000;1000;NEU"));
+        CHECK(hasLine(plain, "TD;2024-07-01;BTC;0.1;6000;500;5500;NEU"));
+        CHECK(std::none_of(plain.begin(), plain.end(), [](const std::string &l) { return l.rfind("TOI;", 0) == 0; }));
+
+        // ETH a payment, BTC a gift whose donor bought it in 2020 for 300.
+        const std::vector<Tax::Received> marks{
+                {"ETH", "2024-02-01 10:00", 1.0, false, -1, ""},
+                {"BTC", "2024-03-01 10:00", 0.1, true, 300.0, "2020-06-01"},
+        };
+        const auto out = Tax::compute(tm->getTransactions(), px, {}, {}, marks);
+        CHECK(hasLine(out, "TOI;2024;2000"));
+        CHECK(hasLine(out, "TD;2024-06-01;ETH;1;3000;2000;1000;NEU"));
+        // The donor's 2020 buy: Alt, tax-free.
+        CHECK(hasLine(out, "TD;2024-07-01;BTC;0.1;6000;300;5700;ALT"));
+
+        // A gift without the donor's cost: basis 0 + the warning.
+        const std::vector<Tax::Received> bare{{"BTC", "2024-03-01 10:00", 0.1, true, -1, ""}};
+        const auto noCost = Tax::compute(tm->getTransactions(), px, {}, {}, bare);
+        CHECK(hasLine(noCost, "TD;2024-07-01;BTC;0.1;6000;0;6000;NEU"));
+        CHECK(hasLine(noCost, "TW;GIFTBASIS;BTC;2024-03-01"));
+        // Another amount does not match the mark.
+        const std::vector<Tax::Received> other{{"BTC", "2024-03-01 10:00", 0.2, true, -1, ""}};
+        CHECK(!hasLine(Tax::compute(tm->getTransactions(), px, {}, {}, other), "TW;GIFTBASIS;BTC;2024-03-01"));
+    }
+
     SECTION("tax: transfer in at market value, a swap turns Alt into Neu with its cost (BlockPit)");
     {
         auto tm = tmFromLines({

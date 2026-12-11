@@ -560,7 +560,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows) {
 
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
                                  const std::map<std::pair<int, std::string>, double> &deemed,
-                                 const std::set<int> &options) {
+                                 const std::set<int> &options,
+                                 const std::vector<Received> &received) {
     const std::map<std::string, double> price = parsePrices(prices);   // "FX;USD;2024-03-01" -> value
 
     std::vector<std::string> warnings;
@@ -580,6 +581,17 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     std::map<std::string, int> skipped;
     std::map<std::string, double> uncovered;
     std::map<int, int> unpairedIn;   // year -> deposits with no matching withdrawal
+    std::map<int, double> paidIn;    // year -> coins received as a payment, EUR
+    std::set<std::string> giftBasis; // "coin;day" of gifts without the donor's cost
+    auto markOf = [&received](const Event &e) -> const Received * {
+        char minute[17];
+        std::snprintf(minute, sizeof(minute), "%04d-%02d-%02d %02d:%02d", e.date.tm_year + 1900,
+                      e.date.tm_mon + 1, e.date.tm_mday, e.date.tm_hour, e.date.tm_min);
+        for (const auto &r: received)
+            if (r.coin == e.coin && r.minute == minute && std::fabs(r.amount - e.qty) <= 1e-9 * std::max(1.0, r.amount))
+                return &r;
+        return nullptr;
+    };
     std::vector<std::string> disposals;
     std::map<std::string, Position> positions;
     std::map<int, SecYear> secYears;
@@ -770,6 +782,23 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 note("REWARD:" + y4, e.id);
                 break;
             case Kind::TransferIn: {
+                const Received *mark = e.split ? nullptr : markOf(e);
+                if (mark != nullptr && mark->gift) {
+                    // The donor's cost and day carry over; without them the
+                    // whole sale counts as gain until the user enters them.
+                    if (mark->basisEur >= 0 && !mark->acqDay.empty()) {
+                        std::tm acq{};
+                        std::sscanf(mark->acqDay.c_str(), "%d-%d-%d", &acq.tm_year, &acq.tm_mon, &acq.tm_mday);
+                        acq.tm_year -= 1900;
+                        acq.tm_mon -= 1;
+                        acquire(h, epochDay(acq), e.qty, mark->basisEur, false);
+                    } else {
+                        acquire(h, e.day, e.qty, 0, false);
+                        giftBasis.insert(e.coin + ";" + day);
+                    }
+                    note("GIFT:" + y4, e.id);
+                    break;
+                }
                 double value = 0;
                 if (!e.valueCur.empty()) {
                     value = eur(e.value, e.valueCur, day);
@@ -783,6 +812,12 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     }
                 }
                 acquire(h, e.day, e.qty, value, false);
+                if (mark != nullptr) {
+                    // A payment: income at the arrival value, which is its basis.
+                    paidIn[year] += value;
+                    note("PAIDIN:" + y4, e.id);
+                    break;
+                }
                 // No withdrawal of the user's own pairs with it: coins from
                 // outside the files, valued on arrival.
                 if (!e.split) {
@@ -929,6 +964,8 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));
     for (const auto &[year, count]: unpairedIn)
         out.push_back("TW;UNPAIREDIN;" + std::to_string(year) + ";" + std::to_string(count));
+    for (const auto &[year, value]: paidIn) out.push_back("TOI;" + std::to_string(year) + ";" + num(value));
+    for (const auto &g: giftBasis) out.push_back("TW;GIFTBASIS;" + g);
     for (const auto &[ref, list]: ids) {
         std::string line = "TI;" + ref + ";";
         for (size_t i = 0; i < list.size(); ++i) line += (i ? "," : "") + std::to_string(list[i]);

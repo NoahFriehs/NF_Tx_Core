@@ -155,6 +155,20 @@ struct TaxPrice {
     double eur = 0;
 };
 
+//! The user's mark on an incoming transfer someone else sent (kind "GI"):
+//! a gift (the donor's cost and day carry over) or a payment (income at the
+//! arrival value). The row is found by coin + minute + amount, which survive
+//! a re-import (row ids do not).
+struct ReceivedMark {
+    std::string id;
+    std::string coin;
+    std::string minute;    // YYYY-MM-DD HH:MM
+    double amount = 0;
+    bool gift = false;
+    double basisEur = -1;  // < 0 = not entered (gifts only)
+    std::string acqDay;    // YYYY-MM-DD, "" = not entered (gifts only)
+};
+
 //! A tax option chosen for a year (kind "TO"): its line's presence turns
 //! it on. Only 2022 has one - Neu crypto sold 1.1.-28.2.2022 taxed at
 //! 27.5 % instead of as speculation income (§ 124b Z 384 lit. c EStG).
@@ -356,6 +370,7 @@ public:
     const std::vector<ForeignTax> &getForeignTax() const { return foreignTax_; }
     const std::vector<TaxOption> &getTaxOptions() const { return taxOptions_; }
     const std::vector<TaxPrice> &getTaxPrices() const { return taxPrices_; }
+    const std::vector<ReceivedMark> &getReceivedMarks() const { return receivedMarks_; }
     const std::vector<FundSplit> &getFundSplits() const { return fundSplits_; }
 
     //! The budget collection (active; input order).
@@ -493,7 +508,7 @@ public:
     //! The watchlist line (kind "W"):
     //!   W;<id>;<symbol>;<added YYYY-MM-DD>
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S", "T", "CM", "BG", "W", "DD", "QW", "TO", "TP", "FS" and "MP" (a mapping
+    //! "L", "A", "G", "AL", "S", "T", "CM", "BG", "W", "DD", "QW", "TO", "TP", "GI", "FS" and "MP" (a mapping
     //! profile, MappedCsv::toLine) ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
@@ -584,6 +599,10 @@ private:
     //! "TP;<id>;<PX|FX>;<symbol>;<YYYY-MM-DD>;<eur>" - a ticker symbol, eur > 0.
     static bool parseTaxPriceLine(const std::string &line, std::string &outId, TaxPrice &out);
     static std::string taxPriceLine(const TaxPrice &t);
+    //! "GI;<id>;<coin>;<YYYY-MM-DD HH:MM>;<amount>;<GIFT|INCOME>;<basisEur|->;<YYYY-MM-DD|->" -
+    //! amount > 0; basis >= 0 and the day only on a GIFT, both or neither.
+    static bool parseReceivedLine(const std::string &line, std::string &outId, ReceivedMark &out);
+    static std::string receivedLine(const ReceivedMark &r);
     //! "TO;<id>;<year>" - year 1900..2100.
     static bool parseTaxOptionLine(const std::string &line, std::string &outId, TaxOption &out);
     static std::string taxOptionLine(const TaxOption &t);
@@ -616,6 +635,7 @@ private:
     std::vector<ForeignTax> foreignTax_;
     std::vector<TaxOption> taxOptions_;
     std::vector<TaxPrice> taxPrices_;
+    std::vector<ReceivedMark> receivedMarks_;
     std::vector<FundSplit> fundSplits_;
     //! The user's mapping profiles (kind "MP"), stored as their normalized
     //! lines (MappedCsv::toLine), id -> line in stored order.
