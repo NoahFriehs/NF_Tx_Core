@@ -32,6 +32,7 @@ void testReferencedQuietWalletKept();
 void testBlockPitParser();
 void testBlockPitManager();
 void testBlockPitStockSplit();
+void testTaxMoves();
 void testCdcWalletSignRegression();
 void testManagerRoundTrip();
 void testTxIdCounterRoundTrip();
@@ -130,6 +131,7 @@ int main() {
     testBlockPitParser();
     testBlockPitManager();
     testBlockPitStockSplit();
+    testTaxMoves();
     testCdcWalletSignRegression();
     testManagerRoundTrip();
     testTxIdCounterRoundTrip();

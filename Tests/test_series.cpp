@@ -161,6 +161,66 @@ void testBlockPitStockSplit() {
     }
 }
 
+void testTaxMoves() {
+    auto taxOf = [](const std::vector<std::string> &lines) {
+        std::vector<std::string> data{blockPitHeader()};
+        data.insert(data.end(), lines.begin(), lines.end());
+        auto tm = buildTmFromBlockPitLines(data);
+        return std::make_pair(Tax::needs(tm->getTransactions()), Tax::compute(tm->getTransactions(), ""));
+    };
+    auto has = [](const std::vector<std::string> &out, const std::string &prefix) {
+        return std::any_of(out.begin(), out.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+    };
+    const std::string buy = bpLine("01.06.2020 10:00:00", "Bitpanda", "Trade", "EUR", "5000", "BTC", "1");
+    const std::string sell = bpLine("01.01.2024 10:00:00", "Kraken", "Trade", "BTC", "0.999", "EUR", "40000");
+
+    SECTION("tax: a move between own wallets keeps the lots (Alt stays tax-free)");
+    {
+        const auto [needs, out] = taxOf({buy,
+                                         bpLine("01.10.2023 09:30:24", "Bitcoin old", "Withdrawal", "BTC", "1", "", ""),
+                                         bpLine("01.10.2023 09:30:24", "Kraken", "Deposit", "", "", "BTC", "0.999"),
+                                         sell});
+        for (const auto &n: needs) CHECK(n.rfind("PX;BTC;2023-10-01", 0) != 0);   // no price for a move
+        // 0.999 Alt BTC at a basis of 4995 sold for 40000: a tax-free Alt sale
+        // (the TY field holds the Alt proceeds), the move did not re-date it.
+        CHECK(has(out, "TY;2024;0;0;40000;0;0;1;0;"));
+        CHECK(has(out, "TD;2024-01-01;BTC;0.999;40000;4995;35005;ALT"));
+        CHECK(has(out, "TI;MOVE:2023;"));
+        CHECK(!has(out, "TW;NOPRICE;"));
+        CHECK(!has(out, "TW;UNPAIREDIN;"));
+    }
+
+    SECTION("tax: a deposit a day before its withdrawal is the same move");
+    {
+        const auto [needs, out] = taxOf({buy,
+                                         bpLine("30.09.2023 09:00:00", "Kraken", "Deposit", "", "", "BTC", "1"),
+                                         bpLine("01.10.2023 08:00:00", "Bitcoin old", "Withdrawal", "BTC", "1", "", ""),
+                                         bpLine("01.01.2024 10:00:00", "Kraken", "Trade", "BTC", "1", "EUR", "40000")});
+        CHECK(has(out, "TD;2024-01-01;BTC;1;40000;5000;35000;ALT"));
+    }
+
+    SECTION("tax: too far apart or too much missing is no move");
+    {
+        // Three days apart: the deposit is valued on arrival (and needs a price).
+        const auto [needs, out] = taxOf({buy,
+                                         bpLine("01.10.2023 09:30:24", "Bitcoin old", "Withdrawal", "BTC", "1", "", ""),
+                                         bpLine("04.10.2023 09:30:24", "Kraken", "Deposit", "", "", "BTC", "1")});
+        CHECK(std::find(needs.begin(), needs.end(), "PX;BTC;2023-10-04") != needs.end());
+        CHECK(has(out, "TW;UNPAIREDIN;2023;1"));
+        CHECK(!has(out, "TI;MOVE:"));
+        // 3 % less arrives: more than a network fee.
+        const auto [needs2, out2] = taxOf({buy,
+                                           bpLine("01.10.2023 09:30:24", "Bitcoin old", "Withdrawal", "BTC", "1", "", ""),
+                                           bpLine("01.10.2023 09:31:00", "Kraken", "Deposit", "", "", "BTC", "0.97")});
+        CHECK(has(out2, "TW;UNPAIREDIN;2023;1"));
+        // More arrives than left: not this withdrawal.
+        const auto [needs3, out3] = taxOf({buy,
+                                           bpLine("01.10.2023 09:30:24", "Bitcoin old", "Withdrawal", "BTC", "0.5", "", ""),
+                                           bpLine("01.10.2023 09:31:00", "Kraken", "Deposit", "", "", "BTC", "0.6")});
+        CHECK(!has(out3, "TI;MOVE:"));
+    }
+}
+
 void testBlockPitManager() {
     SECTION("BlockPit airdrop creates wallet and sets bonus");
     {

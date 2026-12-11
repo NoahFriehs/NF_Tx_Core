@@ -89,6 +89,10 @@ struct Event {
     double value = 0;
     std::string valueCur;
     std::string skipped;   // the row kind, for Kind::Skip
+    //! One leg of a move between the user's own wallets (paired in allEvents).
+    bool moved = false;
+    //! A stock split's new shares (never one side of a move).
+    bool split = false;
     //! Broker income as the statement shows it: net of the withheld KESt
     //! (the PDF) or gross with its own tax row (the transaction export).
     bool net = false;
@@ -293,7 +297,11 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
             // The new shares at 0 €: the basis spreads over them (a moving
             // average halves on a 2:1 split); no price needed, no income.
             if (isFiat(coin) || amount <= 0) return {};
-            return {make(Kind::TransferIn, coin, amount, 0, "EUR")};
+            {
+                Event x = make(Kind::TransferIn, coin, amount, 0, "EUR");
+                x.split = true;
+                return {x};
+            }
         case supercharger_reward_to_app_credited:
         case crypto_earn_interest_paid:
         case referral_card_cashback:
@@ -461,6 +469,43 @@ double grossOf(const Event &e, double eurValue, int year) {
     return eurValue / (1.0 - (e.kind == Kind::Interest ? kInterestRate : kRate));
 }
 
+//! How far apart a withdrawal and its deposit may be, and how much less may
+//! arrive (the network fee), for the two to be one move between own wallets.
+constexpr long long kMoveWindowMinutes = 48 * 60;
+constexpr double kMoveFeeShare = 0.02;
+
+//! Pairs each withdrawal with the nearest-in-time deposit of the same coin
+//! that fits the window and the fee share: a move keeps the coins' lots
+//! (acquisition day, basis), so the deposit is dropped and the withdrawal
+//! only takes out what the fee cost. Unpaired legs stay transfers.
+void pairMoves(std::vector<Event> &events) {
+    std::vector<bool> taken(events.size(), false);
+    for (size_t o = 0; o < events.size(); ++o) {
+        Event &out = events[o];
+        if (out.kind != Kind::TransferOut || out.qty <= 0) continue;
+        size_t best = events.size();
+        long long bestGap = 0;
+        for (size_t i = 0; i < events.size(); ++i) {
+            const Event &in = events[i];
+            if (taken[i] || in.kind != Kind::TransferIn || in.split || in.coin != out.coin) continue;
+            const long long gap = std::llabs(in.minute - out.minute);
+            if (gap > kMoveWindowMinutes) continue;
+            if (in.qty > out.qty * (1 + 1e-9) || out.qty - in.qty > kMoveFeeShare * out.qty) continue;
+            if (best == events.size() || gap < bestGap) {
+                best = i;
+                bestGap = gap;
+            }
+        }
+        if (best == events.size()) continue;
+        taken[best] = true;
+        Event &in = events[best];
+        in.kind = Kind::Ignore;
+        in.moved = true;
+        out.moved = true;
+        out.qty = std::max(0.0, out.qty - in.qty);
+    }
+}
+
 std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
     std::vector<Event> events;
     for (const auto &tx: rows) {
@@ -471,6 +516,7 @@ std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
         if (a.minute != b.minute) return a.minute < b.minute;
         return (a.kind == Kind::SwapIn) < (b.kind == Kind::SwapIn);
     });
+    pairMoves(events);
     return events;
 }
 
@@ -515,6 +561,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     std::map<int, Year> years;
     std::map<std::string, int> skipped;
     std::map<std::string, double> uncovered;
+    std::map<int, int> unpairedIn;   // year -> deposits with no matching withdrawal
     std::vector<std::string> disposals;
     std::map<std::string, Position> positions;
     std::map<int, SecYear> secYears;
@@ -718,10 +765,21 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                     }
                 }
                 acquire(h, e.day, e.qty, value, false);
+                // No withdrawal of the user's own pairs with it: coins from
+                // outside the files, valued on arrival.
+                if (!e.split) {
+                    ++unpairedIn[year];
+                    note("UNPAIREDIN:" + y4, e.id);
+                }
                 break;
             }
             case Kind::TransferOut:
-                consume(h, e.qty);
+                // A move takes out only its fee; the lots stay.
+                if (e.qty > 0) consume(h, e.qty);
+                if (e.moved) note("MOVE:" + y4, e.id);
+                break;
+            case Kind::Ignore:
+                if (e.moved) note("MOVE:" + y4, e.id);
                 break;
             case Kind::SwapOut: {
                 SwapGroup &g = swaps[swapKey(e)];
@@ -851,6 +909,8 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     for (const auto &[year, count]: incomplete)
         out.push_back("TW;INCOMPLETE;" + year + ";" + std::to_string(count));
     for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));
+    for (const auto &[year, count]: unpairedIn)
+        out.push_back("TW;UNPAIREDIN;" + std::to_string(year) + ";" + std::to_string(count));
     for (const auto &[ref, list]: ids) {
         std::string line = "TI;" + ref + ";";
         for (size_t i = 0; i < list.size(); ++i) line += (i ? "," : "") + std::to_string(list[i]);
