@@ -131,12 +131,15 @@ std::string headColumns(const TransactionData &d, const std::string &txKind,
 
     // The symbol column is the token code itself; fiat rows carry none
     // (the core's own fiat table decides).
-    const std::string symbol =
-            BaseTransaction::isFiatCurrency(d.currencyType) ? std::string() : d.currencyType;
+    // The currency columns are not escaped (the restore anchors on them):
+    // a ';' in a bank-supplied card name would shift every later column.
+    std::string currency = d.currencyType;
+    std::replace(currency.begin(), currency.end(), ';', ',');
+    const std::string symbol = BaseTransaction::isFiatCurrency(currency) ? std::string() : currency;
 
     return std::string(dateBuf) + ";" + timeBuf + ";" + SheetSerde::escapeField(encodeLineBreaks(walletName)) + ";" +
            kind + ";" + SheetSerde::escapeField(encodeLineBreaks(txKind)) + ";" +
-           SheetSerde::formatDecimalSigned(static_cast<double>(d.amount)) + ";" + d.currencyType + ";" +
+           SheetSerde::formatDecimalSigned(static_cast<double>(d.amount)) + ";" + currency + ";" +
            symbol + ";" + SheetSerde::escapeField(encodeLineBreaks(d.description)) + ";" + formatExact(delta.balance) + ";" +
            formatExact(delta.bonus) + ";" + formatExact(delta.spent);
 }

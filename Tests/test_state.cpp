@@ -401,6 +401,26 @@ void testCdcSellBalances() {
 
 void testOwnExportRestore() {
     DataHolder::GetInstance().resetForTests();
+    SECTION("own export: a ';' in a card currency does not shift the columns");
+    {
+        std::vector<std::string> data{
+                CDC_HEADER,
+                "2024-04-01 12:00:00,Supermarket,\"MasterCard; Debit\",10.00,EUR,-10.00,EUR,-10.00,-11.00,0,"};
+        TransactionParser parser(data);
+        parser.parseFromCsv(Mode::Card);
+        TransactionManager tm;
+        tm.setTransactions(parser.getTransactions(), Mode::Card);
+        tm.processTransactions();
+        BalanceSheet empty;
+        const std::string file = CsvExport::buildCsvFile(tm, empty, SheetSerde::todayWallClock());
+        TransactionManager restored;
+        std::string section;
+        CHECK(restored.restoreOwnExport(fileLines(file), section) == 1);
+        CHECK(restored.getFailedLines() == 0);
+        CHECK(restored.getCardTransactions().size() == 1 &&
+              restored.getCardTransactions()[0].getTransactionData().description == "Supermarket");
+    }
+
     SECTION("own export: rows parse back with escaped text and empty fields");
     {
         CsvExport::Row row;
@@ -1125,6 +1145,7 @@ void testTradeRepublicStatement() {
         CHECK(qty("quantity", "1,000") == 1000.0);
         CHECK(qty("quantity", "1.000") == 1.0);
         CHECK(qty("quantity", "8.181966") == 8.181966); // the real statement's format
+        CHECK(qty("Menge", "1.234.5") == -1.0);         // no reading: refused, not 1.234
         // A quantity both separators read keeps the other reading for the
         // unit-price cross-check; an unambiguous one has none.
         CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 1.000", t));

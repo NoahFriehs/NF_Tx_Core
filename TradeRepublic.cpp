@@ -325,7 +325,11 @@ bool parseTrade(const std::string &description, Trade &out) {
             if (c == mark) plain += '.';
             else if (c != ',' && c != '.') plain += c;
         }
-        return std::stod(plain);
+        // The whole text or nothing: "1.234.5" must not read as 1.234.
+        size_t used = 0;
+        const double v = std::stod(plain, &used);
+        if (used != plain.size()) throw std::invalid_argument("not a number: " + plain);
+        return v;
     };
     try {
         out.quantity = read(decimal);
