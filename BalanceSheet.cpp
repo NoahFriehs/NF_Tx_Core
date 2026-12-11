@@ -377,6 +377,31 @@ bool BalanceSheet::parseForeignTaxLine(const std::string &line, std::string &out
     return true;
 }
 
+bool BalanceSheet::parseTaxPriceLine(const std::string &line, std::string &outId, TaxPrice &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 6 || f[0] != "TP") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    if (f[2] != "PX" && f[2] != "FX") return false;
+    if (!validTicker(f[3])) return false;
+    int y, m, d;
+    if (!SheetSerde::parseDate(f[4], y, m, d)) return false;
+    double eur = 0.0;
+    // A 0 would be the very "no price" this line exists to replace.
+    if (!SheetSerde::parseDecimal(f[5], eur) || !(eur > 0.0)) return false;
+    out = TaxPrice();
+    out.id = outId;
+    out.kind = f[2];
+    out.symbol = f[3];
+    out.day = f[4];
+    out.eur = eur;
+    return true;
+}
+
+std::string BalanceSheet::taxPriceLine(const TaxPrice &t) {
+    return "TP;" + t.id + ";" + t.kind + ";" + t.symbol + ";" + t.day + ";" + SheetSerde::formatDecimal(t.eur);
+}
+
 bool BalanceSheet::parseTaxOptionLine(const std::string &line, std::string &outId, TaxOption &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 3 || f[0] != "TO") return false;
@@ -743,6 +768,19 @@ bool BalanceSheet::setLine(const std::string &line) {
         else fundSplits_.push_back(s);
         return true;
     }
+    if (kind == "TP") {
+        std::string id;
+        TaxPrice t;
+        if (!parseTaxPriceLine(line, id, t)) {
+            FileLog::w("BalanceSheet", "setLine rejected a tax price line");
+            return false;
+        }
+        auto it = std::find_if(taxPrices_.begin(), taxPrices_.end(),
+                               [&](const TaxPrice &x) { return x.id == id; });
+        if (it != taxPrices_.end()) *it = t;
+        else taxPrices_.push_back(t);
+        return true;
+    }
     if (kind == "QW") {
         std::string id;
         ForeignTax t;
@@ -875,6 +913,14 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const FundSplit &x) { return x.id == sid; });
         if (it == fundSplits_.end()) return false;
         fundSplits_.erase(it);
+        return true;
+    }
+    if (kindId.size() > 2 && kindId.compare(0, 2, "TP") == 0) {
+        const std::string pid = kindId.substr(2);
+        auto it = std::find_if(taxPrices_.begin(), taxPrices_.end(),
+                               [&](const TaxPrice &x) { return x.id == pid; });
+        if (it == taxPrices_.end()) return false;
+        taxPrices_.erase(it);
         return true;
     }
     if (kindId.size() > 2 && kindId.compare(0, 2, "QW") == 0) {
@@ -1092,6 +1138,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &d: deemed_) lines.push_back(deemedLine(d));
     } else if (kind == "QW") {
         for (const auto &t: foreignTax_) lines.push_back(foreignTaxLine(t));
+    } else if (kind == "TP") {
+        for (const auto &t: taxPrices_) lines.push_back(taxPriceLine(t));
     } else if (kind == "TO") {
         for (const auto &t: taxOptions_) lines.push_back(taxOptionLine(t));
     } else if (kind == "FS") {
@@ -1151,6 +1199,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
     for (const auto &t: foreignTax_) {
         if (!text.empty()) text += '\n';
         text += foreignTaxLine(t);
+    }
+    for (const auto &t: taxPrices_) {
+        if (!text.empty()) text += '\n';
+        text += taxPriceLine(t);
     }
     for (const auto &t: taxOptions_) {
         if (!text.empty()) text += '\n';
@@ -1212,6 +1264,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::vector<WatchItem> nextWatchlist;
     std::vector<DeemedDistribution> nextDeemed;
     std::vector<ForeignTax> nextForeignTax;
+    std::vector<TaxPrice> nextTaxPrices;
     std::vector<TaxOption> nextTaxOptions;
     std::vector<FundSplit> nextFundSplits;
     std::vector<std::pair<std::string, std::string>> nextProfiles;
@@ -1316,6 +1369,16 @@ size_t BalanceSheet::parse(const std::string &text) {
                     FileLog::e("BalanceSheet",
                                "Sheet section line rejected on load (skipped): " + line);
                 }
+            } else if (kind == "TP") {
+                std::string id;
+                TaxPrice t;
+                if (parseTaxPriceLine(line, id, t)) {
+                    nextTaxPrices.push_back(t);
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
             } else if (kind == "TO") {
                 std::string id;
                 TaxOption t;
@@ -1397,6 +1460,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     watchlist_ = std::move(nextWatchlist);
     deemed_ = std::move(nextDeemed);
     foreignTax_ = std::move(nextForeignTax);
+    taxPrices_ = std::move(nextTaxPrices);
     taxOptions_ = std::move(nextTaxOptions);
     fundSplits_ = std::move(nextFundSplits);
     mappedProfiles_ = std::move(nextProfiles);

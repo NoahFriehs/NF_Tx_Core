@@ -44,6 +44,7 @@ void testDataHolderInstances();
 void testNetWorthSnapshot();
 void testRetiredStockLines();
 void testDeemedLines();
+void testTaxPriceLines();
 void testPriceCache();
 void testPriceHierarchyReorder();
 void testXmlSerialization();
@@ -141,6 +142,7 @@ int main() {
     testNetWorthSnapshot();
     testRetiredStockLines();
     testDeemedLines();
+    testTaxPriceLines();
     testPriceCache();
     testPriceHierarchyReorder();
     testXmlSerialization();

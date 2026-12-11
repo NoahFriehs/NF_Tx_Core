@@ -635,6 +635,40 @@ void testDeemedLines() {
     }
 }
 
+void testTaxPriceLines() {
+    std::tm asof{};
+    asof.tm_year = 2026 - 1900;
+    asof.tm_mon = 0;
+    asof.tm_mday = 15;
+
+    SECTION("tax prices: serde (the TP line) + validation");
+    {
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("TP;PX-BTC-2021-05-01;PX;BTC;2021-05-01;48000.5"));
+        CHECK(sheet.setLine("TP;FX-USD-2022-01-03;FX;USD;2022-01-03;0.88"));
+        CHECK(!sheet.setLine("TP;b1;PX;BTC;2021-05-01;0"));            // 0 = the missing price itself
+        CHECK(!sheet.setLine("TP;b2;PX;BTC;2021-05-01;-1"));
+        CHECK(!sheet.setLine("TP;b3;XX;BTC;2021-05-01;1"));            // PX or FX only
+        CHECK(!sheet.setLine("TP;b4;PX;BTC;2021-13-01;1"));
+        CHECK(!sheet.setLine("TP;b5;PX;;2021-05-01;1"));
+        CHECK(!sheet.setLine("TP;b6;PX;BTC;2021-05-01"));
+        CHECK(!sheet.setLine("TP;b.7;PX;BTC;2021-05-01;1"));           // id: letters, digits, '-'
+        CHECK(sheet.setLine("TP;PX-BTC-2021-05-01;PX;BTC;2021-05-01;47000"));   // upsert
+        const std::vector<std::string> want{"TP;PX-BTC-2021-05-01;PX;BTC;2021-05-01;47000",
+                                            "TP;FX-USD-2022-01-03;FX;USD;2022-01-03;0.88"};
+        CHECK(sheet.listLines("TP", asof) == want);
+        BalanceSheet loaded;
+        CHECK(loaded.parse(sheet.serialize(asof)) == 0);
+        CHECK(loaded.getTaxPrices().size() == 2 && loaded.getTaxPrices()[0].eur == 47000.0);
+        CHECK(loaded.getTaxPrices()[1].kind == "FX" && loaded.getTaxPrices()[1].day == "2022-01-03");
+        CHECK(sheet.deleteEntry("TPFX-USD-2022-01-03"));
+        CHECK(!sheet.deleteEntry("TPFX-USD-2022-01-03"));
+        CHECK(sheet.getTaxPrices().size() == 1);
+        // A manual line ("T") is not taken for a tax price, nor the reverse.
+        CHECK(!sheet.deleteEntry("TPX-BTC-2021-05-01"));
+    }
+}
+
 void testRetiredStockLines() {
     std::tm asof{};
     asof.tm_year = 2026 - 1900;

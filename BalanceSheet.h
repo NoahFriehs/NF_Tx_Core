@@ -144,6 +144,17 @@ struct ForeignTax {
     double eur = 0;
 };
 
+//! A price the user entered for a tax figure the price history cannot
+//! answer (kind "TP"): EUR per unit of a coin ("PX") or a currency ("FX")
+//! on one day. The app uses it only where the history has no price.
+struct TaxPrice {
+    std::string id;
+    std::string kind;     // "PX" or "FX"
+    std::string symbol;
+    std::string day;      // YYYY-MM-DD
+    double eur = 0;
+};
+
 //! A tax option chosen for a year (kind "TO"): its line's presence turns
 //! it on. Only 2022 has one - Neu crypto sold 1.1.-28.2.2022 taxed at
 //! 27.5 % instead of as speculation income (§ 124b Z 384 lit. c EStG).
@@ -344,6 +355,7 @@ public:
     const std::vector<DeemedDistribution> &getDeemed() const { return deemed_; }
     const std::vector<ForeignTax> &getForeignTax() const { return foreignTax_; }
     const std::vector<TaxOption> &getTaxOptions() const { return taxOptions_; }
+    const std::vector<TaxPrice> &getTaxPrices() const { return taxPrices_; }
     const std::vector<FundSplit> &getFundSplits() const { return fundSplits_; }
 
     //! The budget collection (active; input order).
@@ -481,7 +493,7 @@ public:
     //! The watchlist line (kind "W"):
     //!   W;<id>;<symbol>;<added YYYY-MM-DD>
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S", "T", "CM", "BG", "W", "DD", "QW", "TO", "FS" and "MP" (a mapping
+    //! "L", "A", "G", "AL", "S", "T", "CM", "BG", "W", "DD", "QW", "TO", "TP", "FS" and "MP" (a mapping
     //! profile, MappedCsv::toLine) ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
@@ -569,6 +581,9 @@ private:
     //! "QW;<id>;<year>;<eur>" - year 1900..2100, eur >= 0.
     static bool parseForeignTaxLine(const std::string &line, std::string &outId, ForeignTax &out);
     static std::string foreignTaxLine(const ForeignTax &t);
+    //! "TP;<id>;<PX|FX>;<symbol>;<YYYY-MM-DD>;<eur>" - a ticker symbol, eur > 0.
+    static bool parseTaxPriceLine(const std::string &line, std::string &outId, TaxPrice &out);
+    static std::string taxPriceLine(const TaxPrice &t);
     //! "TO;<id>;<year>" - year 1900..2100.
     static bool parseTaxOptionLine(const std::string &line, std::string &outId, TaxOption &out);
     static std::string taxOptionLine(const TaxOption &t);
@@ -600,6 +615,7 @@ private:
     std::vector<DeemedDistribution> deemed_;
     std::vector<ForeignTax> foreignTax_;
     std::vector<TaxOption> taxOptions_;
+    std::vector<TaxPrice> taxPrices_;
     std::vector<FundSplit> fundSplits_;
     //! The user's mapping profiles (kind "MP"), stored as their normalized
     //! lines (MappedCsv::toLine), id -> line in stored order.
