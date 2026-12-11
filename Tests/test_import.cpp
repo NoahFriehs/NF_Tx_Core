@@ -564,6 +564,19 @@ void testKrakenCashIsKrakensOwn() {
     checkLedgersSurviveLoad(loaded, "kraken-own-cash");
 }
 
+// The outside wallet mirrors what left the inner wallets: a transfer out
+// (negative amount) credits it. Outside wallets stay out of every total.
+void testOutsideWalletDirection() {
+    SECTION("outside wallet: a transfer out credits the outside wallet");
+    auto tm = buildTmFromCdcLines({
+            CDC_HEADER,
+            "2024-02-01 10:00:00,x,ETH,1,,,EUR,3000,3000,crypto_purchase,",
+            "2024-02-02 10:00:00,x,ETH,-0.25,,,EUR,750,750,crypto_transfer,",
+    });
+    CHECK_NEAR(static_cast<double>(tm->getWallets().at("ETH").getBalance()), 0.75, 1e-12);
+    CHECK_NEAR(static_cast<double>(tm->getOutWallets().at("ETH").getBalance()), 0.25, 1e-12);
+}
+
 // Kraken's file order must not decide which buy the sale cash pays.
 void testKrakenCashFileOrder() {
     SECTION("kraken: a buy listed before the sale that funded it still draws its cash");
