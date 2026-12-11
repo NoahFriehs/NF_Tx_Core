@@ -396,6 +396,21 @@ void testDetectMode() {
                       "2023-05-10 08:00:00,Card purchase,EUR,-5,,,EUR,-5,-5.4,0,"}) == Mode::Card);
     CHECK(detectMode({CDC_HEADER,
                       cdcLine("2023-05-10 08:00:00", "BTC", "2.5", "100", "crypto_purchase")}) == Mode::CDC);
+    // A quoted comma in the description shifts the fields: the kind is
+    // counted from the END of the row.
+    CHECK(detectMode({CDC_HEADER,
+                      "2023-04-01 12:34:56,\"Buy, then sell\",EUR,-5,,,EUR,-5,-5.4,0,"}) == Mode::Card);
+    // A header detection accepts (an extra trailing column) is also stripped
+    // by the parser, not read as the first failed line.
+    {
+        const std::vector<std::string> lines = {std::string(CDC_HEADER) + ",Note",
+                                                cdcLine("2023-05-10 08:00:00", "BTC", "2.5", "100", "crypto_purchase")};
+        CHECK(detectMode(lines) == Mode::CDC);
+        TransactionParser parser(lines);
+        parser.parseFromCsv(Mode::CDC);
+        CHECK(parser.getTransactions().size() == 1);
+        CHECK(parser.getFailedLines() == 0);
+    }
     // Header only: the crypto default.
     CHECK(detectMode({CDC_HEADER}) == Mode::CDC);
     // Undecided: empty, blank, unknown header.

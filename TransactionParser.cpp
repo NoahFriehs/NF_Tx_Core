@@ -33,6 +33,17 @@ std::string cleanCsvLine(std::string line) {
     if (line.rfind(bom, 0) == 0) line.erase(0, bom.size());
     return line;
 }
+// The shared Crypto.com app / card export header and Kraken's trades header.
+constexpr const char *kCdcHeader = "Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,To Amount,Native Currency,Native Amount,Native Amount (in USD),Transaction Kind,Transaction Hash";
+constexpr const char *kKrakenTradesHeader = R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw";
+
+// One header test for detection and the parsers' header strip: a header
+// detection accepts (an export with an extra column) must also be stripped,
+// or it becomes the file's first failed line.
+bool hasHeader(const std::string &line, const char *header) {
+    return cleanCsvLine(line).find(header) != std::string::npos;
+}
+
 // Second-to-last column of a CDC row (the last is the hash): counting
 // from the end stays right when a quoted description holds commas.
 bool looksLikeCardRow(const std::string &line) {
@@ -89,15 +100,12 @@ int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     if (TrStatement::looksLikeStatement(lines) || TrStatement::looksLikeCsv(lines)) return Mode::TradeRepublic;
     if (FlatexNote::looksLikeNote(lines)) return Mode::Flatex;
     if (header.find("Date (UTC)") != std::string::npos) return BlockPit;
-    if (header.find(R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw")
-        != std::string::npos) return Kraken;
+    if (hasHeader(header, kKrakenTradesHeader)) return Kraken;
     if (BaseTransaction::KrakenLedgerColumns ledger; BaseTransaction::KrakenLedgerColumns::fromHeader(header, ledger))
         return Kraken;
     BaseTransaction::CurveColumns curve;
     if (BaseTransaction::CurveColumns::fromHeader(header, curve)) return CurveCard;
-    if (header.find("Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,"
-                    "To Amount,Native Currency,Native Amount,Native Amount (in USD),"
-                    "Transaction Kind,Transaction Hash") != std::string::npos) {
+    if (hasHeader(header, kCdcHeader)) {
         for (size_t i = 1; i < lines.size(); ++i) {
             if (isBlank(lines[i])) continue;
             return looksLikeCardRow(cleanCsvLine(lines[i])) ? Card : CDC;
@@ -152,9 +160,7 @@ std::vector<BaseTransaction> &TransactionParser::getTransactions() {
 
 void TransactionParser::parseCDC() {
 
-    if ("Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,To Amount,Native Currency,Native Amount,Native Amount (in USD),Transaction Kind,Transaction Hash" ==
-        cleanCsvLine(data[0]))
-        data.erase(data.begin());   // remove header row, if needed
+    if (hasHeader(data[0], kCdcHeader)) data.erase(data.begin());   // remove header row, if needed
 
     size_t unconverted = 0;
     for (size_t row = 0; row < data.size(); ++row) {
@@ -195,9 +201,7 @@ void TransactionParser::parseCDC() {
 
 void TransactionParser::parseCard() {
 
-    if ("Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,To Amount,Native Currency,Native Amount,Native Amount (in USD),Transaction Kind,Transaction Hash" ==
-        cleanCsvLine(data[0]))
-        data.erase(data.begin());   // remove header row, if needed
+    if (hasHeader(data[0], kCdcHeader)) data.erase(data.begin());   // remove header row, if needed
 
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
@@ -271,9 +275,7 @@ void TransactionParser::parseCurveCard() {
 
 void TransactionParser::parseKraken() {
 
-    if (R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw" ==
-        cleanCsvLine(data[0]))
-        data.erase(data.begin());   // remove header row, if needed
+    if (hasHeader(data[0], kKrakenTradesHeader)) data.erase(data.begin());   // remove header row, if needed
     else if (BaseTransaction::KrakenLedgerColumns columns;
              !data.empty() && BaseTransaction::KrakenLedgerColumns::fromHeader(cleanCsvLine(data[0]), columns)) {
         data.erase(data.begin());
