@@ -189,10 +189,6 @@ bool BaseTransaction::CurveColumns::fromHeader(const std::string &header, CurveC
     return true;
 }
 
-void BaseTransaction::parseCurve(const std::string &txString) {
-    parseCurve(txString, CurveColumns());
-}
-
 void BaseTransaction::parseCurve(const std::string &txString, const CurveColumns &cols) {
     source = RowSourceTag::kCurve;
     auto tx = splitCsvLine(txString, ',');

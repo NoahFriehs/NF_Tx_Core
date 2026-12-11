@@ -482,6 +482,11 @@ void testSpending() {
     CHECK(Spending::displayMerchant("Interspar dankt 1234567") == "Interspar dankt");
     CHECK(Spending::displayMerchant("Ebay O*1-1234567-8") == "Ebay O");
     CHECK(Spending::displayMerchant("Example Foods At Example_foods_") == "Example Foods At Example_foods_");
+    // An override is written with the shown label: it must key like the raw text.
+    for (const char *raw: {"Crv*PAYPAL *Spotify AB 1111111111", "Spotify P4X7Q1Z8", "Interspar dankt 1234567",
+                           "Ebay O*1-1234567-8", "CRV*AMZN Mktp DE*A1B2C3D4", "PAYPAL *NETFLIX 1111111111",
+                           "BILLA #1234", "crv*billa 0815 wien"})
+        CHECK(Spending::merchantKey(Spending::displayMerchant(raw)) == Spending::merchantKey(raw));
     CHECK(Spending::displayMerchant("Sp Sample Foods Gmbh") == "Sample Foods Gmbh");
     CHECK(Spending::merchantKey("Spotify P4X7Q1Z8") == Spending::merchantKey("Spotify P9K2M5R3"));
     CHECK(Spending::categorize("Sp Fitnessland", "") == SpendCategory::Health);

@@ -40,9 +40,6 @@ public:
     //! Parse one Curve card export row laid out as [columns]
     void parseCurve(const std::string &txString, const CurveColumns &columns);
 
-    //! Parse one Curve row in the 11-column default layout
-    void parseCurve(const std::string &txString);
-
     void parseKraken(const std::string &txString);
 
     //! The column positions of a Kraken ledger export (with or without "wallet").
