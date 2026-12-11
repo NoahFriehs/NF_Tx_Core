@@ -333,6 +333,15 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         const std::string coin = TrStatement::cryptoSymbolOf(t.isin);
         boughtHere.insert(coin.empty() ? t.isin : coin);
     }
+    // A unit price per asset from its unambiguous trades: the yardstick for
+    // a quantity both separators can read ("1.000").
+    std::map<std::string, double> unitPrice;
+    for (const auto &row: rows) {
+        TrStatement::Trade t;
+        if (row.hasTrade || row.type != "Handel" || !TrStatement::parseTrade(row.description, t)) continue;
+        const double value = row.value >= 0 ? row.value : std::fabs(row.amount);
+        if (t.altQuantity == 0 && value > 0) unitPrice.emplace(t.isin, value / t.quantity);
+    }
     const std::string kOpeningKind = "Trade Republic Opening balance";
     int openingId = -1;
     for (const auto &row: rows) {
@@ -387,6 +396,13 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
             continue;
         }
         const double value = row.value >= 0 ? row.value : std::fabs(row.amount);
+        if (const auto ref = unitPrice.find(trade.isin);
+                ref != unitPrice.end() && TrStatement::preferAlternate(trade, value, ref->second)) {
+            FileLog::w("TransactionManager", "Trade Republic quantity read the other way (unit price " +
+                                             std::to_string(value / trade.quantity) + " vs " +
+                                             std::to_string(ref->second) + "): " + row.description.substr(0, 120));
+            trade.quantity = trade.altQuantity;
+        }
         // A coin books into its coin wallet, a security into a wallet of its
         // ISIN: every trade keeps its own date (the charts and returns read
         // the per-day quantity from the wallet ledger).

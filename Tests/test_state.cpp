@@ -1088,6 +1088,26 @@ void testTradeRepublicStatement() {
         CHECK(qty("quantity", "1,000") == 1000.0);
         CHECK(qty("quantity", "1.000") == 1.0);
         CHECK(qty("quantity", "8.181966") == 8.181966); // the real statement's format
+        // A quantity both separators read keeps the other reading for the
+        // unit-price cross-check; an unambiguous one has none.
+        CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 1.000", t));
+        CHECK(t.quantity == 1000.0 && t.altQuantity == 1.0);
+        CHECK(TrStatement::parseTrade("Buy trade IE00B4L5Y983 iShares Core MSCI World, quantity: 1,000", t));
+        CHECK(t.quantity == 1000.0 && t.altQuantity == 1.0);
+        CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 1,000", t));
+        CHECK(t.quantity == 1.0 && t.altQuantity == 1000.0);
+        CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 0,250", t));
+        CHECK(t.altQuantity == 0);
+        CHECK(TrStatement::parseTrade("Buy trade IE00B4L5Y983 iShares Core MSCI World, quantity: 8.181966", t));
+        CHECK(t.altQuantity == 0);
+        CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 1.000.000", t));
+        CHECK(t.altQuantity == 0);
+        // 100 EUR for "1.000" read as 1000 = 0.10 a share, the fund's other
+        // trade says ~100: the other reading (1 share) fits.
+        CHECK(TrStatement::parseTrade("Kauf IE00B4L5Y983 iShares Core MSCI World, Menge: 1.000", t));
+        CHECK(TrStatement::preferAlternate(t, 100.0, 98.0));
+        CHECK(!TrStatement::preferAlternate(t, 100000.0, 98.0));   // 1000 shares at 100 fit
+        CHECK(!TrStatement::preferAlternate(t, 100.0, 0.0));       // no yardstick: the label decides
         CHECK(qty("quantity", "0,5") == 0.5);           // not a 3-digit group: a decimal comma
         CHECK(qty("quantity", "12") == 12.0);
         CHECK(TrStatement::mentionsIsin("Saveback IE00B4L5Y983 iShares Core MSCI World"));

@@ -29,6 +29,9 @@ struct Trade {
     std::string isin;
     std::string name;
     double quantity = 0;
+    //! The other separator's reading of a quantity both readings fit
+    //! ("1.000", "1,000"); 0 when the text is unambiguous.
+    double altQuantity = 0;
 };
 
 struct Row {
@@ -77,6 +80,12 @@ Statement parseStatement(const std::vector<std::string> &lines);
 
 //! A buy / savings-plan / sell description with an ISIN and a quantity.
 bool parseTrade(const std::string &description, Trade &out);
+
+//! True when [t]'s other reading fits better: the label's reading puts its
+//! unit price ([value] / quantity) 100x or more off [referenceUnit] - the
+//! unit price of another trade of the asset - and the other reading is
+//! within 10x of it.
+bool preferAlternate(const Trade &t, double value, double referenceUnit);
 
 //! The coin of a Trade Republic crypto ISIN ("XF000BTC0017" -> "BTC"),
 //! "" for a security.

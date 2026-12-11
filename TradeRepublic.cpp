@@ -299,6 +299,7 @@ bool parseTrade(const std::string &description, Trade &out) {
     const char group = german ? '.' : ',';
     const size_t comma = q.rfind(','), dot = q.rfind('.');
     char decimal = 0;
+    char other = 0;   // the decimal mark of the other reading, when it fits too
     if (comma != std::string::npos && dot != std::string::npos) {
         decimal = comma > dot ? ',' : '.';
     } else if (comma != std::string::npos || dot != std::string::npos) {
@@ -310,19 +311,36 @@ bool parseTrade(const std::string &description, Trade &out) {
             groups = at > 0 && end - at - 1 == 3;
         }
         decimal = groups ? 0 : only;
+        const size_t at = q.find(only);
+        if (at > 0 && q[0] != '0' && q.find(only, at + 1) == std::string::npos && q.size() - at - 1 == 3)
+            other = groups ? only : 0;
+        else
+            other = decimal;
+    } else {
+        other = decimal;
     }
-    std::string plain;
-    for (char c: q) {
-        if (c == decimal) plain += '.';
-        else if (c != ',' && c != '.') plain += c;
-    }
-    q = plain;
+    auto read = [&q](char mark) {
+        std::string plain;
+        for (char c: q) {
+            if (c == mark) plain += '.';
+            else if (c != ',' && c != '.') plain += c;
+        }
+        return std::stod(plain);
+    };
     try {
-        out.quantity = std::stod(q);
+        out.quantity = read(decimal);
+        out.altQuantity = other != decimal ? read(other) : 0;
     } catch (...) {
         return false;
     }
     return out.quantity > 0;
+}
+
+bool preferAlternate(const Trade &t, double value, double referenceUnit) {
+    if (t.altQuantity <= 0 || t.quantity <= 0 || value <= 0 || referenceUnit <= 0) return false;
+    const double off = std::fabs(std::log10(value / t.quantity / referenceUnit));
+    const double altOff = std::fabs(std::log10(value / t.altQuantity / referenceUnit));
+    return off >= 2 && altOff < 1;
 }
 
 bool mentionsIsin(const std::string &description) {
