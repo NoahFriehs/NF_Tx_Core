@@ -464,10 +464,6 @@ inline size_t minTransactionSize(TxRecordLayout layout) {
 // worst case (no transactions) is what keeps it safe.
 inline constexpr size_t kMinWalletSize = 4 /*id*/ + 32 /*4xf64*/ + 1 /*flags*/ + 4 + 4 /*2 string lens*/ + 4 /*tx count*/;
 
-inline bool readTransactionBody(Reader &r, TransactionData &t) {
-    return readTransaction(r, t, txLayoutOf(kVersionCurrent));
-}
-
 inline bool readWalletBody(Reader &r, WalletStruct &w, TxRecordLayout layout) {
     int32_t id = 0;
     double balance = 0, nativeBalance = 0, bonusBalance = 0, moneySpent = 0;
