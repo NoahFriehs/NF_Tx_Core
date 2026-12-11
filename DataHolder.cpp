@@ -136,6 +136,23 @@ void DataHolder::syncManual() {
     syncManualLocked();
 }
 
+void DataHolder::syncManualIfStale() {
+    std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
+    if (!transactionManager) return;
+    std::multiset<std::string> expected;
+    for (const auto &t: sheet_.getManualTxs()) expected.insert(std::string(kManualHashPrefix) + t.id);
+    std::multiset<std::string> present;
+    const std::string prefix = kManualHashPrefix;
+    for (const auto *bucket: {&transactionManager->getTransactions(), &transactionManager->getCardTransactions()}) {
+        for (const auto &tx: *bucket) {
+            const std::string &hash = tx.getTransactionHash();
+            if (hash.compare(0, prefix.size(), prefix) == 0) present.insert(hash);
+        }
+    }
+    if (present == expected) return;
+    syncManualLocked();
+}
+
 void DataHolder::syncManualLocked() {
     if (!transactionManager) return;
     TransactionManager &tm = *transactionManager;

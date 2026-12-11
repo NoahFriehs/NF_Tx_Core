@@ -159,6 +159,13 @@ public:
     //! from the manual rows alone (a manual-only user).
     void syncManual();
 
+    //! [syncManual] only when the ledger's manual rows no longer match the
+    //! sheet's entries (a restore replaced the ledger). The valuation entry
+    //! point runs on every post: an unconditional re-mirror renumbers the
+    //! manual rows each time, and a screen holding a row's id loses it.
+    //! Entry edits keep calling [syncManual] (same ids, new content).
+    void syncManualIfStale();
+
     //! Loads [text] (an export's balance-sheet section) into the sheet when
     //! the sheet is empty. A sheet that already holds entries wins: a
     //! fast-start re-parse of the restore file must not undo the user's

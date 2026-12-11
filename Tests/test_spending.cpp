@@ -774,6 +774,22 @@ void testManualEntry() {
         CHECK_NEAR(liveWallet("BTC").getBalance(), 2.0, 1e-12);
         CHECK_NEAR(liveWallet("BTC").getMoneySpent(), 190.0, 1e-12);
 
+        // A post (the valuation entry point) keeps the row and its id: a
+        // screen holding the id must still find it.
+        auto manualId = [&] {
+            for (const auto &tx: tm->getTransactions()) {
+                if (tx.getTransactionHash() == "manual:m1") return tx.getTransactionId();
+            }
+            return -1;
+        };
+        const int idBefore = manualId();
+        calculateBalances();
+        calculateBalances();
+        CHECK(idBefore >= 0);
+        CHECK(manualId() == idBefore);
+        CHECK(getTransactionsAsStrings().size() == preTx + 1);
+        CHECK_NEAR(liveWallet("BTC").getBalance(), 2.0, 1e-12);
+
         // Every crypto kind on ETH (pre: 2 ETH, 200 EUR).
         CHECK(sheetSet("T;m2;2023-06-02T12:00:00;TRANSFER_OUT;ETH;0.5;100;-"));
         CHECK(sheetSet("T;m3;2023-06-03T12:00:00;REWARD;ETH;0.1;20;-"));
