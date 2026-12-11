@@ -37,7 +37,7 @@ struct Note {
 bool looksLikeNote(const std::vector<std::string> &lines);
 
 //! The note, or nullopt with the reason in [error]: a missing field, a
-//! currency other than EUR, or figures that do not add up (quantity x price
+//! currency other than EUR, a second order in the file, or figures that do not add up (quantity x price
 //! = value, value -/+ fees and tax = the total) - a layout the parser
 //! misreads must not book a wrong position.
 std::optional<Note> parse(const std::vector<std::string> &lines, std::string *error = nullptr);

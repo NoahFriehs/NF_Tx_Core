@@ -70,6 +70,17 @@ std::optional<Note> parse(const std::vector<std::string> &lines, std::string *er
 
     if (!std::regex_search(text, m, std::regex(R"(Auftragsnummer\s+(\S+))"))) return fail("no order number");
     n.order = m[1];
+    // The fields are read by their first label, so a second order in the
+    // same file would be dropped without a trace: refuse the file instead.
+    const std::regex position(R"(Nr\.\s*(\S+)\s+(Kauf|Verkauf)\s)");
+    const std::regex orderNo(R"(Auftragsnummer\s+(\S+))");
+    for (const auto *re: {&position, &orderNo}) {
+        std::string first;
+        for (std::sregex_iterator it(text.begin(), text.end(), *re), end; it != end; ++it) {
+            if (first.empty()) first = (*it)[1];
+            else if ((*it)[1] != first) return fail("more than one order in the file");
+        }
+    }
 
     if (!std::regex_search(text, m, std::regex(R"(Handelstag\s+(\d{2})\.(\d{2})\.(\d{4}))")))
         return fail("no trade day");

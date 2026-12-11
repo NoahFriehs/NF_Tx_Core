@@ -78,6 +78,17 @@ void testFlatexNotes() {
         CHECK(!FlatexNote::parse(edited(lines, "Auftragsnummer", "Auftrag"), &why));
         CHECK(why == "no order number");
         CHECK(!FlatexNote::parse(edited(lines, "(IE00B4L5Y983/A0RPWH)", "(A0RPWH)"), &why));
+        // A second order in one file is refused, not half-imported.
+        auto two = lines;
+        for (const auto &l: lines) {
+            if (l.find("Nr. ") != std::string::npos && l.find("Kauf") != std::string::npos) {
+                std::string other = l;
+                other.replace(other.find("Nr. ") + 4, 1, "9");
+                two.push_back(other);
+            }
+        }
+        CHECK(!FlatexNote::parse(two, &why));
+        CHECK(why == "more than one order in the file");
         // A buy with a positive total is no buy.
         CHECK(!FlatexNote::parse(edited(lines, "Endbetrag: -86.321,29", "Endbetrag: 86.321,29")));
     }
