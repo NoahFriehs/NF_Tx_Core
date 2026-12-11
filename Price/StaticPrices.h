@@ -75,7 +75,7 @@ public:
         prices["FOMO"] = 0.003894;
         prices["FPS"] = 0.012;
         prices["FRBK"] = 0.022;
-        prices["FUN"] = 1.3e-05;
+        prices["FUN"] = 0.0023;   // FUNToken (CoinGecko funfair), not the 1e-05 namesake
         prices["FURY"] = 0.025;
         prices["GOAL"] = 0.000294;
         prices["GOATS"] = 1.6e-05;
