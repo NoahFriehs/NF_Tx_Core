@@ -29,7 +29,7 @@ public:
         prices["AIC"] = 0.015;
         prices["AIT"] = 0.018;
         prices["ALGO"] = 0.115713;
-        prices["AMZN"] = 0.085;
+        prices["AMZN"] = 231.9;   // one Amazon share (Bitpanda stocks, tokenized AMZN)
         prices["APP"] = 0.028;
         prices["ARTY"] = 0.022;
         prices["ATR"] = 0.012;
