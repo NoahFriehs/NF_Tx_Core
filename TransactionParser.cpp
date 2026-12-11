@@ -320,6 +320,68 @@ void TransactionParser::parseKraken() {
     hasData = false;
 }
 
+namespace {
+
+// One BlockPit field back into a line: quoted when it holds the delimiter
+// or a quote, so the parser splits it the same way again.
+std::string blockPitField(const std::string &f) {
+    if (f.find(';') == std::string::npos && f.find('"') == std::string::npos) return f;
+    std::string q = "\"";
+    for (char c: f) q += c == '"' ? std::string("\"\"") : std::string(1, c);
+    return q + "\"";
+}
+
+// A trade entered by hand as two rows: a Withdrawal of one asset and a
+// Deposit of another in the same second (EUR out, BTC in = a purchase;
+// LTC out, BCH in = a swap). Read as two transfers, the coin would arrive
+// from outside with no cost. Each such pair becomes one Trade line; only
+// a second holding exactly one withdrawal and one deposit counts, and a
+// token migration ("Merger Crypto") keeps its own legs.
+void mergeSameSecondTrades(std::vector<std::string> &lines) {
+    constexpr size_t kColumns = 13;
+    std::map<std::string, std::vector<size_t>> withdrawals, deposits;
+    std::vector<std::vector<std::string>> fields(lines.size());
+    for (size_t i = 0; i < lines.size(); ++i) {
+        fields[i] = splitCsvLine(cleanCsvLine(lines[i]), ';');
+        auto &f = fields[i];
+        if (f.size() < 7) continue;
+        f.resize(std::max(f.size(), kColumns));
+        if (f[9] == "Merger Crypto") continue;
+        if (f[2] == "Withdrawal" && !f[3].empty() && !f[4].empty()) withdrawals[f[0]].push_back(i);
+        if (f[2] == "Deposit" && !f[5].empty() && !f[6].empty()) deposits[f[0]].push_back(i);
+    }
+    std::vector<bool> drop(lines.size(), false);
+    size_t merged = 0;
+    for (const auto &[second, outs]: withdrawals) {
+        const auto ins = deposits.find(second);
+        if (outs.size() != 1 || ins == deposits.end() || ins->second.size() != 1) continue;
+        const auto &w = fields[outs[0]];
+        const auto &d = fields[ins->second[0]];
+        if (w[3] == d[5]) continue;   // the same coin: a move, paired by the tax
+        if (BaseTransaction::isFiatCurrency(w[3]) && BaseTransaction::isFiatCurrency(d[5])) continue;
+        if (!w[7].empty() && !d[7].empty()) continue;   // two fees: no single trade fee
+        const auto &fee = w[7].empty() ? d : w;
+        const std::vector<std::string> trade{
+                second, d[1], "Trade", w[3], w[4], d[5], d[6], fee[7], fee[8],
+                w[9].empty() ? d[9] : w[9], w[10].empty() ? d[10] : w[10], d[11], d[12]};
+        std::string line;
+        for (size_t c = 0; c < trade.size(); ++c) line += (c ? ";" : "") + blockPitField(trade[c]);
+        lines[outs[0]] = line;
+        drop[ins->second[0]] = true;
+        ++merged;
+    }
+    if (merged == 0) return;
+    std::vector<std::string> kept;
+    kept.reserve(lines.size() - merged);
+    for (size_t i = 0; i < lines.size(); ++i)
+        if (!drop[i]) kept.push_back(std::move(lines[i]));
+    lines = std::move(kept);
+    FileLog::i("TransactionParser", std::to_string(merged) +
+                                            " same-second withdrawal + deposit pair(s) read as one trade");
+}
+
+} // namespace
+
 void TransactionParser::parseBlockPit() {
     // BlockPit header detection
     constexpr const char *BLOCKPIT_HEADER = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;"
@@ -329,6 +391,7 @@ void TransactionParser::parseBlockPit() {
         cleanCsvLine(data[0]).find("Date (UTC)") != std::string::npos) {
         data.erase(data.begin());   // remove header row, if needed
     }
+    mergeSameSecondTrades(data);
 
     size_t unconverted = 0;
     for (size_t row = 0; row < data.size(); ++row) {

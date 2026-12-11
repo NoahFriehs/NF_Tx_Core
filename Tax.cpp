@@ -93,6 +93,8 @@ struct Event {
     bool moved = false;
     //! A stock split's new shares (never one side of a move).
     bool split = false;
+    //! Coins spent on a fee or lost: out of the lots, never one side of a move.
+    bool cost = false;
     //! Broker income as the statement shows it: net of the withheld KESt
     //! (the PDF) or gross with its own tax row (the transaction export).
     bool net = false;
@@ -342,6 +344,13 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 return {make(Kind::SwapOut, to, toAmount, 0, ""), make(Kind::SwapIn, coin, std::fabs(amount), 0, "")};
             }
             if (isFiat(coin)) return {};
+            if (amount < 0 && (d.transactionTypeString == "Fee" || d.transactionTypeString == "Lost")) {
+                // A network fee or a lost balance: the coins leave the lots
+                // at their cost, with no proceeds and no price needed.
+                Event x = make(Kind::TransferOut, coin, -amount, 0, "");
+                x.cost = true;
+                return {x};
+            }
             return skip(d.transactionTypeString.empty() ? "unknown" : d.transactionTypeString);
         default:
             if (isFiat(coin)) return {};
@@ -473,6 +482,11 @@ double grossOf(const Event &e, double eurValue, int year) {
 //! arrive (the network fee), for the two to be one move between own wallets.
 constexpr long long kMoveWindowMinutes = 48 * 60;
 constexpr double kMoveFeeShare = 0.02;
+//! A deposit this close to its withdrawal may lack more: a small transfer's
+//! network fee (0.00002 BTC on 0.0003 BTC). The save keeps no fee amount,
+//! so the rule cannot read the withdrawal's own fee.
+constexpr long long kQuickMoveMinutes = 15;
+constexpr double kQuickMoveFeeShare = 0.10;
 
 //! Pairs each withdrawal with the nearest-in-time deposit of the same coin
 //! that fits the window and the fee share: a move keeps the coins' lots
@@ -482,7 +496,7 @@ void pairMoves(std::vector<Event> &events) {
     std::vector<bool> taken(events.size(), false);
     for (size_t o = 0; o < events.size(); ++o) {
         Event &out = events[o];
-        if (out.kind != Kind::TransferOut || out.qty <= 0) continue;
+        if (out.kind != Kind::TransferOut || out.cost || out.qty <= 0) continue;
         size_t best = events.size();
         long long bestGap = 0;
         for (size_t i = 0; i < events.size(); ++i) {
@@ -490,7 +504,8 @@ void pairMoves(std::vector<Event> &events) {
             if (taken[i] || in.kind != Kind::TransferIn || in.split || in.coin != out.coin) continue;
             const long long gap = std::llabs(in.minute - out.minute);
             if (gap > kMoveWindowMinutes) continue;
-            if (in.qty > out.qty * (1 + 1e-9) || out.qty - in.qty > kMoveFeeShare * out.qty) continue;
+            const double feeShare = gap <= kQuickMoveMinutes ? kQuickMoveFeeShare : kMoveFeeShare;
+            if (in.qty > out.qty * (1 + 1e-9) || out.qty - in.qty > feeShare * out.qty) continue;
             if (best == events.size() || gap < bestGap) {
                 best = i;
                 bestGap = gap;

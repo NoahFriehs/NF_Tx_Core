@@ -440,10 +440,13 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
             }
 
             case crypto_transfer:
-            case stock_split: {
+            case stock_split:
+            case crypto_wallet_swap_credited:
+            case crypto_wallet_swap_debited: {
                 // Non-Taxable In (credited) / Non-Taxable Out (debited) — the
                 // sign in amount already encodes the direction. A split's new
-                // shares arrive the same way: balance up, nothing spent.
+                // shares arrive the same way: balance up, nothing spent; so
+                // do the legs of a token migration (no reward, no transfer).
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());

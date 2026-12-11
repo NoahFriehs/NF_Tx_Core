@@ -161,6 +161,138 @@ void testBlockPitStockSplit() {
     }
 }
 
+void testBlockPitTokenMigration() {
+    // Bitpanda's token migration: a withdrawal of the old coin and a deposit
+    // of the new one, both commented "Merger Crypto", in the same second.
+    const std::string buy = bpLine("01.06.2023 10:00:00", "Bitpanda", "Trade", "EUR", "100", "OBT", "18");
+    const std::string out = bpLine("27.02.2024 12:46:18", "Bitpanda Depot - Main", "Withdrawal", "OBT", "18", "", "",
+                                   "", "", "Merger Crypto", "cc8f");
+    const std::string in = bpLine("27.02.2024 12:46:18", "Bitpanda Depot - Main", "Deposit", "", "", "OOB", "90",
+                                  "", "", "Merger Crypto", "0c84");
+    const std::string sell = bpLine("01.03.2025 10:00:00", "Bitpanda", "Trade", "OOB", "90", "EUR", "150");
+
+    SECTION("BlockPit: a merger's legs are a wallet swap, not a deposit / withdrawal");
+    {
+        auto credit = parseBlockPit(in);
+        CHECK(credit.getTransactionType() == crypto_wallet_swap_credited);
+        CHECK(credit.getCurrencyType() == "OOB");
+        CHECK_NEAR(credit.getAmount(), 90.0, 1e-9);
+        auto debit = parseBlockPit(out);
+        CHECK(debit.getTransactionType() == crypto_wallet_swap_debited);
+        CHECK(debit.getCurrencyType() == "OBT");
+        CHECK_NEAR(debit.getAmount(), -18.0, 1e-9);
+        // Other comments stay transfers.
+        CHECK(parseBlockPit(bpLine("16.07.2025 14:33:57", "Bitpanda", "Deposit", "", "", "VSN", "1", "", "",
+                                   "Stake (In)"))
+                      .getTransactionType() == crypto_deposit);
+    }
+
+    SECTION("A merger moves the balance: no reward, nothing transferred");
+    {
+        auto tm = buildTmFromBlockPitLines({blockPitHeader(), buy, out, in});
+        const auto &wallets = tm->getWallets();
+        CHECK_NEAR(wallets.at("OOB").getBalance(), 90.0, 1e-9);
+        CHECK_NEAR(wallets.at("OOB").getBonusBalance(), 0.0, 1e-9);
+        if (wallets.count("OBT")) CHECK_NEAR(wallets.at("OBT").getBalance(), 0.0, 1e-9);
+        checkLedgersSurviveLoad(*tm, "blockpit_merger");
+    }
+
+    SECTION("Tax: the basis carries through a merger; no price needed");
+    {
+        auto tm = buildTmFromBlockPitLines({blockPitHeader(), buy, out, in, sell});
+        const auto &rows = tm->getTransactions();
+        for (const auto &need: Tax::needs(rows)) CHECK(need.rfind("PX;", 0) != 0);
+        const auto res = Tax::compute(rows, "");
+        auto starts = [&res](const std::string &prefix) {
+            return std::any_of(res.begin(), res.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+        };
+        // Sold for 150 at the carried cost of 100: 50 gain, 0 rewards.
+        CHECK(starts("TY;2025;50;0;0;50;"));
+        CHECK(!starts("TW;NOPRICE;"));
+    }
+}
+
+void testBlockPitManualTrades() {
+    auto starts = [](const std::vector<std::string> &out, const std::string &prefix) {
+        return std::any_of(out.begin(), out.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+    };
+
+    SECTION("BlockPit: EUR out + coin in in the same second is one purchase");
+    {
+        auto tm = buildTmFromBlockPitLines({blockPitHeader(),
+                                            bpLine("01.01.2023 10:00:00", "Bank", "Non-Taxable In", "", "", "EUR", "2000"),
+                                            bpLine("24.09.2023 14:18:57", "IRL Käufe", "Withdrawal", "EUR", "1120", "", "",
+                                                   "", "", "", "", "API", "Manual"),
+                                            bpLine("24.09.2023 14:18:57", "Bitcoin old", "Deposit", "", "", "BTC",
+                                                   "0.04491481", "", "", "", "", "API", "Manual"),
+                                            bpLine("24.09.2023 14:18:57", "Kraken", "Interest", "", "", "ETH", "0.1")});
+        const auto &rows = tm->getTransactions();
+        CHECK(rows.size() == 3);
+        const auto &btc = tm->getWallets().at("BTC");
+        CHECK_NEAR(btc.getBalance(), 0.04491481, 1e-12);
+        CHECK_NEAR(btc.getMoneySpent(), 1120.0, 1e-9);
+        CHECK_NEAR(tm->getWallets().at("EUR").getBalance(), 880.0, 1e-9);
+        for (const auto &need: Tax::needs(rows)) CHECK(need.rfind("PX;BTC;", 0) != 0);
+        CHECK(!starts(Tax::compute(rows, ""), "TW;UNPAIREDIN;"));
+        checkLedgersSurviveLoad(*tm, "blockpit_manual_purchase");
+    }
+
+    SECTION("Coin out + another coin in in the same second is one swap; the basis carries");
+    {
+        auto tm = buildTmFromBlockPitLines({blockPitHeader(),
+                                            bpLine("01.01.2024 10:00:00", "Kraken", "Trade", "EUR", "100", "LTC", "1"),
+                                            bpLine("07.06.2024 12:00:00", "\"Crypto com Exchange \"", "Deposit", "", "",
+                                                   "BCH", "0.16"),
+                                            bpLine("07.06.2024 12:00:00", "\"Crypto com Exchange \"", "Withdrawal", "LTC",
+                                                   "1", "", ""),
+                                            bpLine("01.03.2025 10:00:00", "Kraken", "Trade", "BCH", "0.16", "EUR", "130")});
+        const auto &rows = tm->getTransactions();
+        CHECK(rows.size() == 3);
+        // Swapped, then sold: both coin wallets end empty.
+        CHECK_NEAR(tm->getWallets().at("BCH").getBalance(), 0.0, 1e-12);
+        CHECK_NEAR(tm->getWallets().at("LTC").getBalance(), 0.0, 1e-12);
+        for (const auto &need: Tax::needs(rows)) CHECK(need.rfind("PX;", 0) != 0);
+        CHECK(starts(Tax::compute(rows, ""), "TY;2025;30;0;0;30;"));
+    }
+
+    SECTION("Not merged: the same coin, two withdrawals in the second, or a merger");
+    {
+        auto count = [](const std::vector<std::string> &lines) {
+            std::vector<std::string> data{blockPitHeader()};
+            data.insert(data.end(), lines.begin(), lines.end());
+            TransactionParser parser(data);
+            parser.parseFromCsv(Mode::BlockPit);
+            return parser.getTransactions().size();
+        };
+        CHECK(count({bpLine("04.12.2024 14:48:43", "Kraken", "Withdrawal", "BTC", "0.5", "", ""),
+                     bpLine("04.12.2024 14:48:43", "Wallet", "Deposit", "", "", "BTC", "0.5")}) == 2);
+        CHECK(count({bpLine("04.12.2024 14:48:43", "A", "Withdrawal", "EUR", "10", "", ""),
+                     bpLine("04.12.2024 14:48:43", "B", "Withdrawal", "EUR", "20", "", ""),
+                     bpLine("04.12.2024 14:48:43", "C", "Deposit", "", "", "BTC", "0.5")}) == 3);
+        CHECK(count({bpLine("27.02.2026 12:46:18", "Bitpanda", "Withdrawal", "OBT", "18", "", "", "", "",
+                            "Merger Crypto"),
+                     bpLine("27.02.2026 12:46:18", "Bitpanda", "Deposit", "", "", "OOB", "18", "", "",
+                            "Merger Crypto")}) == 2);
+    }
+
+    SECTION("Tax: fees and losses leave the lots; auto-balancing is a transfer");
+    {
+        auto tm = buildTmFromBlockPitLines({blockPitHeader(),
+                                            bpLine("01.01.2024 10:00:00", "Kraken", "Trade", "EUR", "100", "CRO", "100"),
+                                            bpLine("02.01.2024 10:00:00", "Cronos", "Fee", "CRO", "10", "", ""),
+                                            bpLine("03.01.2024 10:00:00", "Bitpanda", "Lost", "CRO", "10", "", ""),
+                                            bpLine("01.03.2025 10:00:00", "Kraken", "Trade", "CRO", "80", "EUR", "120")});
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        CHECK(!starts(out, "TW;SKIPPED;"));
+        CHECK(!starts(out, "TW;UNCOVERED;"));
+        // 80 of 100 coins at 1 € each sold for 120: 40 gain.
+        CHECK(starts(out, "TY;2025;40;0;0;40;"));
+        auto bal = parseBlockPit(bpLine("24.03.2024 10:00:00", "Manual", "Auto-Balancing In", "", "", "CRO", "9.2"));
+        CHECK(bal.getTransactionType() == crypto_transfer);
+        CHECK(bal.getTransactionData().transactionTypeString == "crypto_transfer");
+    }
+}
+
 void testTaxMoves() {
     auto taxOf = [](const std::vector<std::string> &lines) {
         std::vector<std::string> data{blockPitHeader()};
@@ -208,11 +340,22 @@ void testTaxMoves() {
         CHECK(std::find(needs.begin(), needs.end(), "PX;BTC;2023-10-04") != needs.end());
         CHECK(has(out, "TW;UNPAIREDIN;2023;1"));
         CHECK(!has(out, "TI;MOVE:"));
-        // 3 % less arrives: more than a network fee.
+        // 3 % less arrives an hour later: more than a network fee.
         const auto [needs2, out2] = taxOf({buy,
                                            bpLine("01.10.2023 09:30:24", "Bitcoin old", "Withdrawal", "BTC", "1", "", ""),
-                                           bpLine("01.10.2023 09:31:00", "Kraken", "Deposit", "", "", "BTC", "0.97")});
+                                           bpLine("01.10.2023 10:31:00", "Kraken", "Deposit", "", "", "BTC", "0.97")});
         CHECK(has(out2, "TW;UNPAIREDIN;2023;1"));
+        // Within 15 minutes up to 10 % may be the fee of a small transfer...
+        const auto [needs4, out4] = taxOf({buy,
+                                           bpLine("01.10.2023 09:30:24", "Kraken", "Withdrawal", "BTC", "0.00032", "", ""),
+                                           bpLine("01.10.2023 09:30:24", "Bitcoin", "Deposit", "", "", "BTC", "0.0003")});
+        CHECK(!has(out4, "TW;UNPAIREDIN;"));
+        CHECK(has(out4, "TI;MOVE:2023;"));
+        // ... but not more.
+        const auto [needs5, out5] = taxOf({buy,
+                                           bpLine("01.10.2023 09:30:24", "Kraken", "Withdrawal", "BTC", "1", "", ""),
+                                           bpLine("01.10.2023 09:35:00", "Bitcoin", "Deposit", "", "", "BTC", "0.89")});
+        CHECK(has(out5, "TW;UNPAIREDIN;2023;1"));
         // More arrives than left: not this withdrawal.
         const auto [needs3, out3] = taxOf({buy,
                                            bpLine("01.10.2023 09:30:24", "Bitcoin old", "Withdrawal", "BTC", "0.5", "", ""),

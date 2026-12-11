@@ -799,7 +799,7 @@ void testTaxSecurities() {
         size_t refs = 0;
         for (const auto &l: out) {
             if (l.rfind("TI;SELL:2023;", 0) == 0 || l.rfind("TI;REWARD:2023;", 0) == 0 ||
-                l.rfind("TI;SKIPPED:unknown;", 0) == 0)
+                l.rfind("TI;SKIPPED:mystery_kind;", 0) == 0)
                 ++refs;
         }
         CHECK(refs == 3);

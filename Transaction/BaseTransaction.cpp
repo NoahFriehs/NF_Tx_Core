@@ -150,6 +150,7 @@ TransactionData BaseTransaction::getTransactionData() const {
     txData.nativeAmount = nativeAmount;
     txData.amountBonus = amountBonus;
     txData.transactionTypeOrdinal = transactionType;
+    txData.transactionTypeString = transactionTypeString;
     txData.transactionHash = transactionHash;
     txData.isOutsideTransaction = isOutsideTransaction;
     txData.excludedFromTotals = excludedFromTotals;
@@ -483,6 +484,11 @@ bool BaseTransaction::parseKrakenLedger(const std::string &txString, const Krake
     return true;
 }
 
+namespace {
+// The comment Bitpanda puts on both legs of a token migration.
+constexpr const char *kMergerComment = "Merger Crypto";
+} // namespace
+
 void BaseTransaction::parseBlockPit(const std::string &txString) {
     source = RowSourceTag::kBlockPit;
     // BlockPit CSV uses semicolons as delimiter with this format:
@@ -606,12 +612,25 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
         transactionType = crypto_airdrop_credited;
         currencyType = incomingAsset;
         amount = toAmountValue(incomingAmountStr);
+    } else if (label == "Deposit" && comment == kMergerComment) {
+        // Bitpanda books a token migration (a merger, a rename, a contract
+        // swap) as a withdrawal of the old coin and a deposit of the new one
+        // in the same second: the legs of a swap, nothing enters or leaves.
+        transactionTypeString = "crypto_wallet_swap_credited";
+        transactionType = crypto_wallet_swap_credited;
+        currencyType = incomingAsset;
+        amount = toAmountValue(incomingAmountStr);
+    } else if (label == "Withdrawal" && comment == kMergerComment) {
+        transactionTypeString = "crypto_wallet_swap_debited";
+        transactionType = crypto_wallet_swap_debited;
+        currencyType = outgoingAsset;
+        amount = -toAmountValue(outgoingAmountStr);
     } else if (label == "Deposit") {
         transactionTypeString = "crypto_deposit";
         transactionType = crypto_deposit;
         currencyType = incomingAsset;
         amount = toAmountValue(incomingAmountStr);
-    } else if (label == "Non-Taxable In") {
+    } else if (label == "Non-Taxable In" || label == "Auto-Balancing In") {
         transactionTypeString = "crypto_transfer";
         transactionType = crypto_transfer;
         currencyType = incomingAsset;
@@ -688,9 +707,9 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
         transactionType = crypto_gift_received;
         currencyType = incomingAsset;
         amount = toAmountValue(incomingAmountStr);
-    } else if (label == "Fee" || label == "Lost" || label == "Non-Taxable Out") {
+    } else if (label == "Fee" || label == "Lost" || label == "Non-Taxable Out" || label == "Auto-Balancing Out") {
         // Outgoing-only labels — the owning wallet's balance is reduced
-        if (label == "Non-Taxable Out") {
+        if (label == "Non-Taxable Out" || label == "Auto-Balancing Out") {
             transactionTypeString = "crypto_transfer";
             transactionType = crypto_transfer;
         } else {
