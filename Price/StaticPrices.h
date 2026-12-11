@@ -75,7 +75,7 @@ public:
         prices["EYWA"] = 0.000308;
         prices["F3"] = 0.00010528;
         prices["FCON"] = 0.018;
-        prices["FOMO"] = 0.003894;
+        prices["FOMO"] = 1.05e-06;   // fomo-3 (Solana), the Bitpanda airdrop
         prices["FPS"] = 0.012;
         prices["FRBK"] = 0.022;
         prices["FUN"] = 0.0023;   // FUNToken (CoinGecko funfair), not the 1e-05 namesake
