@@ -158,7 +158,7 @@ public:
         prices["VVS"] = 4.98104e-07;
         prices["WIFI"] = 0.000421;
         prices["WOD"] = 0.015;
-        prices["XAU"] = 0.0;
+        prices["XAU"] = 110.0;   // one GRAM of gold (Bitpanda Metals), not a troy ounce
         prices["XCAD"] = 0.085;
         prices["XFI"] = 0.022;
         prices["XMR"] = 491.3;
@@ -169,7 +169,8 @@ public:
         prices["xVVS"] = 0.0;
         // Intentionally 0.0 (not parse/price errors, no trustworthy market
         // price - zero is the safe answer): BOOST (CoinGecko lists no Cronos
-        // BOOST), XAU (gold in grams; no per-gram coin), xVVS (not listed).
+        // BOOST), xVVS (not listed). XAU has no per-gram coin either: its row
+        // is the gram price of 2026-12-11 (PAX Gold per ounce / 31.1035).
         // CAT = Simon's Cat and NFT = APENFT since 2026-12-11.
     }
 };
