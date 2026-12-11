@@ -118,8 +118,10 @@ bool validId(const std::string &id) {
 }
 
 bool validLabel(const std::string &label) {
-    if (label.empty()) return false;
-    return label.size() <= kMaxLabelLength;
+    if (label.empty() || label.size() > kMaxLabelLength) return false;
+    // A line break would split the stored line on the next load.
+    return std::none_of(label.begin(), label.end(),
+                        [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; });
 }
 
 //! A market ticker: 1..16 chars of [A-Z0-9.^=-] (Yahoo's vocabulary:
@@ -228,6 +230,8 @@ bool BalanceSheet::parseManualLine(const std::string &line, std::string &outId,
     if (!manualTypeFromToken(f[3], type)) return false;
     const bool spend = type == ManualType::Spend;
     if (spend ? !validLabel(f[4]) : !validCurrencySymbol(f[4])) return false;
+    // The card wallets "EUR" / "EUR -> EUR" are the top-up legs, not merchants.
+    if (spend && (f[4] == "EUR" || f[4] == "EUR -> EUR")) return false;
     double amount = 0.0;
     double eur = 0.0;
     if (!SheetSerde::parseDecimal(f[5], amount) || amount < 0.0) return false;

@@ -740,6 +740,12 @@ void testManualEntry() {
         CHECK(!sheet.setLine("T;b5;2024-02-30T10:30:00;BUY;BTC;1;1;-"));
         CHECK(!sheet.setLine("T;b6;2024-03-01T10:30:00;BUY;BTC;1;1"));
         CHECK(!sheet.setLine("T;b7;2024-03-01T10:30:00;BUY;BTC;1;-1;-"));
+        // A merchant with a line break (would split the line on load) or a
+        // card top-up wallet's name.
+        CHECK(!sheet.setLine("T;b8;2024-03-01T10:30:00;SPEND;Ca\nfe;0;4.5;-"));
+        CHECK(!sheet.setLine("T;b9;2024-03-01T10:30:00;SPEND;EUR -> EUR;0;4.5;-"));
+        CHECK(!sheet.setLine("T;b10;2024-03-01T10:30:00;SPEND;EUR;0;4.5;-"));
+        CHECK(!sheet.setLine("L;b11;Mort\tgage;1000;1;2020-01-01;-;-"));
         CHECK(sheet.getManualTxs().size() == 2);
 
         // Upsert in place, delete by "T"+id, the save text round-trips.
