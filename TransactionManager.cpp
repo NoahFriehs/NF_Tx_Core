@@ -200,7 +200,18 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
     const size_t end = std::min(begin + count, transactions.size());
     if (begin == 0) krakenCash.clear();
     else rebuildKrakenCash();
-    for (size_t i = begin; i < end; ++i) {
+    // Oldest first: a Kraken buy draws only the cash its EARLIER sales left,
+    // so the file's order (newest first, or a buy listed before the sale
+    // that funded it) must not decide what counts as new money.
+    std::vector<size_t> order;
+    for (size_t i = begin; i < end; ++i) order.push_back(i);
+    std::stable_sort(order.begin(), order.end(), [this](size_t a, size_t b) {
+        const auto &x = transactions[a].getTransactionData().transactionDate;
+        const auto &y = transactions[b].getTransactionData().transactionDate;
+        return std::tie(x.tm_year, x.tm_mon, x.tm_mday, x.tm_hour, x.tm_min, x.tm_sec) <
+               std::tie(y.tm_year, y.tm_mon, y.tm_mday, y.tm_hour, y.tm_min, y.tm_sec);
+    });
+    for (size_t i: order) {
         auto &tx = transactions[i];
         FileLog::v("TransactionManager", "Adding transaction to wallet: " + tx.getCurrencyType());
         // add transaction to wallet

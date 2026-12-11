@@ -75,6 +75,7 @@ void testKrakenFixture();
 void testBlockPitForeignFiat();
 void testKrakenCashReinvested();
 void testKrakenCashIsKrakensOwn();
+void testKrakenCashFileOrder();
 void testBlockPitNextToExchange();
 void testKrakenLedgerFixture();
 void testOnchainProfile();
@@ -176,6 +177,7 @@ int main() {
     testBlockPitForeignFiat();
     testKrakenCashReinvested();
     testKrakenCashIsKrakensOwn();
+    testKrakenCashFileOrder();
     testBlockPitNextToExchange();
     testKrakenLedgerFixture();
     testOnchainProfile();

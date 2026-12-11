@@ -564,6 +564,34 @@ void testKrakenCashIsKrakensOwn() {
     checkLedgersSurviveLoad(loaded, "kraken-own-cash");
 }
 
+// Kraken's file order must not decide which buy the sale cash pays.
+void testKrakenCashFileOrder() {
+    SECTION("kraken: a buy listed before the sale that funded it still draws its cash");
+    auto lines = loadFixture("kraken_trades.csv");
+    if (lines.empty()) return;
+    // (The coin sold came from elsewhere; only the cash matters here.)
+    double spent[2] = {0, 0};
+    for (const bool newestFirst: {false, true}) {
+        std::vector<std::string> rows{
+                R"("T2","O2","XETHZEUR","2024-03-02 10:00:00","sell","limit",3000.0,30.0,0.0,0.01,0.0,"x","L2")",
+                R"("T3","O3","XETHZEUR","2024-03-03 10:00:00","buy","limit",3000.0,30.0,0.0,0.01,0.0,"x","L3")",
+        };
+        // Kraken writes its export newest first.
+        if (newestFirst) std::reverse(rows.begin(), rows.end());
+        rows.insert(rows.begin(), lines[0]);
+        TransactionParser parser(rows);
+        parser.parseFromCsv(Mode::Kraken);
+        TransactionManager tm;
+        tm.setTransactions(parser.getTransactions(), Mode::Kraken);
+        tm.processTransactions();
+        tm.calculateWalletBalances();
+        // The sale's 30 pay the later buy: no EUR left over, in either order.
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 0.0, 1e-9);
+        spent[newestFirst] = tm.getTotalMoneySpent();
+    }
+    CHECK_NEAR(spent[0], spent[1], 1e-9);
+}
+
 void testBlockPitNextToExchange() {
     SECTION("blockpit next to an exchange export: the rows BlockPit holds count once, in either order");
     const std::string header = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;"
