@@ -211,6 +211,7 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
 
         switch (tx.getTransactionType()) {
             case dust_conversion_credited:
+            case stock_split:
                 wallet->addTransaction(tx);
                 break;
             case crypto_purchase:
@@ -438,9 +439,11 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 break;
             }
 
-            case crypto_transfer: {
+            case crypto_transfer:
+            case stock_split: {
                 // Non-Taxable In (credited) / Non-Taxable Out (debited) — the
-                // sign in amount already encodes the direction.
+                // sign in amount already encodes the direction. A split's new
+                // shares arrive the same way: balance up, nothing spent.
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());

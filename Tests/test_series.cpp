@@ -1,6 +1,8 @@
 // Core unit tests: BlockPit and CDC parsing, price cache, XML, the series, parse budget, threads.
 
 #include "test_util.h"
+#include "../Tax.h"
+#include <algorithm>
 
 void testBlockPitParser() {
     SECTION("BlockPit header detection");
@@ -104,6 +106,58 @@ void testBlockPitParser() {
         CHECK(tx.getCurrencyType() == "SOL");
         CHECK_NEAR(tx.getAmount(), 5.0, 1e-6);
         CHECK(tx.getTransactionType() == crypto_earn_interest_paid);
+    }
+}
+
+void testBlockPitStockSplit() {
+    SECTION("BlockPit: a stock split is a split, not an airdrop");
+    {
+        auto split = parseBlockPit("06.06.2022 07:11:10;Bitpanda Depot - Main;Airdrop;;;AMZN;0.0316512;;;"
+                                   "Stock Split;stock-split-trade-538b;API;Bitpanda");
+        CHECK(split.getTransactionType() == stock_split);
+        CHECK(split.getTransactionTypeString() == "stock_split");
+        CHECK(split.getCurrencyType() == "AMZN");
+        CHECK_NEAR(split.getAmount(), 0.0316512, 1e-9);
+        // Either mark alone is enough (an export without the comment).
+        CHECK(parseBlockPit("06.06.2022 07:11:10;Bitpanda;Airdrop;;;AMZN;1;;;;stock-split-trade-1;API;Bitpanda")
+                      .getTransactionType() == stock_split);
+        // A stock reward stays an airdrop.
+        CHECK(parseBlockPit("08.06.2022 17:05:55;Bitpanda;Airdrop;;;AMZN;0.0017584;;;Stock Reward;f071;API;Bitpanda")
+                      .getTransactionType() == crypto_airdrop_credited);
+        CHECK(ttConverter("stock_split") == stock_split);
+    }
+
+    SECTION("A split adds shares: no bonus, nothing spent");
+    {
+        std::vector<std::string> data{blockPitHeader(),
+                                      bpLine("01.05.2021 10:00:00", "Bitpanda", "Trade", "EUR", "200", "AMZN", "1"),
+                                      bpLine("06.06.2022 07:11:10", "Bitpanda", "Airdrop", "", "", "AMZN", "1", "", "",
+                                             "Stock Split", "stock-split-trade-1")};
+        auto tm = buildTmFromBlockPitLines(data);
+        const auto &amzn = tm->getWallets().at("AMZN");
+        CHECK_NEAR(amzn.getBalance(), 2.0, 1e-9);
+        CHECK_NEAR(amzn.getBonusBalance(), 0.0, 1e-9);
+        CHECK_NEAR(amzn.getMoneySpent(), 200.0, 1e-9);
+    }
+
+    SECTION("Tax: a 2:1 split halves the average cost; no reward, no price needed");
+    {
+        std::vector<std::string> data{blockPitHeader(),
+                                      bpLine("01.05.2021 10:00:00", "Bitpanda", "Trade", "EUR", "200", "AMZN", "1"),
+                                      bpLine("06.06.2022 07:11:10", "Bitpanda", "Airdrop", "", "", "AMZN", "1", "", "",
+                                             "Stock Split", "stock-split-trade-1"),
+                                      bpLine("01.03.2023 10:00:00", "Bitpanda", "Trade", "AMZN", "1", "EUR", "120")};
+        auto tm = buildTmFromBlockPitLines(data);
+        const auto &rows = tm->getTransactions();
+        for (const auto &need: Tax::needs(rows)) CHECK(need.rfind("PX;AMZN;", 0) != 0);
+        const auto out = Tax::compute(rows, "");
+        auto starts = [&out](const std::string &prefix) {
+            return std::any_of(out.begin(), out.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+        };
+        // One share sold for 120 at an average cost of 100: 20 gain, 1 disposal, 0 rewards.
+        CHECK(starts("TY;2023;20;0;0;20;5.5;1;0;"));
+        CHECK(!starts("TY;2022;"));
+        CHECK(!starts("TW;NOPRICE;"));
     }
 }
 

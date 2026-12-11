@@ -124,7 +124,7 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
             s.nativeAmount = row.nativeAmount;
             s.amountBonus = row.amountBonus;
             s.transactionTypeString = row.txKind;
-            s.transactionType = row.typeOrdinal >= 0 && row.typeOrdinal <= static_cast<int>(NONE)
+            s.transactionType = row.typeOrdinal >= 0 && row.typeOrdinal <= kLastTransactionType
                                         ? static_cast<TransactionType>(row.typeOrdinal)
                                         : ttConverter(row.txKind);
             s.transactionHash = row.hash;

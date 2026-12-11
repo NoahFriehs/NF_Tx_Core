@@ -594,6 +594,13 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
         // Only incoming — wallet is the incoming asset
         currencyType = incomingAsset;
         amount = toAmountValue(incomingAmountStr);
+    } else if (label == "Airdrop" && (comment == "Stock Split" || transactionHash.rfind("stock-split", 0) == 0)) {
+        // Bitpanda exports a stock split as an airdrop: the new shares cost
+        // nothing and earn nothing - the old basis spreads over them.
+        transactionTypeString = "stock_split";
+        transactionType = stock_split;
+        currencyType = incomingAsset;
+        amount = toAmountValue(incomingAmountStr);
     } else if (label == "Airdrop") {
         transactionTypeString = "airdrop";
         transactionType = crypto_airdrop_credited;

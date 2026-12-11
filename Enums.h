@@ -30,8 +30,14 @@ enum TransactionType {
     crypto_bounty_credited,
     crypto_gift_received,
     STRING, //for Card and unknown things
-    NONE
+    NONE,
+    // The ordinal is saved: new kinds are appended here, never inserted above.
+    // A stock split adds shares at no cost (not a reward, not income).
+    stock_split
 };
+
+//! The highest TransactionType ordinal (range checks on stored ordinals).
+inline constexpr int kLastTransactionType = static_cast<int>(stock_split);
 
 //! Enum for the different modes
 enum Mode {

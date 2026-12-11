@@ -35,6 +35,7 @@ TransactionType ttConverter(const std::string &s) {
     if (lowercase == "airdrop") return crypto_airdrop_credited;
     if (lowercase == "bounty" || lowercase == "cashback") return crypto_bounty_credited;
     if (lowercase == "gift received") return crypto_gift_received;
+    if (lowercase == "stock_split") return stock_split;
 
     return STRING;
 }

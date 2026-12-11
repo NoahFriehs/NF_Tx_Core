@@ -289,6 +289,11 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
             if (isFiat(coin)) return {};
             if (amount >= 0) return {make(Kind::TransferIn, coin, amount, 0, "")};
             return {make(Kind::TransferOut, coin, -amount, 0, "")};
+        case stock_split:
+            // The new shares at 0 €: the basis spreads over them (a moving
+            // average halves on a 2:1 split); no price needed, no income.
+            if (isFiat(coin) || amount <= 0) return {};
+            return {make(Kind::TransferIn, coin, amount, 0, "EUR")};
         case supercharger_reward_to_app_credited:
         case crypto_earn_interest_paid:
         case referral_card_cashback:
