@@ -15,6 +15,7 @@
 #include "E1kv.h"
 #include "Income.h"
 #include "LookThrough.h"
+#include "MappedCsv.h"
 #include "TransactionParser.h"
 #include "RowSource.h"
 #include "Util/Util.h"
@@ -212,10 +213,20 @@ bool DataHolder::sheetSet(const std::string &line) {
         FileLog::e("DataHolder", "sheetSet before init: no live core");
         return false;
     }
+    // A mapping profile renamed (same id, new name): its card wallet follows.
+    std::string renamedFrom;
+    MappedCsv::Profile renamed;
+    if (line.rfind("MP;", 0) == 0 && MappedCsv::fromLine(line, renamed)) {
+        for (const auto &stored: sheet_.listLines("MP", SheetSerde::todayWallClock())) {
+            MappedCsv::Profile old;
+            if (MappedCsv::fromLine(stored, old) && old.id == renamed.id && old.name != renamed.name) renamedFrom = old.name;
+        }
+    }
     if (!sheet_.setLine(line)) {
         FileLog::e("DataHolder", "sheetSet: the core validator rejected the line");
         return false;
     }
+    if (!renamedFrom.empty()) transactionManager->renameCardWallet(renamedFrom, renamed.name);
     if (line.rfind("T;", 0) == 0) syncManualLocked();
     sheetAutoSave();
     return true;

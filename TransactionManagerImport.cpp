@@ -573,6 +573,37 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     // this file are separate rows.
     const auto beforeCrypto = appendCryptoKeys_;
     const auto beforeCard = appendCardKeys_;
+    // The stored mapped rows by key: a re-import refreshes a matched row's
+    // tag (a profile's domestic switch) and text in place.
+    auto mappedIndex = [this](const std::vector<BaseTransaction> &bucket) {
+        std::map<AppendKey, size_t> index;
+        for (size_t i = 0; i < bucket.size(); ++i) {
+            const std::string &h = bucket[i].getTransactionHash();
+            if (h.rfind("mp:", 0) == 0 || h.rfind("mpd:", 0) == 0) index.emplace(appendKeyOf(bucket[i], restoredBase_), i);
+        }
+        return index;
+    };
+    const auto cryptoIndex = mappedIndex(transactions);
+    const auto cardIndex = mappedIndex(cardTransactions);
+    size_t updated = 0;
+    // true = the stored twin of [fresh] took its hash and text.
+    auto refresh = [&](bool card, const BaseTransaction &fresh) {
+        const auto &index = card ? cardIndex : cryptoIndex;
+        const auto at = index.find(appendKeyOf(fresh, restoredBase_));
+        if (at == index.end()) return false;
+        BaseTransaction &stored = (card ? cardTransactions : transactions)[at->second];
+        const TransactionData now = fresh.getTransactionData();
+        if (stored.getTransactionHash() == fresh.getTransactionHash() &&
+            stored.getTransactionData().description == now.description) {
+            return false;
+        }
+        stored.setTransactionHash(fresh.getTransactionHash());
+        stored.setDescription(now.description);
+        auto &walletMap = card ? cardWallets : wallets;
+        const std::string walletName = card ? stored.getTransactionData().transactionTypeString : stored.getCurrencyType();
+        if (const auto w = walletMap.find(walletName); w != walletMap.end()) w->second.updateTransaction(stored);
+        return true;
+    };
     auto make = [](const std::tm &date, const std::string &currency, long double amount, long double spent,
                    long double bonus, const std::string &kind, TransactionType type, const std::string &description,
                    const std::string &hash, const std::string &native) {
@@ -633,7 +664,23 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             BaseTransaction tx = make(row.date, row.currency, cash, earning ? 0.0L : cash, 0.0L, kindText,
                                       ttConverter(kindText), description, hash, row.currency);
             if (beforeCrypto.count(appendKeyOf(tx, restoredBase_)) > 0) {
-                ++duplicates;
+                bool changed = refresh(false, tx);
+                if ((row.kind == Kind::Dividend || row.kind == Kind::Interest) && row.tax > 0.0) {
+                    const BaseTransaction taxTx = make(row.date, row.currency, -row.tax, 0.0L, 0.0L,
+                                                       profile.name + " TAX", ttConverter(profile.name + " TAX"),
+                                                       description,
+                                                       tag + profile.id + ":TAX" + (row.id.empty() ? "" : ":" + row.id),
+                                                       row.currency);
+                    changed = refresh(false, taxTx) || changed;
+                }
+                if (!row.asset.empty() && row.quantity != 0.0) {
+                    // The position leg of the same row (no key of its own): its stored twin by text, amount, day.
+                    BaseTransaction asset = make(row.date, row.asset, row.quantity, 0.0L, 0.0L, "", NONE,
+                                                 row.description, hash, row.currency);
+                    changed = refresh(false, asset) || changed;
+                }
+                if (changed) ++updated;
+                else ++duplicates;
                 continue;
             }
             getOrCreateWallet(wallets, row.currency).addTransaction(tx);
@@ -658,6 +705,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
                                         row.description, hash, row.currency);
             if (beforeCard.count(appendKeyOf(card, restoredBase_)) > 0) {
                 if (rowBooked) ++booked;
+                else if (refresh(true, card)) ++updated;
                 else ++duplicates;
                 continue;
             }
@@ -716,7 +764,8 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         if (!rowBooked) {
             // A position leg without a cash row: its own duplicate key.
             if (beforeCrypto.count(appendKeyOf(tx, restoredBase_)) > 0) {
-                ++duplicates;
+                if (refresh(false, tx)) ++updated;
+                else ++duplicates;
                 continue;
             }
             appendCryptoKeys_.insert(appendKeyOf(tx, restoredBase_));
@@ -728,7 +777,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     }
 
     hasTxData = hasTxData || !transactions.empty();
-    appendedDuplicateSkips_ += duplicates;
+    appendedDuplicateSkips_ += duplicates + updated;
     isReadyFlag = true;
     if (unconverted > 0) {
         FileLog::w("TransactionManager", std::to_string(unconverted) +
@@ -736,6 +785,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     }
     FileLog::i("TransactionManager", "Mapped import (" + profile.id + "): " + std::to_string(booked) +
                                              " row(s) booked, " + std::to_string(duplicates) + " already booked, " +
+                                             std::to_string(updated) + " updated in place, " +
                                              std::to_string(parsed.ignored) + " ignored, " +
                                              std::to_string(parsed.errors.size()) + " unreadable");
     return booked;

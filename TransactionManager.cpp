@@ -20,6 +20,7 @@
 #include "TradeRepublic.h"
 #include "Util/Util.h"
 #include <cmath>
+#include <regex>
 #include <cstdlib>
 #include <cstdio>
 #include <map>
@@ -791,6 +792,30 @@ std::set<std::string> TransactionManager::getUnpricedHeld() const {
     return out;
 }
 
+bool TransactionManager::renameCardWallet(const std::string &from, const std::string &to) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto at = cardWallets.find(from);
+    if (at == cardWallets.end() || from == to) return false;
+    if (cardWallets.count(to) > 0) {
+        FileLog::w("TransactionManager", "Card wallet rename refused: \"" + to + "\" is taken");
+        return false;
+    }
+    Wallet wallet = std::move(at->second);
+    cardWallets.erase(at);
+    wallet.setCurrencyType(to);
+    for (auto tx: wallet.getTransactions()) {
+        if (tx.getTransactionTypeString() != from) continue;
+        tx.setTransactionTypeString(to);
+        wallet.updateTransaction(tx);
+    }
+    for (auto &tx: cardTransactions)
+        if (tx.getTransactionTypeString() == from) tx.setTransactionTypeString(to);
+    std::replace(cardTxTypes.begin(), cardTxTypes.end(), from, to);
+    cardWallets.emplace(to, std::move(wallet));
+    FileLog::i("TransactionManager", "Card wallet renamed with its mapping profile");
+    return true;
+}
+
 double TransactionManager::getTotalBonus() const {
     return walletsBalance.nativeBonusBalance;
 }
@@ -886,6 +911,13 @@ void TransactionManager::setTransactions(std::vector<BaseTransaction> &transacti
     }
 }
 
+std::string TransactionManager::withoutTrailingIsin(const std::string &text) {
+    static const std::regex isin("(^| )[A-Z]{2}[A-Z0-9]{9}[0-9]$");
+    std::smatch m;
+    if (!std::regex_search(text, m, isin)) return text;
+    return text.substr(0, static_cast<size_t>(m.position(0)));
+}
+
 TransactionManager::AppendKey TransactionManager::appendKeyOf(const BaseTransaction &tx, bool exportPrecision) {
     const TransactionData d = tx.getTransactionData();
     AppendKey k;
@@ -893,6 +925,11 @@ TransactionManager::AppendKey TransactionManager::appendKeyOf(const BaseTransact
     k.time = (((((static_cast<long long>(t.tm_year) * 12) + t.tm_mon) * 31 + t.tm_mday) * 24
                + t.tm_hour) * 60 + t.tm_min) * 60 + (exportPrecision ? 0 : t.tm_sec);
     k.description = d.description;
+    // A mapped row's text may carry the ISIN the import appends to income
+    // rows (older imports did not): the key reads the text without it, so
+    // both match.
+    const std::string &hash = tx.getTransactionHash();
+    if (hash.rfind("mp:", 0) == 0 || hash.rfind("mpd:", 0) == 0) k.description = withoutTrailingIsin(k.description);
     const long double amount = tx.getAmount();
     k.amount = (amount != amount) ? 0.0L : amount;   // NaN guard: total ordering
     if (exportPrecision) {

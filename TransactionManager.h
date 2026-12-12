@@ -79,6 +79,9 @@ public:
     //! the restore is recognized.
     static AppendKey appendKeyOf(const BaseTransaction &tx, bool exportPrecision = false);
 
+    //! [text] without a trailing ISIN (" IE00B4L5Y983"): the mapped key's text.
+    static std::string withoutTrailingIsin(const std::string &text);
+
     bool hasAppendKey(bool isCard, const BaseTransaction &tx) const;
 
     void registerAppendKeys(bool isCard, const std::vector<BaseTransaction> &txs);
@@ -332,6 +335,11 @@ public:
 
     //! The currencies held (non-zero amount) whose wallet value is not positive: no price.
     std::set<std::string> getUnpricedHeld() const;
+
+    //! A mapped card wallet's new name (its profile was renamed): the wallet,
+    //! its rows' kind text and the card types move. false = no such wallet,
+    //! or [to] is taken by another card wallet (card wallets never share a name).
+    bool renameCardWallet(const std::string &from, const std::string &to);
 
     //! Return the total value of assets on card
     double getTotalValueOfAssetsCard() const;

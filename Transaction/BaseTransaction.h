@@ -131,6 +131,12 @@ public:
 
     void setNotes(const std::string &notes_) { notes = notes_; }
 
+    void setDescription(const std::string &description_) { description = description_; }
+
+    void setTransactionHash(const std::string &hash_) { transactionHash = hash_; }
+
+    void setTransactionTypeString(const std::string &type_) { transactionTypeString = type_; }
+
     //! Which export the row came from (RowSource.h); "" = not known yet.
     const std::string &getSource() const { return source; }
 

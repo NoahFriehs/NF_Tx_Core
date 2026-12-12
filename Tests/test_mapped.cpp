@@ -191,6 +191,41 @@ static void testMappedBroker() {
     CHECK(tm.importMapped(lines, p) == 0);
     CHECK(tm.getDuplicateSkips() == 7);
 
+    // The profile switched to domestic: the same file books nothing new,
+    // but every row takes the domestic tag (the tax pass reads it).
+    MappedCsv::Profile domestic = p;
+    domestic.domestic = true;
+    const size_t before = tm.getTransactions().size();
+    CHECK(tm.importMapped(lines, domestic) == 0);
+    CHECK(tm.getTransactions().size() == before);
+    CHECK(std::all_of(tm.getTransactions().begin(), tm.getTransactions().end(), [](const BaseTransaction &tx) {
+        return tx.getTransactionHash().rfind("mpd:u-broker:", 0) == 0;
+    }));
+    // The wallets' copies follow.
+    for (const auto &[name, w]: tm.getWallets())
+        for (const auto &tx: w.getTransactions()) CHECK(tx.getTransactionHash().rfind("mpd:", 0) == 0);
+    // Back to foreign for the checks below.
+    CHECK(tm.importMapped(lines, p) == 0);
+
+    // An income row's text with or without the ISIN the import appends is one key.
+    BaseTransaction older;
+    TransactionStruct o = older.getTransactionStruct();
+    o.description = "iShares Core MSCI World";
+    o.transactionHash = "mp:u-broker:DIV:R3";
+    o.currencyType = "EUR";
+    o.amount = 12.5;
+    older.fromTransactionStruct(o);
+    BaseTransaction newer = older;
+    newer.setDescription("iShares Core MSCI World IE00B4L5Y983");
+    CHECK(!(TransactionManager::appendKeyOf(older) < TransactionManager::appendKeyOf(newer)) &&
+          !(TransactionManager::appendKeyOf(newer) < TransactionManager::appendKeyOf(older)));
+    CHECK(TransactionManager::withoutTrailingIsin("IE00B4L5Y983").empty());
+    CHECK(TransactionManager::withoutTrailingIsin("Fund XIE00B4L5Y983") == "Fund XIE00B4L5Y983");
+    // Another source's text keeps its ISIN in the key.
+    BaseTransaction cdc = newer;
+    cdc.setTransactionHash("abc");
+    CHECK(TransactionManager::appendKeyOf(cdc).description == "iShares Core MSCI World IE00B4L5Y983");
+
     // A restart keeps the rows and their tags.
     const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_mapped").string() + "/";
     std::filesystem::remove_all(dir);
@@ -420,6 +455,33 @@ static void testMappedLibraryAndSheet() {
     CHECK(copy.listLines("MP", SheetSerde::todayWallClock()) == sheet.listLines("MP", SheetSerde::todayWallClock()));
 }
 
+static void testMappedCardRename() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("mapped: renaming a card profile moves its card wallet, a re-import adds nothing");
+    const auto bank = loadFixture("mapped_bank.csv");
+    if (bank.empty()) return;
+    std::vector<std::string> data = {MappedCsv::toLine(bankProfile())};
+    data.insert(data.end(), bank.begin(), bank.end());
+    CHECK(initWithData(data, Mode::Custom, "tests.log", 0));
+    CHECK(sheetSet(MappedCsv::toLine(bankProfile())));
+    MappedCsv::Profile giro = bankProfile();
+    giro.name = "Giro";
+    CHECK(sheetSet(MappedCsv::toLine(giro)));
+    TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
+    CHECK(tm->getCardWallets().count("Bank") == 0);
+    CHECK(tm->getCardWallets().count("Giro") == 1);
+    const size_t rows = tm->getCardTransactions().size();
+    std::vector<std::string> again = {MappedCsv::toLine(giro)};
+    again.insert(again.end(), bank.begin(), bank.end());
+    // (The file's summary row is unreadable, so the all-duplicate append reports no success.)
+    appendWithData(again, Mode::Custom, "tests.log", 0);
+    CHECK(tm->getCardTransactions().size() == rows);
+    CHECK(tm->getCardWallets().count("Bank") == 0);
+    tm->calculateWalletBalances();
+    CHECK_NEAR(static_cast<double>(tm->getCardWallets().at("Giro").getBalance()), -1242.96, 1e-9);
+    clearAll();
+}
+
 void testMappedCsv() {
     testMappedSerde();
     testMappedNumbersAndDates();
@@ -430,4 +492,5 @@ void testMappedCsv() {
     testMappedPreview();
     testMappedFlatex();
     testMappedLibraryAndSheet();
+    testMappedCardRename();
 }
