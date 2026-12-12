@@ -605,7 +605,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     std::map<int, double> paidIn;    // year -> coins received as a payment, EUR
     std::set<std::string> giftBasis; // "coin;day" of gifts without the donor's cost
     auto markOf = [&received](const Event &e) -> const Received * {
-        char minute[17];
+        char minute[64]; // room for any int tm field, not only real dates
         std::snprintf(minute, sizeof(minute), "%04d-%02d-%02d %02d:%02d", e.date.tm_year + 1900,
                       e.date.tm_mon + 1, e.date.tm_mday, e.date.tm_hour, e.date.tm_min);
         for (const auto &r: received)
