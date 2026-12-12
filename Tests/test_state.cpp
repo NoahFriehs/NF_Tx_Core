@@ -378,10 +378,24 @@ void testOpenPositions() {
 }
 
 void testCdcSellBalances() {
-    DataHolder::GetInstance().resetForTests();
+    SECTION("reset for tests: FX rates, an armed budget and a cut do not outlive it");
+    {
+        std::tm day{};
+        day.tm_year = 2024 - 1900;
+        day.tm_mon = 2;
+        day.tm_mday = 4;
+        CHECK(TransactionParser::setFxRates({"USD;2024-03-04;0.9"}) == 1);
+        TransactionManager::setParseBudgetMs(-1);
+        TransactionManager::markLastParseCut(7);
+        CHECK(TransactionManager::parseBudgetExceeded());
+        DataHolder::GetInstance().resetForTests();
+        CHECK(TransactionParser::fxRateOn("USD", day) == 0.0);
+        CHECK(!TransactionManager::parseBudgetExceeded());
+        CHECK(!TransactionManager::wasLastParseCutByBudget());
+        CHECK(TransactionManager::lastParseUnprocessedRows() == 0);
+    }
     SECTION("cdc: a sale lowers the coin, the proceeds reach the cash wallet; a dust debit lowers the coin");
     {
-        DataHolder::GetInstance().query("FXSET;");
         auto tm = buildTmFromCdcLines({
                 "2024-03-02 10:00:00,Buy ETH,ETH,0.3,,,EUR,300,320,crypto_purchase,",
                 "2024-03-03 10:00:00,ETH -> EUR,ETH,-0.1,EUR,100,EUR,100,107,crypto_viban_exchange,",

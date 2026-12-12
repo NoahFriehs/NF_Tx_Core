@@ -11,6 +11,7 @@
 #include "BalanceSheet.h"
 #include "Spending.h"
 #include "TransactionManager.h"
+#include "TransactionParser.h"
 
 //! One core: the live TransactionManager plus the user-owned sheet.
 //! The app runs exactly one per process - the C surface (JNI, the
@@ -64,13 +65,18 @@ public:
     }
 
     //! Back to the never-initialized state of a fresh process: no
-    //! manager, empty sheet. Lets a test of the C surface start cold
-    //! whatever ran before it.
+    //! manager, empty sheet, no FX rates, no parse budget or cut on the
+    //! calling thread. Lets a test of the C surface start cold whatever
+    //! ran before it. The wallet id counter stays: it is forward-only, so
+    //! ids are never re-used (a test must not pin absolute wallet ids).
     void resetForTests() {
         std::lock_guard<std::mutex> lock(mutexData);
         transactionManager.reset();
         sheet_ = BalanceSheet();
         initialized_ = false;
+        TransactionParser::setFxRates({});
+        TransactionManager::setParseBudgetMs(1);   // a fresh unit clears the cut state
+        TransactionManager::setParseBudgetMs(0);   // and the release disarms the deadline
     }
 
     //! Save the data to a directory (created if it does not exist yet).
