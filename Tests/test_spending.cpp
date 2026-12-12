@@ -690,6 +690,20 @@ void testWrapUpCrypto() {
     CHECK(wrap.size() == 5 && wrap[4] == "WMV;ETH;0.0005");
 }
 
+void testWrapUpJanuary() {
+    DataHolder::GetInstance().resetForTests();
+    SECTION("wrap-up: January compares against the previous year's December");
+    CHECK(initWithData(loadFixture("cdc_crypto.csv"), static_cast<int>(Mode::CDC), "tests.log", 0));
+    CHECK(sheetSet("T;d1;2025-12-15T10:00:00;SPEND;Billa;0;40;-"));
+    CHECK(sheetSet("T;d2;2026-01-10T10:00:00;SPEND;Billa;0;25;-"));
+    CHECK(sheetSet("T;d3;2026-12-20T10:00:00;SPEND;Billa;0;99;-"));   // December of the wrong year
+    const auto jan = coreQuery("WRAPUP;2026-01");
+    CHECK(!jan.empty() && jan[0] == "WSP;25;1;40");
+    const auto dec = coreQuery("WRAPUP;2025-12");
+    CHECK(!dec.empty() && dec[0] == "WSP;40;1;0");
+    DataHolder::GetInstance().resetForTests();
+}
+
 void testLoadKeepsEachRowOnce() {
     DataHolder::GetInstance().resetForTests();
     SECTION("load: a row stored in two wallets is listed once, as parsed");

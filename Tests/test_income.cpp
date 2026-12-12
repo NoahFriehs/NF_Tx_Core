@@ -84,6 +84,23 @@ static void testIncomeCadenceAndProjection() {
     CHECK(countPrefix(out, "IW;") == 0);
 }
 
+static void testIncomeFlags() {
+    SECTION("income: an unpriced foreign payment and a payment before any known buy are flagged");
+    Tax::IncomeData data;
+    Tax::IncomeRow usd = pay(1, 2025, 11, 15, "US0378331005", 0, 2);
+    usd.priced = false;   // a USD dividend without its FX rate: 0, flagged
+    data.rows.push_back(usd);
+    // No shares known at the payment: projected at the amount paid, flagged.
+    data.rows.push_back(pay(2, 2025, 12, 15, "IE00B3XXRP09", 6, 0));
+    data.held["IE00B3XXRP09"] = 20;
+    data.held["US0378331005"] = 2;
+    const auto out = Income::compute(data, Spending::epochDay(2026, 1, 10));
+    CHECK(has(out, "IW;NOPRICE;1"));
+    CHECK(has(out, "IW;NOQTY;IE00B3XXRP09"));
+    CHECK(!has(out, "IW;NOQTY;US0378331005"));
+    CHECK(has(out, "IX;2026-12-15;IE00B3XXRP09;6"));
+}
+
 static void testIncomeTradeRepublicExport() {
     SECTION("income: the Trade Republic export - gross rows, tax rows, a deemed debit left out");
     const auto lines = loadFixture("tr_transactions.csv");
@@ -122,6 +139,7 @@ static void testIncomeTradeRepublicStatement() {
 }
 
 void testIncome() {
+    testIncomeFlags();
     testIncomeCadenceAndProjection();
     testIncomeTradeRepublicExport();
     testIncomeTradeRepublicStatement();

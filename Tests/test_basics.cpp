@@ -372,6 +372,29 @@ void testManagerRoundTrip() {
     CHECK(tm->saveData(nested));
     CHECK(tm->checkSavedData(nested));
 
+    // A save whose last file cannot be staged writes nothing: the staged
+    // files are removed and the previous save stays whole.
+    {
+        const std::string failing = dir + "failing/";
+        std::filesystem::remove_all(failing);
+        CHECK(tm->saveData(failing));
+        const auto bytesOf = [](const std::string &path) {
+            std::ifstream f(path, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(f), {});
+        };
+        const std::string walletsBefore = bytesOf(failing + "wallets");
+        const std::string stateBefore = bytesOf(failing + "state");
+        std::filesystem::create_directories(failing + "state.tmp/blocker");   // "state.tmp" cannot be opened as a file
+        CHECK(!tm->saveData(failing));
+        CHECK(!std::filesystem::exists(failing + "wallets.tmp"));
+        CHECK(!std::filesystem::exists(failing + "cardWallets.tmp"));
+        CHECK(bytesOf(failing + "wallets") == walletsBefore);
+        CHECK(bytesOf(failing + "state") == stateBefore);
+        std::filesystem::remove_all(failing + "state.tmp");
+        CHECK(tm->checkSavedData(failing));
+        std::filesystem::remove_all(failing);
+    }
+
     TransactionManager loaded;
     loaded.loadData(dir);
     double spentLoaded = 0;

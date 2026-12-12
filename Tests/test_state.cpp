@@ -1696,6 +1696,9 @@ void testDataHolderInstances() {
         a.SetTransactionManager(std::make_unique<TransactionManager>());
         b.SetTransactionManager(std::make_unique<TransactionManager>());
         CHECK(a.GetTransactionManager() != b.GetTransactionManager());
+        // Independent of the test order: the process instance gets its own manager here.
+        DataHolder::GetInstance().resetForTests();
+        DataHolder::GetInstance().SetTransactionManager(std::make_unique<TransactionManager>());
         CHECK(a.GetTransactionManager() != DataHolder::GetInstance().GetTransactionManager());
 
         CHECK(a.sheetSet("L;loan-a;Car;12000;4.5;2024-01-01;2029-01-01;223.71"));

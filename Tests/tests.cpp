@@ -96,6 +96,7 @@ void testLoadKeepsEachRowOnce();
 void testSpending();
 void testWatchlist();
 void testWrapUpCrypto();
+void testWrapUpJanuary();
 void testCurveTwelveColumns();
 void testLedgerRebuildOnLoad();
 void testOpenPositions();
@@ -199,6 +200,7 @@ int main() {
     testSpending();
     testWatchlist();
     testWrapUpCrypto();
+    testWrapUpJanuary();
     testCurveTwelveColumns();
     testLedgerRebuildOnLoad();
     testOpenPositions();
