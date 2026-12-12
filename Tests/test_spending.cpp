@@ -1008,3 +1008,15 @@ void testManualEntry() {
 // A save carries no wallet ledgers: the load rebuilds them from each stored
 // row's apply path, and the rebuilt ledgers must equal what the live import
 // booked (else every per-wallet series is empty after a plain load).
+
+void testCoreLogLevel() {
+    SECTION("LOGLEVEL query: read, set, refuse out of range, kept over a re-init");
+    CHECK(coreQuery("LOGLEVEL") == std::vector<std::string>{"3"});
+    CHECK(coreQuery("LOGLEVEL;2") == std::vector<std::string>{"2"});
+    CHECK(coreQuery("LOGLEVEL;9") == std::vector<std::string>{"2"});
+    CHECK(coreQuery("LOGLEVEL;x") == std::vector<std::string>{"2"});
+    CHECK(init("tests.log", ""));
+    CHECK(FileLog::getMaxLogLevel() == FileLog::LOG_VERBOSE);
+    CHECK(coreQuery("LOGLEVEL;3") == std::vector<std::string>{"3"});
+    CHECK(FileLog::getMaxLogLevel() == FileLog::LOG_DEBUG);
+}

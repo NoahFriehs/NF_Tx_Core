@@ -20,9 +20,15 @@
 
 
 
+namespace {
+// The core log's level for this process: every init re-applies it, so a
+// switch made once (the app's debug setting, the tester's --log-level) holds.
+int coreLogLevel = FileLog::LOG_DEBUG;
+} // namespace
+
 bool init(const std::string &logFilePath, const std::string &loadDirPath) {
 
-    FileLog::init(logFilePath, true, FileLog::LOG_DEBUG);
+    FileLog::init(logFilePath, true, coreLogLevel);
 
     FileLog::i("library", "Initializing...");
 
@@ -81,7 +87,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
     TransactionManager::setParseBudgetMs(parseBudgetMs);
     const ParseBudgetRelease budgetRelease;
 
-    FileLog::init(logFilePath, true, FileLog::LOG_DEBUG);
+    FileLog::init(logFilePath, true, coreLogLevel);
 
     FileLog::i("library", "Initializing with data, with mode " + std::to_string(mode) + "...");
 
@@ -209,7 +215,7 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
     }
     TransactionManager *transactionManager = dataHolder.GetTransactionManager();
 
-    FileLog::init(logFilePath, true, FileLog::LOG_DEBUG);
+    FileLog::init(logFilePath, true, coreLogLevel);
 
     // Every route below runs under the caller's budget (the mapped and the
     // statement imports included).
@@ -569,6 +575,19 @@ std::vector<std::string> mappedBuiltins() {
 // manager is needed, so these are safe to call before any init (they report
 // the not-cut defaults then).
 std::vector<std::string> coreQuery(const std::string &query) {
+    // "LOGLEVEL" reads, "LOGLEVEL;<2-6>" sets the core log's level (2 =
+    // VERBOSE adds the per-merchant recurring verdicts - merchant names and
+    // amounts, so only debug builds and the tester offer it).
+    if (query == "LOGLEVEL" || query.rfind("LOGLEVEL;", 0) == 0) {
+        if (query.size() > 9) {
+            const std::string arg = query.substr(9);
+            if (arg.size() == 1 && arg[0] >= '0' + FileLog::LOG_VERBOSE && arg[0] <= '0' + FileLog::LOG_ERROR) {
+                coreLogLevel = arg[0] - '0';
+                FileLog::setMaxLogLevel(coreLogLevel);
+            }
+        }
+        return {std::to_string(coreLogLevel)};
+    }
     return DataHolder::GetInstance().query(query);
 }
 

@@ -93,6 +93,7 @@ void testReturnMetrics();
 void testUtf16Boundary();
 void testDetectMode();
 void testManualEntry();
+void testCoreLogLevel();
 void testLoadKeepsEachRowOnce();
 void testSpending();
 void testWatchlist();
@@ -199,6 +200,7 @@ int main() {
     testUtf16Boundary();
     testDetectMode();
     testManualEntry();
+    testCoreLogLevel();
     testLoadKeepsEachRowOnce();
     testSpending();
     testWatchlist();

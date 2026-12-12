@@ -238,7 +238,8 @@ int detectMode(const std::vector<std::string> &lines);
 
 //! The computed read views of the live core (DataHolder::query): one
 //! query string in ("SPEND;2026-11", "RECURRING", ...), lines out. Empty
-//! for an unknown query or no live core.
+//! for an unknown query or no live core. "LOGLEVEL[;<2-6>]" (needs no live
+//! core) reads / sets the core log's level for the process.
 std::vector<std::string> coreQuery(const std::string &query);
 
 //! The mapping screen's preview of [lines] read through the profile line
