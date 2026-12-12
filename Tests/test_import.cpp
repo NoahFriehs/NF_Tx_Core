@@ -118,6 +118,7 @@ void testCardFixture() {
     const auto &cw = tm.getCardWallets();
     CHECK(cw.size() == 4);                      // one wallet per merchant
     CHECK(cw.count("Supermarket") == 1);
+    checkLedgersSurviveLoad(tm, "cdc-card");
     CHECK(cw.count("Cafeteria") == 1);
     CHECK(cw.count("Streaming") == 1);
     CHECK(cw.count("Groceries") == 1);

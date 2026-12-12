@@ -300,6 +300,7 @@ static void testMappedForeignCurrency() {
     }
     CHECK(sale);
     CHECK_NEAR(tm.getTotalMoneySpent(), 125.625 - 54.75, 1e-9);
+    checkLedgersSurviveLoad(tm, "mapped-trades");
 }
 
 static void testMappedBank() {
@@ -322,6 +323,7 @@ static void testMappedBank() {
     double spent = 0.0;
     for (const auto &r: spend) spent += r.eur;
     CHECK_NEAR(spent, 1257.96, 1e-9);
+    checkLedgersSurviveLoad(tm, "mapped-bank");
 
     // A card profile with the cash switch on still books each payment once (the card wallet).
     MappedCsv::Profile withCash = p;
