@@ -72,7 +72,7 @@ std::vector<std::pair<std::string, SpendCategory>> keywords();
 //! The payments and refunds of the card bucket. Top-ups, transfers,
 //! excluded rows (REFUNDED/Declined) and other credits are left out. Sign:
 //! a CDC card or manual row books a payment negative, a Curve row
-//! positive (the Curve rows are the ones that carry a card hash). A row
+//! positive (told apart by the row source, see RowSource.h). A row
 //! dated outside kFirstSpendYear..kLastSpendYear is left out (and logged),
 //! which keeps history() to a bounded month range.
 constexpr int kFirstSpendYear = 2000;

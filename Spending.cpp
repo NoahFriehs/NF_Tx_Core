@@ -1,7 +1,6 @@
 // See Spending.h for the contract.
 
 #include "Spending.h"
-#include "TradeRepublic.h"
 
 #include <algorithm>
 #include <cctype>
@@ -10,6 +9,7 @@
 
 #include "BalanceSheet.h"
 #include "FileLog.h"
+#include "RowSource.h"
 
 namespace {
 
@@ -320,12 +320,14 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
             ++undated;
             continue;
         }
-        const std::string &hash = d.transactionHash;
-        // A mapped file's card row books its signed cash (a payment negative)
-        // like a manual or Trade Republic row, not a Curve funding amount.
-        const bool mapped = hash.rfind("mp:", 0) == 0 || hash.rfind("mpd:", 0) == 0;
-        const bool curve = !hash.empty() && hash.rfind("manual:", 0) != 0 && !mapped &&
-                           !TrStatement::isTradeRepublicHash(hash);
+        // Only a Curve row books the positive funding amount; every other
+        // card source (CDC card, manual, mapped, Trade Republic) books its
+        // signed cash, a payment negative. The row's source says which; a
+        // row without one gets it from its marks.
+        const std::string source = tx.getSource().empty()
+                                   ? guessRowSource(d.transactionHash, d.notes, d.transactionTypeString, true)
+                                   : tx.getSource();
+        const bool curve = source == RowSourceTag::kCurve;
         // A Curve row's EUR is the funding amount (its "native" is the
         // foreign-spend amount, in the foreign currency).
         const auto value = static_cast<double>(curve ? d.amount : d.nativeAmount);

@@ -707,6 +707,11 @@ void testSpending() {
             CHECK(cardRows.size() == 1);
             CHECK((Spending::history(cardRows, {}, true, SpendCategory::Other) ==
                    std::vector<std::string>{"HIS;2026-03;2.5"}));
+            // The row's source decides the sign, not whether it has a hash:
+            // a hashed CDC card payment is still a payment.
+            dated.setTransactionHash("cdc-card-row-hash");
+            const auto hashed = Spending::rowsFrom({dated});
+            CHECK(hashed.size() == 1 && std::fabs(hashed[0].eur - 2.5) < 1e-9);
         }
         CHECK(rec.size() == 4);
         CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4;30;0");
