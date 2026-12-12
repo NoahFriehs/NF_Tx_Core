@@ -288,6 +288,22 @@ static void testMappedBank() {
     for (const auto &r: spend) spent += r.eur;
     CHECK_NEAR(spent, 1257.96, 1e-9);
 
+    // A card profile with the cash switch on still books each payment once (the card wallet).
+    MappedCsv::Profile withCash = p;
+    withCash.bookCash = true;
+    TransactionManager both;
+    CHECK(both.importMapped(lines, withCash) == 3);
+    CHECK(both.getWallets().empty());
+    CHECK(both.getCardTransactions().size() == tm.getCardTransactions().size());
+
+    // The parse budget cuts a mapped import like every other route.
+    TransactionManager::setParseBudgetMs(-1);   // expires before the first row
+    TransactionManager cut;
+    CHECK(cut.importMapped(lines, p) == 0);
+    CHECK(TransactionManager::wasLastParseCutByBudget());
+    CHECK(TransactionManager::lastParseUnprocessedRows() == 3);
+    TransactionManager::setParseBudgetMs(0);
+
     // A header that differs is no match for the detection, but an explicit import reads the fixed row.
     std::vector<std::string> other = lines;
     other[2] = "Datum;Empfänger;Zweck;Betrag";

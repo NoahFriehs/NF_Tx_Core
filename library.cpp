@@ -115,7 +115,6 @@ bool initWithData(const std::vector<std::string> &data, int mode,
     if (mode == Mode::Custom) {
         MappedCsv::Profile profile;
         std::vector<std::string> lines;
-        TransactionManager::setParseBudgetMs(0);
         if (!mappedInput(data, profile, lines)) return false;
         auto mappedManager = std::make_unique<TransactionManager>();
         if (mappedManager->importMapped(lines, profile) == 0) {
@@ -212,6 +211,11 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
 
     FileLog::init(logFilePath, true, FileLog::LOG_DEBUG);
 
+    // Every route below runs under the caller's budget (the mapped and the
+    // statement imports included).
+    TransactionManager::setParseBudgetMs(parseBudgetMs);
+    const ParseBudgetRelease budgetRelease;
+
     if (mode == Mode::OwnExport) {
         // A restore replaces the whole state; it is never added on top.
         FileLog::e("library", "appendWithData: the app's own export can only start a model");
@@ -239,9 +243,6 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
 
     FileLog::i("library", "Appending data, with mode " + std::to_string(mode) + "...");
     FileLog::i("library", "Data size: " + std::to_string(data.size()));
-
-    TransactionManager::setParseBudgetMs(parseBudgetMs);
-    const ParseBudgetRelease budgetRelease;
 
     TimeSpan timeSpan;
     timeSpan.start();

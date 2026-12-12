@@ -344,7 +344,14 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
     }
     const std::string kOpeningKind = "Trade Republic Opening balance";
     int openingId = -1;
+    size_t seen = 0;
     for (const auto &row: rows) {
+        if (parseBudgetExceeded()) {
+            FileLog::e("TransactionManager", "Parse budget exceeded: Trade Republic import stopped early");
+            markLastParseCut(static_cast<int>(rows.size() - seen));
+            break;
+        }
+        ++seen;
         if (!csv && exportTo != 0 && dayOf(row.date) >= exportFrom && dayOf(row.date) <= exportTo) {
             ++covered;
             continue;
@@ -594,7 +601,14 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     size_t booked = 0;
     size_t duplicates = 0;
     size_t unconverted = 0;
+    size_t seen = 0;
     for (const auto &row: parsed.rows) {
+        if (parseBudgetExceeded()) {
+            FileLog::e("TransactionManager", "Parse budget exceeded: mapped import stopped early");
+            markLastParseCut(static_cast<int>(parsed.rows.size() - seen));
+            break;
+        }
+        ++seen;
         const std::string token = MappedCsv::kindToken(row.kind);
         // The kind token rides the hash: later passes (tax, income) read
         // the row's kind without the profile.
@@ -609,8 +623,10 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         bool rowBooked = false;
 
         // The cash leg: the gross amount less what the row's fee and tax took.
-        if (profile.bookCash && row.kind != Kind::Reward && row.kind != Kind::TransferIn &&
-            row.kind != Kind::TransferOut) {
+        // A card file's payments are its card wallet's alone (no cash account
+        // behind it here): a cash leg too would count each one twice.
+        if (profile.bookCash && profile.target != MappedCsv::Target::Card && row.kind != Kind::Reward &&
+            row.kind != Kind::TransferIn && row.kind != Kind::TransferOut) {
             long double cash = row.cash;
             if (row.kind == Kind::Buy) cash -= row.fee;
             if (row.kind == Kind::Sell) cash -= row.fee + row.tax;
