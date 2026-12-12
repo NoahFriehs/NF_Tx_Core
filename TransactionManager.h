@@ -330,6 +330,9 @@ public:
     //! [getTotalValueOfAssetsIncludingBuffer]: a negative buffer counts 0.
     std::map<std::string, double> getWalletValues() const;
 
+    //! The currencies held (non-zero amount) whose wallet value is not positive: no price.
+    std::set<std::string> getUnpricedHeld() const;
+
     //! Return the total value of assets on card
     double getTotalValueOfAssetsCard() const;
 

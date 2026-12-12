@@ -105,9 +105,11 @@ Compositions parseFetched(const std::string &lines) {
 }
 
 std::vector<std::string> compute(const std::string &dimension, const std::map<std::string, double> &values,
-                                 const Compositions &fetched, const Compositions &manual) {
+                                 const Compositions &fetched, const Compositions &manual,
+                                 const std::set<std::string> &unpriced) {
     std::map<std::string, double> slices;
     std::vector<std::string> sources;
+    std::vector<std::string> scaled;
     double total = 0;
     for (const auto &[currency, value]: values) {
         if (!(value > 0)) continue;
@@ -135,6 +137,10 @@ std::vector<std::string> compute(const std::string &dimension, const std::map<st
             slices["UNKNOWN"] += value;
             continue;
         }
+        double sum = 0;
+        for (const auto &[key, pct]: w)
+            if (pct > 0) sum += pct;
+        if (sum > 100.5) scaled.push_back("LS;" + currency + ";" + num(sum));
         for (const auto &[key, pct]: normalized(w)) slices[key] += value * pct / 100.0;
     }
 
@@ -144,6 +150,8 @@ std::vector<std::string> compute(const std::string &dimension, const std::map<st
     for (const auto &[key, eur]: ordered)
         out.push_back("LT;" + key + ";" + num(eur) + ";" + num(total > 0 ? eur / total * 100.0 : 0.0));
     out.insert(out.end(), sources.begin(), sources.end());
+    out.insert(out.end(), scaled.begin(), scaled.end());
+    for (const auto &currency: unpriced) out.push_back("LU;" + currency);
     out.push_back("LTOT;" + num(total));
     return out;
 }

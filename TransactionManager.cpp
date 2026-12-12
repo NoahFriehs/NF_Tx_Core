@@ -783,6 +783,14 @@ std::map<std::string, double> TransactionManager::getWalletValues() const {
     return out;
 }
 
+std::set<std::string> TransactionManager::getUnpricedHeld() const {
+    std::set<std::string> out;
+    for (const auto &[currency, balance]: walletBalanceMap)
+        if (currency != "EUR" && std::fabs(static_cast<double>(balance.balance)) > 1e-9 && !(balance.nativeBalance > 0))
+            out.insert(currency);
+    return out;
+}
+
 double TransactionManager::getTotalBonus() const {
     return walletsBalance.nativeBonusBalance;
 }

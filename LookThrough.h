@@ -9,6 +9,7 @@
 #define NF_TX_CORE_LOOKTHROUGH_H
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -35,9 +36,14 @@ Compositions parseFetched(const std::string &lines);
 //!       composition in the dimension), OTHER
 //!   "LF;<isin>;<eur>;<MANUAL|FETCHED|NONE|DIRECT>" per security: where its
 //!       split came from (DIRECT = a single stock, counted as itself)
+//!   "LS;<isin>;<percent>" per fund whose weights summed above 100.5 %
+//!       (scaled down; issuer rounding below that is not worth a note)
+//!   "LU;<currency>" per held wallet in [unpriced]: in no slice and not
+//!       in the total, so the caller can say why the total is short
 //!   "LTOT;<eur>" the total
 std::vector<std::string> compute(const std::string &dimension, const std::map<std::string, double> &values,
-                                 const Compositions &fetched, const Compositions &manual);
+                                 const Compositions &fetched, const Compositions &manual,
+                                 const std::set<std::string> &unpriced = {});
 
 } // namespace LookThrough
 

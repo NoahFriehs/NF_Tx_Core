@@ -63,6 +63,16 @@ static void testLookThroughSlices() {
     CHECK_NEAR(slice(holding, "US0378331005"), 200, 1e-9);
 }
 
+static void testLookThroughUnpriced() {
+    SECTION("look-through: a held wallet without a price is named, in no slice and not in the total");
+    const auto out = LookThrough::compute("COUNTRY", {{"BTC", 300}, {"VVS", 0}}, {}, {}, {"VVS"});
+    CHECK(has(out, "LU;VVS"));
+    CHECK(has(out, "LTOT;300"));
+    CHECK_NEAR(slice(out, "CRYPTO"), 300, 1e-9);
+    const auto none = LookThrough::compute("COUNTRY", {{"BTC", 300}}, {}, {});
+    CHECK(std::none_of(none.begin(), none.end(), [](const std::string &l) { return l.rfind("LU;", 0) == 0; }));
+}
+
 static void testLookThroughScaling() {
     SECTION("look-through: published weights above 100 % scaled down");
     const auto fetched = LookThrough::parseFetched("FC;IE00B4L5Y983;SECTOR;IT;80|FC;IE00B4L5Y983;SECTOR;Health;40");
@@ -70,6 +80,12 @@ static void testLookThroughScaling() {
     CHECK_NEAR(slice(out, "IT"), 200, 1e-9);
     CHECK_NEAR(slice(out, "Health"), 100, 1e-9);
     CHECK(slice(out, "OTHER") < 0);
+    CHECK(has(out, "LS;IE00B4L5Y983;120"));
+    // Issuer rounding is not worth a note.
+    const auto rounded = LookThrough::compute(
+            "SECTOR", {{"IE00B4L5Y983", 300}},
+            LookThrough::parseFetched("FC;IE00B4L5Y983;SECTOR;IT;60.3|FC;IE00B4L5Y983;SECTOR;Health;40"), {});
+    CHECK(std::none_of(rounded.begin(), rounded.end(), [](const std::string &l) { return l.rfind("LS;", 0) == 0; }));
     CHECK(LookThrough::regionOf("US") == "NORTH_AMERICA");
     CHECK(LookThrough::regionOf("JP") == "JAPAN");
     CHECK(LookThrough::regionOf("TW") == "ASIA_PACIFIC");
@@ -100,5 +116,6 @@ static void testFundSplitSheet() {
 void testLookThrough() {
     testLookThroughSlices();
     testLookThroughScaling();
+    testLookThroughUnpriced();
     testFundSplitSheet();
 }

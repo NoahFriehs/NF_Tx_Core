@@ -360,7 +360,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &s: sheet_.getFundSplits())
             for (const auto &[key, pct]: s.weights) manual[s.isin][s.dimension][key] += pct;
         return LookThrough::compute(dimension, transactionManager->getWalletValues(),
-                                    LookThrough::parseFetched(fetched), manual);
+                                    LookThrough::parseFetched(fetched), manual, transactionManager->getUnpricedHeld());
     }
     if (head == "TAX" || head == "E1KV") {
         std::map<std::pair<int, std::string>, double> deemed;
