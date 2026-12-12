@@ -302,10 +302,18 @@ SpendCategory categorize(const std::string &merchant, const std::string &exportC
 
 std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions) {
     std::vector<SpendRow> rows;
+    int undated = 0;
     for (const auto &tx: cardTransactions) {
         if (tx.isExcludedFromTotals()) continue;
         const TransactionData d = tx.getTransactionData();
         if (d.transactionTypeString == "EUR -> EUR") continue;   // a card top-up
+        // A row without a usable date (an empty timestamp parses as 1900)
+        // would stretch the month history over a century of empty months.
+        const int year = d.transactionDate.tm_year + 1900;
+        if (year < kFirstSpendYear || year > kLastSpendYear) {
+            ++undated;
+            continue;
+        }
         const std::string &hash = d.transactionHash;
         // A mapped file's card row books its signed cash (a payment negative)
         // like a manual or Trade Republic row, not a Curve funding amount.
@@ -323,7 +331,7 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
         SpendRow row;
         row.merchant = d.description;
         row.key = merchantKey(d.description);
-        row.year = d.transactionDate.tm_year + 1900;
+        row.year = year;
         row.month = d.transactionDate.tm_mon + 1;
         row.epochDay = epochDay(row.year, row.month, d.transactionDate.tm_mday);
         row.eur = eur;
@@ -332,6 +340,11 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
             row.exportCategory = sep == std::string::npos ? d.notes : d.notes.substr(0, sep);
         }
         rows.push_back(std::move(row));
+    }
+    if (undated > 0) {
+        FileLog::w("Spending", std::to_string(undated) + " card row(s) dated outside " +
+                               std::to_string(kFirstSpendYear) + "-" + std::to_string(kLastSpendYear) +
+                               " left out of spending");
     }
     return rows;
 }

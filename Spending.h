@@ -69,7 +69,11 @@ SpendCategory categorize(const std::string &merchant, const std::string &exportC
 //! The payments and refunds of the card bucket. Top-ups, transfers,
 //! excluded rows (REFUNDED/Declined) and other credits are left out. Sign:
 //! a CDC card or manual row books a payment negative, a Curve row
-//! positive (the Curve rows are the ones that carry a card hash).
+//! positive (the Curve rows are the ones that carry a card hash). A row
+//! dated outside kFirstSpendYear..kLastSpendYear is left out (and logged),
+//! which keeps history() to a bounded month range.
+constexpr int kFirstSpendYear = 2000;
+constexpr int kLastSpendYear = 2100;
 std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions);
 
 //! The category of one row: the user override for its key, else categorize.

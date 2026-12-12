@@ -690,6 +690,17 @@ void testSpending() {
         CHECK(allMonths.front() == "HIS;2025-01;5");
         CHECK(allMonths.back() == "HIS;2026-05;63.58");
         CHECK(Spending::history({}, {}, true, SpendCategory::Other).empty());
+        // A card row with an empty date (it parses as 1900) is left out, so
+        // the history is one month, not a century of empty ones.
+        {
+            BaseTransaction undated, dated;
+            undated.parseCard(",coffee,EUR,-3.20,EUR,-3.20,EUR,-3.20,-3.20,card_purchase,");
+            dated.parseCard("2026-03-01 09:00:00,bakery,EUR,-2.50,EUR,-2.50,EUR,-2.50,-2.50,card_purchase,");
+            const auto cardRows = Spending::rowsFrom({undated, dated});
+            CHECK(cardRows.size() == 1);
+            CHECK((Spending::history(cardRows, {}, true, SpendCategory::Other) ==
+                   std::vector<std::string>{"HIS;2026-03;2.5"}));
+        }
         CHECK(rec.size() == 4);
         CHECK(rec[0] == "REC;Strom AG;UTILITIES;60;MONTHLY;2026-04-10;2026-05-10;4;30;0");
         CHECK(rec[1] == "REC;Gym Club;ENTERTAINMENT;9.9;WEEKLY;2026-05-22;2026-05-29;4;7;0");
