@@ -167,21 +167,32 @@ bool BaseTransaction::CurveColumns::fromHeader(const std::string &header, CurveC
     c.foreignAmount = c.foreignCurrency = c.cardName = c.cardLast4 = -1;
     c.type = c.category = c.notes = -1;
     auto starts = [](const std::string &s, const char *p) { return s.rfind(p, 0) == 0; };
+    // Two columns for one role ("Date ..." twice) would stamp every row from
+    // whichever comes last: such a header is not read.
+    bool ambiguous = false;
+    auto assign = [&ambiguous](int &slot, int idx) {
+        if (slot >= 0) ambiguous = true;
+        slot = idx;
+    };
     for (size_t i = 0; i < names.size(); ++i) {
         const std::string &n = names[i];
         const int idx = static_cast<int>(i);
-        if (starts(n, "Date")) c.date = idx;
-        else if (starts(n, "Time")) c.time = idx;
-        else if (n == "Merchant") c.merchant = idx;
-        else if (starts(n, "Txn Amount (Funding Card)")) c.fundAmount = idx;
-        else if (starts(n, "Txn Currency (Funding Card)")) c.fundCurrency = idx;
-        else if (starts(n, "Txn Amount (Foreign Spend)")) c.foreignAmount = idx;
-        else if (starts(n, "Txn Currency (Foreign Spend)")) c.foreignCurrency = idx;
-        else if (n == "Card Name") c.cardName = idx;
-        else if (starts(n, "Card Last 4")) c.cardLast4 = idx;
-        else if (n == "Type") c.type = idx;
-        else if (n == "Category") c.category = idx;
-        else if (n == "Notes") c.notes = idx;
+        if (starts(n, "Date")) assign(c.date, idx);
+        else if (starts(n, "Time")) assign(c.time, idx);
+        else if (n == "Merchant") assign(c.merchant, idx);
+        else if (starts(n, "Txn Amount (Funding Card)")) assign(c.fundAmount, idx);
+        else if (starts(n, "Txn Currency (Funding Card)")) assign(c.fundCurrency, idx);
+        else if (starts(n, "Txn Amount (Foreign Spend)")) assign(c.foreignAmount, idx);
+        else if (starts(n, "Txn Currency (Foreign Spend)")) assign(c.foreignCurrency, idx);
+        else if (n == "Card Name") assign(c.cardName, idx);
+        else if (starts(n, "Card Last 4")) assign(c.cardLast4, idx);
+        else if (n == "Type") assign(c.type, idx);
+        else if (n == "Category") assign(c.category, idx);
+        else if (n == "Notes") assign(c.notes, idx);
+    }
+    if (ambiguous) {
+        FileLog::w("BaseTransaction", "Curve header names one column role twice; not read as Curve");
+        return false;
     }
     if (c.date < 0 || c.merchant < 0 || c.fundAmount < 0 || c.fundCurrency < 0 || c.type < 0) return false;
     c.count = names.size();

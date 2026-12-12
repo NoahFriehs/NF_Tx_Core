@@ -98,6 +98,7 @@ void testWatchlist();
 void testWrapUpCrypto();
 void testWrapUpJanuary();
 void testCurveTwelveColumns();
+void testCurveAmbiguousHeader();
 void testLedgerRebuildOnLoad();
 void testOpenPositions();
 void testCdcSellBalances();
@@ -202,6 +203,7 @@ int main() {
     testWrapUpCrypto();
     testWrapUpJanuary();
     testCurveTwelveColumns();
+    testCurveAmbiguousHeader();
     testLedgerRebuildOnLoad();
     testOpenPositions();
     testCdcSellBalances();

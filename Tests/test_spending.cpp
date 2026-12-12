@@ -430,6 +430,16 @@ static SpendRow spendRow(const std::string &merchant, int y, int m, int d, doubl
     return r;
 }
 
+void testCurveAmbiguousHeader() {
+    SECTION("curve: a header naming one role twice is not read as Curve");
+    BaseTransaction::CurveColumns c;
+    CHECK(BaseTransaction::CurveColumns::fromHeader(
+            "Date (YYYY-MM-DD as UTC),Merchant,Txn Amount (Funding Card),Txn Currency (Funding Card),Type", c));
+    CHECK(!BaseTransaction::CurveColumns::fromHeader(
+            "Date (YYYY-MM-DD as UTC),Merchant,Txn Amount (Funding Card),Txn Currency (Funding Card),Type,"
+            "Date of export", c));
+}
+
 void testCurveTwelveColumns() {
     DataHolder::GetInstance().resetForTests();
     SECTION("curve: the current export layout (Export Format .. Fees, header mapped by name)");

@@ -56,6 +56,10 @@ std::string merchantKey(const std::string &merchant);
 
 //! [merchant] for display: the per-payment references and the card /
 //! refund prefixes removed, case kept ("PAYPAL *SPOTIFY 1111" -> "PAYPAL SPOTIFY").
+//! A reference is a heuristic: a token starting with '#', with 3+ digits, or
+//! 6+ characters mixing digits and letters. A shorter mixed reference
+//! ("1A2B") stays and splits the merchant; a numeric part of a name
+//! ("Cafe 1234") is dropped and merges two shops.
 std::string displayMerchant(const std::string &merchant);
 
 //! The category of [merchant]: an export category that maps onto the
@@ -95,7 +99,7 @@ std::vector<std::string> history(const std::vector<SpendRow> &rows,
 
 //! The merchants of [year]/[month] (year 0 = all time), the largest spend
 //! first: "MER;<merchant>;<token>;<eur>;<payments>;<overridden 0|1>"
-//! (the merchant ';;'-escaped).
+//! (the merchant in its display form, see displayMerchant; ';;'-escaped).
 std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
                                    const std::map<std::string, SpendCategory> &overrides,
                                    int year, int month);
@@ -108,7 +112,7 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
 //! from four on a varying amount is flagged, not rejected, and its
 //! typicalEur is the average (a steady one shows the median). Still active =
 //! the next payment at most one interval overdue, judged as of the earlier
-//! of [todayEpochDay] and the last payment in [rows]. Largest monthly cost
+//! of [todayEpochDay] and the newest date of any row in [rows]. Largest monthly cost
 //! first:
 //! "REC;<merchant>;<token>;<typicalEur>;<WEEKLY|MONTHLY|YEARLY|DAYS>;
 //!  <lastDate>;<nextDate>;<payments>;<intervalDays>;<variable 0|1>"

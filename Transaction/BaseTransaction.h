@@ -33,7 +33,8 @@ public:
         size_t count = 11;
 
         //! Maps a header row; false = not a Curve header (Date, Merchant,
-        //! the funding amount + currency and Type are required).
+        //! the funding amount + currency and Type are required, and no role
+        //! may match two columns).
         static bool fromHeader(const std::string &header, CurveColumns &out);
     };
 
