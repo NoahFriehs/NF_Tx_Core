@@ -108,7 +108,9 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
 //! WEEKLY (median gap 5-9 days), MONTHLY (25-35), YEARLY (350-380, two
 //! payments suffice) or any other interval of 10-120 days (DAYS) - with
 //! every gap inside that window except one per four payments, and no gap
-//! over three times the median one. Three
+//! over three times the median one. A pause (over three times the rhythm
+//! of the whole history and of the run after it) ends a run: a payment that restarted is
+//! judged on its payments since the last pause. Three
 //! payments must also agree on the amount (within 25 % of the median);
 //! from four on a varying amount is flagged, not rejected, and its
 //! typicalEur is the average (a steady one shows the median). Still active =

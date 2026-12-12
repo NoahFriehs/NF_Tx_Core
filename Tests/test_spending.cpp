@@ -598,17 +598,44 @@ void testSpending() {
         // The varying basket shows its average (787 / 11), not the median 64.2.
         CHECK(deliveries.size() == 1 && deliveries[0].find(";71.55;DAYS;") != std::string::npos);
 
-        // Monthly, but a five-month hole in the middle: no rhythm, though the
-        // quota (one per four payments) would let that one gap pass.
+        // A five-month pause ends a run: the gym that restarted is judged on
+        // its four payments since then.
         std::vector<SpendRow> holed;
         for (int month = 1; month <= 4; ++month) holed.push_back(spendRow("Gym", 2025, month, 3, 30.0));
         for (int month = 9; month <= 12; ++month) holed.push_back(spendRow("Gym", 2025, month, 3, 30.0));
-        CHECK(Spending::recurring(holed, {}, Spending::epochDay(2025, 12, 20)).empty());
-        // A gap of three missed payments is a hole as well.
-        std::vector<SpendRow> lapse;
-        for (int month = 1; month <= 4; ++month) lapse.push_back(spendRow("Gym", 2025, month, 3, 30.0));
-        for (int month = 8; month <= 12; ++month) lapse.push_back(spendRow("Gym", 2025, month, 3, 30.0));
-        CHECK(Spending::recurring(lapse, {}, Spending::epochDay(2025, 12, 20)).empty());
+        const auto restarted = Spending::recurring(holed, {}, Spending::epochDay(2025, 12, 20));
+        CHECK(restarted.size() == 1 && restarted[0].find(";MONTHLY;2025-12-03;2026-01-03;4;") != std::string::npos);
+        // One payment since the pause is no run yet.
+        holed.resize(5);
+        CHECK(Spending::recurring(holed, {}, Spending::epochDay(2025, 9, 20)).empty());
+        // A 6-week delivery paused for 563 days, then back with one skip:
+        // recurring on the run since the pause.
+        std::vector<SpendRow> paused;
+        long long shipped = Spending::epochDay(2023, 3, 1);
+        const int pausedGaps[] = {42, 42, 42, 43, 42, 42, 563, 42, 84, 42};
+        for (int i = 0; i <= 10; ++i) {
+            int y, m, dd;
+            Spending::civilFromEpochDay(shipped, y, m, dd);
+            paused.push_back(spendRow("YFOOD.EU", y, m, dd, i % 2 ? 31.44 : 47.58));
+            if (i < 10) shipped += pausedGaps[i];
+        }
+        const auto resumed = Spending::recurring(paused, {}, shipped + 13);
+        CHECK(resumed.size() == 1 && resumed[0].find(";DAYS;") != std::string::npos &&
+              resumed[0].substr(resumed[0].size() - 7) == ";4;42;0");
+        // A delivery app ordered from every few days, quiet for 83 days, then
+        // used steadily: recurring on the run since that pause.
+        std::vector<SpendRow> takeaway;
+        long long ordered = Spending::epochDay(2025, 1, 2);
+        const int orderGaps[] = {2, 5, 7, 3, 11, 4, 6, 2, 9, 3, 5, 8, 1, 6, 83, 37, 19, 14};
+        for (int i = 0; i <= 18; ++i) {
+            int y, m, dd;
+            Spending::civilFromEpochDay(ordered, y, m, dd);
+            takeaway.push_back(spendRow("Takeaway App", y, m, dd, 20.0));
+            if (i < 18) ordered += orderGaps[i];
+        }
+        const auto steadyAgain = Spending::recurring(takeaway, {}, ordered + 10);
+        CHECK(steadyAgain.size() == 1 && steadyAgain[0].find(";DAYS;") != std::string::npos &&
+              steadyAgain[0].substr(steadyAgain[0].size() - 7) == ";4;19;0");
         // One skipped month charged two days late (62 days, over twice the
         // 30-day rhythm) is still monthly.
         std::vector<SpendRow> skipped;

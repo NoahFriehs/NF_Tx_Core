@@ -465,7 +465,23 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         for (size_t i = 1; i < list.size(); ++i) {
             gaps.push_back(static_cast<double>(list[i]->epochDay - list[i - 1]->epochDay));
         }
-        const double gap = median(gaps);
+        // A pause over three times the rhythm - of the whole history and of
+        // the run after it - ends a run: a payment that restarted (a paused
+        // delivery, an app used steadily again) is judged on its payments
+        // since the last pause. Same-day repeats give no rhythm to measure
+        // against, so it counts as at least 5 days.
+        long long pauseDays = 0;
+        const double wholeRhythm = std::max(5.0, median(gaps));
+        for (size_t i = gaps.size(); i-- > 0;) {
+            const std::vector<double> after(gaps.begin() + static_cast<std::ptrdiff_t>(i) + 1, gaps.end());
+            if (gaps[i] > 3 * wholeRhythm && (after.empty() || gaps[i] > 3 * median(after))) {
+                pauseDays = static_cast<long long>(gaps[i]);
+                list.erase(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+                gaps.erase(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+                break;
+            }
+        }
+        const double gap = gaps.empty() ? 0 : median(gaps);
         // Per candidate: why it was (not) taken - counted per [reason] for
         // the summary line, the detail only at VERBOSE (it names the
         // merchant and its amounts).
@@ -483,7 +499,9 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             FileLog::v("Recurring", "'" + key + "' " + std::to_string(list.size()) + " payments, gaps [" +
                                             gapList + "] median " + std::to_string(static_cast<long long>(gap)) +
                                             ", amounts " + money(lo) + ".." + money(hi) + ", last " +
-                                            isoDate(list.back()->epochDay) + ": " + outcome);
+                                            isoDate(list.back()->epochDay) +
+                                            (pauseDays ? " (since a " + std::to_string(pauseDays) + "-day pause)" : "") +
+                                            ": " + outcome);
         };
         struct Cadence {
             const char *name;
@@ -494,6 +512,10 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
                 {"MONTHLY", 25, 35, 30.4375, 1.0},
                 {"YEARLY", 350, 380, 365.25, 1.0 / 12.0},
         };
+        if (list.size() < 2) {
+            verdict("too few", "too few payments since the pause");
+            continue;
+        }
         const Cadence *cadence = nullptr;
         for (const auto &c: cadences) {
             if (gap >= c.lo && gap <= c.hi) cadence = &c;
@@ -512,8 +534,8 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             continue;
         }
         // One odd gap is tolerated per four payments, and none over three
-        // times the rhythm: a skipped payment or two is still the rhythm, a
-        // months-long hole is not.
+        // times the run's own rhythm: a skipped payment or two is still the
+        // rhythm, a months-long hole is not.
         const size_t allowed = list.size() / 4;
         size_t offGaps = 0;
         double widest = 0;
