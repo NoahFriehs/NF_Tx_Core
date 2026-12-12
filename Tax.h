@@ -53,8 +53,10 @@ struct Received {
 
 //! The prices compute() needs for [rows] (the manager's parsed rows):
 //! "FX;<cur>;<YYYY-MM-DD>" (EUR per unit of a currency on a day) and
-//! "PX;<coin>;<YYYY-MM-DD>" (EUR per coin on a transfer-in day).
-std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
+//! "PX;<coin>;<YYYY-MM-DD>" (EUR per coin on a transfer-in day, and a
+//! fund's price at the ends of a withholding year it was held through).
+//! [thisYear] as for compute().
+std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thisYear = 0);
 
 //! The overview of [rows]; [prices] = needs() lines with ";<value>"
 //! appended, '|'-joined. Lines:
@@ -79,7 +81,18 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 //!       flatex),
 //!       F = self-declared; fund distributions = income naming an IE/LU ISIN
 //!   "TDF;<year>;<isin>;<eur|->" per fund held at the end of a year before
-//!       the broker withheld: its entered deemed distribution, "-" = none
+//!       the broker withheld: its entered deemed distribution, "-" = none;
+//!       from the withholding years on only an entered one the broker did
+//!       not book (a broker deemed-distribution tax row for the ISIN in the
+//!       next calendar year covers the year)
+//!   "TDE;<year>;<isin>;<qty>;<estimate|->;<SHARE|FLAT|NONE>;<perShare|->;<sourceDay|->"
+//!       per fund held at the end of a withholding year that is neither
+//!       covered nor entered: an estimate in no total. SHARE = the fund's
+//!       last broker deemed distribution per share held (sourceDay = its
+//!       row) x qty; FLAT = the rule for funds without reports, 90 % of the
+//!       year's price gain, at least 10 % of the year-end price (an upper
+//!       bound); NONE = no price
+//!   "TDC;<year>;<isin>;<eur>" an entry for a covered year: not counted
 //!   "TSD;<YYYY-MM-DD>;<isin>;<qty>;<proceeds>;<basis>;<gain>" per security sale
 //!   "TW;<code>;<subject>;<value>" warnings: UNCOVERED (coin or ISIN, qty sold
 //!       beyond the known lots - basis 0), NOPRICE (cur or coin, day - valued
@@ -105,12 +118,14 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows);
 //!       donor's cost: basis 0 until it is entered).
 //! [deemed] = (year, ISIN) -> the entered deemed distribution in EUR;
 //! [options] = the years whose tax option is on (only 2022 has one);
-//! [received] = the user's marks on incoming transfers from someone else.
+//! [received] = the user's marks on incoming transfers from someone else;
+//! [thisYear] = the open calendar year: years before it close (0 = up to
+//! the last row's year).
 struct Received;
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
                                  const std::map<std::pair<int, std::string>, double> &deemed = {},
                                  const std::set<int> &options = {},
-                                 const std::vector<Received> &received = {});
+                                 const std::vector<Received> &received = {}, int thisYear = 0);
 
 //! One income payment (a dividend, a fund distribution, interest) or the
 //! broker's tax row on it, classified and valued as compute() does.

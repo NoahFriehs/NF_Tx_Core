@@ -542,10 +542,30 @@ std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
 
 namespace Tax {
 
-std::vector<std::string> needs(const std::vector<BaseTransaction> &rows) {
+std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thisYear) {
     std::set<std::string> out;
-    for (const auto &e: allEvents(rows)) {
+    const std::vector<Event> events = allEvents(rows);
+    // Funds held at the end of a withholding year: the flat estimate of
+    // their deemed distribution needs the year's first and last price.
+    const int openFrom = thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900;
+    std::map<std::string, double> fundQty;
+    int lastYear = 0;
+    auto closeYearsBefore = [&](int year) {
+        if (lastYear == 0) lastYear = year;
+        for (; lastYear < year; ++lastYear) {
+            if (lastYear < kWithheldFromYear || lastYear >= openFrom) continue;
+            for (const auto &[isin, qty]: fundQty) {
+                if (qty <= 1e-9) continue;
+                out.insert("PX;" + isin + ";" + std::to_string(lastYear - 1) + "-12-31");
+                out.insert("PX;" + isin + ";" + std::to_string(lastYear) + "-12-31");
+            }
+        }
+    };
+    for (const auto &e: events) {
         const std::string day = dayOf(e.date);
+        closeYearsBefore(e.date.tm_year + 1900);
+        if (isFundIsin(e.coin) && e.kind == Kind::SecBuy) fundQty[e.coin] += e.qty;
+        if (isFundIsin(e.coin) && e.kind == Kind::SecSell) fundQty[e.coin] = std::max(0.0, fundQty[e.coin] - e.qty);
         if (e.kind == Kind::Buy || e.kind == Kind::Sell || e.kind == Kind::SecBuy || e.kind == Kind::SecSell ||
             e.kind == Kind::Dividend || e.kind == Kind::Interest || e.kind == Kind::TaxPaid ||
             (e.kind == Kind::TransferIn && !e.valueCur.empty())) {
@@ -555,13 +575,14 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows) {
             out.insert("PX;" + e.coin + ";" + day);
         }
     }
+    if (lastYear != 0 && thisYear > 0) closeYearsBefore(thisYear);
     return {out.begin(), out.end()};
 }
 
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
                                  const std::map<std::pair<int, std::string>, double> &deemed,
                                  const std::set<int> &options,
-                                 const std::vector<Received> &received) {
+                                 const std::vector<Received> &received, int thisYear) {
     const std::map<std::string, double> price = parsePrices(prices);   // "FX;USD;2024-03-01" -> value
 
     std::vector<std::string> warnings;
@@ -602,6 +623,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
         auto &list = ids[ref];
         if (list.empty() || list.back() != id) list.push_back(id);
     };
+    const std::vector<Event> events = allEvents(rows);
     // Funds held at a year's end before the broker withholds: their deemed
     // distributions are not in the statement. An entered one is taxed in
     // that year and raises the fund's basis, so a later sale does not tax
@@ -613,18 +635,55 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     std::vector<std::pair<int, long>> taxedSales;
     std::set<long> taxRowDays;
     std::vector<std::string> deemedFunds;
+    // From the withholding years on the broker books a fund's deemed
+    // distribution once the fund has reported it, after the fund's year: a
+    // KESt row for it in the next calendar year covers the year's end.
+    std::set<std::pair<int, std::string>> covered;
+    // Per fund: the last broker deemed distribution per share held, and its day.
+    std::map<std::string, std::pair<double, std::string>> lastPerShare;
+    for (const auto &e: events)
+        if (e.kind == Kind::TaxPaid && e.deemedTax && isFundIsin(e.coin))
+            covered.insert({e.date.tm_year + 1900 - 1, e.coin});
     int lastYear = 0;
+    const int openFrom = thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900;
     auto closeYearsBefore = [&](int year) {
         if (lastYear == 0) lastYear = year;
         for (; lastYear < year; ++lastYear) {
-            if (lastYear >= kWithheldFromYear) continue;
+            if (lastYear >= kWithheldFromYear && lastYear >= openFrom) continue;
+            const bool withheldYear = lastYear >= kWithheldFromYear;
             for (auto &[isin, p]: positions) {
                 if (!isFundIsin(isin) || p.qty <= 1e-9) continue;
-                const std::string head = "TDF;" + std::to_string(lastYear) + ";" + isin + ";";
+                const std::string y4 = std::to_string(lastYear);
+                const std::string head = "TDF;" + y4 + ";" + isin + ";";
                 auto it = deemed.find({lastYear, isin});
+                if (withheldYear && covered.count({lastYear, isin}) > 0) {
+                    // The broker's row counts; an entry would count it twice.
+                    if (it != deemed.end()) deemedFunds.push_back("TDC;" + y4 + ";" + isin + ";" + num(it->second));
+                    continue;
+                }
                 if (it == deemed.end()) {
-                    deemedYears.insert(lastYear);
-                    deemedFunds.push_back(head + "-");
+                    if (!withheldYear) {
+                        deemedYears.insert(lastYear);
+                        deemedFunds.push_back(head + "-");
+                        continue;
+                    }
+                    // Not yet booked by the broker: an estimate, in no total.
+                    std::string line = "TDE;" + y4 + ";" + isin + ";" + num(p.qty) + ";";
+                    const auto share = lastPerShare.find(isin);
+                    const auto first = price.find("PX;" + isin + ";" + std::to_string(lastYear - 1) + "-12-31");
+                    const auto last = price.find("PX;" + isin + ";" + y4 + "-12-31");
+                    if (share != lastPerShare.end()) {
+                        line += num(share->second.first * p.qty) + ";SHARE;" + num(share->second.first) + ";" +
+                                share->second.second;
+                    } else if (first != price.end() && last != price.end()) {
+                        // The rule for a fund without reports: 90 % of the
+                        // year's gain, at least 10 % of the year-end price.
+                        const double perShare = std::max(0.9 * (last->second - first->second), 0.1 * last->second);
+                        line += num(perShare * p.qty) + ";FLAT;" + num(perShare) + ";-";
+                    } else {
+                        line += "-;NONE;-;-";
+                    }
+                    deemedFunds.push_back(line);
                     continue;
                 }
                 p.cost += it->second;
@@ -682,7 +741,6 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
         // acquisitions at market value, Alt or Neu by their own day.
         bool realizes = false;
     };
-    std::vector<Event> events = allEvents(rows);
     std::map<int, int> legsOfRow;   // id -> 1 out, 2 in, 3 both
     for (const auto &e: events) {
         if (e.kind == Kind::SwapOut) legsOfRow[e.id] |= 1;
@@ -759,7 +817,10 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                         sy.deemed += paid / kRate;
                         scope.deemed += paid / kRate;
                         // Taxed now, so a later sale must not tax it again.
-                        if (p.qty > 1e-9) p.cost += paid / kRate;
+                        if (p.qty > 1e-9) {
+                            p.cost += paid / kRate;
+                            lastPerShare[e.coin] = {paid / kRate / p.qty, day};
+                        }
                     }
                     if (e.brokerTaxRow) taxRowDays.insert(e.day);
                     note("TAXPAID:" + y4, e.id);
@@ -910,8 +971,9 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 break;
         }
     }
-    // Funds still held run up to the year before the broker withholds.
-    if (lastYear != 0) closeYearsBefore(std::max(lastYear + 1, kWithheldFromYear));
+    // Funds still held run up to the year before the broker withholds, or
+    // up to the open year when it is known.
+    if (lastYear != 0) closeYearsBefore(std::max({lastYear + 1, kWithheldFromYear, thisYear}));
 
     std::vector<std::string> out;
     for (const auto &[year, y]: years) {

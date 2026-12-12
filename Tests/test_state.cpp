@@ -769,6 +769,90 @@ void testTaxSecurities() {
         CHECK(Tax::compute(rows, "", deemed2023) == out);
     }
 
+    SECTION("tax: deemed distributions of funds held at the end of a withholding year");
+    {
+        int nextId = 905000;
+        auto row = [&nextId](const char *when, const char *currency, double amount, double native,
+                             const char *kind, const std::string &description = "") {
+            TransactionStruct s;
+            s.transactionId = nextId++;
+            s.transactionDate = TimestampConverter::stringToTm(when);
+            s.currencyType = currency;
+            s.amount = amount;
+            s.nativeAmount = native;
+            s.transactionTypeString = kind;
+            s.transactionType = ttConverter(kind);
+            s.notes = "EUR";
+            s.description = description;
+            BaseTransaction tx;
+            tx.setTransactionData(s);
+            return tx;
+        };
+        const std::string share = "IE00B4L5Y983", flat = "LU0274208692", none = "IE00BK5BQT80";
+        const std::vector<BaseTransaction> rows{
+                row("2024-02-01 10:00:00", share.c_str(), 10, 1000, "crypto_purchase"),
+                row("2025-01-10 10:00:00", flat.c_str(), 2, 200, "crypto_purchase"),
+                row("2025-01-10 10:00:00", none.c_str(), 3, 300, "crypto_purchase"),
+                // 2.75 KESt = 10 deemed income on 10 shares: 1 per share. It
+                // covers 2024 (before the withholding years: no effect).
+                row("2025-05-01 10:00:00", "EUR", -2.75, 0, "Trade Republic Ertrag", "Dividend equivalent for ISIN " + share),
+                // 5.50 = 20 on 10 shares, booked in 2026: covers 2025.
+                row("2026-06-01 10:00:00", "EUR", -5.5, 0, "Trade Republic Ertrag", "Dividend equivalent for ISIN " + share),
+        };
+        const auto needs = Tax::needs(rows, 2027);
+        auto needed = [&needs](const std::string &line) {
+            return std::find(needs.begin(), needs.end(), line) != needs.end();
+        };
+        for (const auto &isin: {share, flat, none})
+            for (const char *day: {"2024-12-31", "2025-12-31", "2026-12-31"})
+                CHECK(needed("PX;" + isin + ";" + day));
+        CHECK(!needed("PX;" + share + ";2023-12-31"));   // 2024 is no withholding year
+        CHECK(!needed("PX;" + share + ";2027-12-31"));   // 2027 is open
+        CHECK(Tax::needs(rows).size() < needs.size());  // 0 = up to the last row's year
+
+        const std::string prices = "PX;" + flat + ";2024-12-31;100|PX;" + flat + ";2025-12-31;110|PX;" + flat +
+                                   ";2026-12-31;160";
+        const std::map<std::pair<int, std::string>, double> entered{
+                {{2025, share}, 30.0}, {{2026, share}, 40.0}, {{2025, none}, 12.0}};
+        const auto out = Tax::compute(rows, prices, entered, {}, {}, 2027);
+        auto has = [&out](const std::string &line) {
+            return std::find(out.begin(), out.end(), line) != out.end();
+        };
+        // Covered by the 2026 row: the entry would count twice.
+        CHECK(has("TDC;2025;" + share + ";30"));
+        CHECK(!has("TDF;2025;" + share + ";30"));
+        // Not covered, entered: counted like before 2025.
+        CHECK(has("TDF;2026;" + share + ";40"));
+        CHECK(has("TDF;2025;" + none + ";12"));
+        // Flat rule: 90 % of the gain, at least 10 % of the year-end price.
+        CHECK(has("TDE;2025;" + flat + ";2;22;FLAT;11;-"));
+        CHECK(has("TDE;2026;" + flat + ";2;90;FLAT;45;-"));
+        CHECK(has("TDE;2026;" + none + ";3;-;NONE;-;-"));
+        CHECK(!has("TW;DEEMED;2025;0"));
+        CHECK(!has("TW;DEEMED;2026;0"));
+        for (const auto &l: out) CHECK(l.rfind("TDE;2027;", 0) != 0 && l.rfind("TDF;2027;", 0) != 0);
+
+        // Without the entry for 2026 the last broker row gives the per-share estimate.
+        const auto estimated = Tax::compute(rows, prices, {}, {}, {}, 2027);
+        CHECK(std::find(estimated.begin(), estimated.end(),
+                        "TDE;2026;" + share + ";10;20;SHARE;2;2026-06-01") != estimated.end());
+        // A broker row counts in the year it is booked; the counted entries
+        // add to their years: 2025 = 10 (row) + 12, 2026 = 20 (row) + 40.
+        // No estimate is in a total.
+        const auto deemedOf = [](const std::vector<std::string> &lines, const std::string &year) {
+            for (const auto &l: lines)
+                if (l.rfind("TS;" + year + ";", 0) == 0) return l.substr(l.rfind(';') + 1);
+            return std::string("?");
+        };
+        CHECK(deemedOf(out, "2025") == "22");
+        CHECK(deemedOf(out, "2026") == "60");
+        CHECK(deemedOf(estimated, "2025") == "10");
+        CHECK(deemedOf(estimated, "2026") == "20");
+        // Without the open year the old close applies: up to the last row's year.
+        const auto old = Tax::compute(rows, prices);
+        for (const auto &l: old) CHECK(l.rfind("TDE;2026;", 0) != 0);
+    }
+
     SECTION("tax: the transaction export's gross income with its own tax rows");
     {
         int nextId = 910000;

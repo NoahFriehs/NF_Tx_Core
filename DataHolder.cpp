@@ -342,7 +342,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (std::string c; std::getline(ss, c, '|');) if (!c.empty()) currencies.insert(c);
         return transactionManager->getSpentSeriesOf(currencies, window);
     }
-    if (head == "TAXNEEDS") return Tax::needs(transactionManager->getTransactions());
+    if (head == "TAXNEEDS")
+        return Tax::needs(transactionManager->getTransactions(), SheetSerde::todayWallClock().tm_year + 1900);
     if (head == "INCOME") {
         // "INCOME;<prices>": the TAXNEEDS lines with their values, '|'-joined.
         const std::tm today = SheetSerde::todayWallClock();
@@ -369,7 +370,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         std::vector<Tax::Received> received;
         for (const auto &r: sheet_.getReceivedMarks())
             received.push_back({r.coin, r.minute, r.amount, r.gift, r.basisEur, r.acqDay});
-        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed, options, received);
+        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed, options, received,
+                                        SheetSerde::todayWallClock().tm_year + 1900);
         if (head == "TAX") return lines;
         std::map<int, double> foreignWht;
         for (const auto &t: sheet_.getForeignTax()) foreignWht[t.year] += t.eur;
