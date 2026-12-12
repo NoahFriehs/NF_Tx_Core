@@ -225,10 +225,12 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
         MappedCsv::Profile profile;
         std::vector<std::string> lines;
         if (!mappedInput(data, profile, lines)) return false;
+        const size_t skipsBefore = transactionManager->getDuplicateSkips();
         const size_t booked = transactionManager->importMapped(lines, profile);
-        // A file whose rows were all booked by an earlier one is fine.
-        return booked > 0 || (transactionManager->getFailedLines() == 0 &&
-                              transactionManager->getDuplicateSkips() > 0);
+        // A file whose rows were all booked by an earlier one is fine, even
+        // with an unreadable line (a bank's summary row): the failed lines
+        // are reported on the success path.
+        return booked > 0 || transactionManager->getDuplicateSkips() > skipsBefore;
     }
     if (mode == Mode::Flatex) {
         const size_t booked = transactionManager->importFlatex(data);
@@ -236,9 +238,12 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
         return booked > 0 || transactionManager->getFailedLines() == 0;
     }
     if (mode == Mode::TradeRepublic) {
+        const size_t skipsBefore = transactionManager->getDuplicateSkips();
         const size_t booked = transactionManager->importTradeRepublic(data);
-        // A statement whose rows were all booked by an earlier one is fine.
-        return booked > 0 || transactionManager->getFailedLines() == 0;
+        // A statement whose rows were all booked by an earlier one is fine,
+        // even with an unreadable line.
+        return booked > 0 || transactionManager->getDuplicateSkips() > skipsBefore ||
+               transactionManager->getFailedLines() == 0;
     }
 
     FileLog::i("library", "Appending data, with mode " + std::to_string(mode) + "...");

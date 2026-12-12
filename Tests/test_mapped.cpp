@@ -475,8 +475,9 @@ static void testMappedCardRename() {
     const size_t rows = tm->getCardTransactions().size();
     std::vector<std::string> again = {MappedCsv::toLine(giro)};
     again.insert(again.end(), bank.begin(), bank.end());
-    // (The file's summary row is unreadable, so the all-duplicate append reports no success.)
-    appendWithData(again, Mode::Custom, "tests.log", 0);
+    // The file's summary row is unreadable: an all-duplicate append is still a success.
+    CHECK(appendWithData(again, Mode::Custom, "tests.log", 0));
+    CHECK(tm->getFailedLines() > 0);
     CHECK(tm->getCardTransactions().size() == rows);
     CHECK(tm->getCardWallets().count("Bank") == 0);
     tm->calculateWalletBalances();
