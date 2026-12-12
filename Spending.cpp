@@ -511,9 +511,10 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             verdict("too few", "too few payments");
             continue;
         }
-        // One odd gap is tolerated per four payments, two at most, and none
-        // over twice the rhythm: a months-long hole is no rhythm.
-        const size_t allowed = std::min<size_t>(list.size() / 4, 2);
+        // One odd gap is tolerated per four payments, and none over three
+        // times the rhythm: a skipped payment or two is still the rhythm, a
+        // months-long hole is not.
+        const size_t allowed = list.size() / 4;
         size_t offGaps = 0;
         double widest = 0;
         for (double g: gaps) {
@@ -524,8 +525,8 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             verdict("off rhythm", std::to_string(offGaps) + " gap(s) off the " + cadence->name + " window");
             continue;
         }
-        if (widest > 2 * gap) {
-            verdict("hole", "a gap of " + std::to_string(static_cast<long long>(widest)) + " days, over twice the rhythm");
+        if (widest > 3 * gap) {
+            verdict("hole", "a gap of " + std::to_string(static_cast<long long>(widest)) + " days, over three times the rhythm");
             continue;
         }
         std::vector<double> amounts;

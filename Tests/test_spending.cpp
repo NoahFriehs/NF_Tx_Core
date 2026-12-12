@@ -604,7 +604,25 @@ void testSpending() {
         for (int month = 1; month <= 4; ++month) holed.push_back(spendRow("Gym", 2025, month, 3, 30.0));
         for (int month = 9; month <= 12; ++month) holed.push_back(spendRow("Gym", 2025, month, 3, 30.0));
         CHECK(Spending::recurring(holed, {}, Spending::epochDay(2025, 12, 20)).empty());
-        // 20 monthly payments with three odd gaps: two at most are tolerated.
+        // A gap of three missed payments is a hole as well.
+        std::vector<SpendRow> lapse;
+        for (int month = 1; month <= 4; ++month) lapse.push_back(spendRow("Gym", 2025, month, 3, 30.0));
+        for (int month = 8; month <= 12; ++month) lapse.push_back(spendRow("Gym", 2025, month, 3, 30.0));
+        CHECK(Spending::recurring(lapse, {}, Spending::epochDay(2025, 12, 20)).empty());
+        // One skipped month charged two days late (62 days, over twice the
+        // 30-day rhythm) is still monthly.
+        std::vector<SpendRow> skipped;
+        long long charged = Spending::epochDay(2025, 1, 3);
+        for (int i = 0; i < 12; ++i) {
+            int y, m, dd;
+            Spending::civilFromEpochDay(charged, y, m, dd);
+            skipped.push_back(spendRow("Stream", y, m, dd, 13.0));
+            charged += i == 6 ? 62 : 30;
+        }
+        const auto skippedHits = Spending::recurring(skipped, {}, charged);
+        CHECK(skippedHits.size() == 1 && skippedHits[0].find(";MONTHLY;") != std::string::npos);
+        // 20 monthly payments with three odd gaps: one per four payments is
+        // tolerated however long the series.
         std::vector<SpendRow> odd;
         long long at = Spending::epochDay(2024, 1, 5);
         for (int i = 0; i < 20; ++i) {
@@ -613,7 +631,7 @@ void testSpending() {
             odd.push_back(spendRow("Shop", y, m, dd, 20.0));
             at += (i == 3 || i == 9 || i == 15) ? 45 : 30;
         }
-        CHECK(Spending::recurring(odd, {}, at).empty());
+        CHECK(Spending::recurring(odd, {}, at).size() == 1);
         // Month by month, gap months as 0, one category or all of them.
         CHECK((Spending::history(rows, {}, false, SpendCategory::Subscriptions) == std::vector<std::string>{
                 "HIS;2025-01;0", "HIS;2025-02;0", "HIS;2025-03;0", "HIS;2025-04;0", "HIS;2025-05;0",
