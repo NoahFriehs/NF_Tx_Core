@@ -574,7 +574,7 @@ void TransactionManager::rebuildLedgers() {
     };
     std::unordered_map<int, std::vector<Copy>> innerCopies;
     for (const auto &[currency, wallet]: wallets) {
-        for (const auto &tx: wallet.getTransactions()) {
+        for (const auto &tx: wallet.transactionsView()) {
             innerCopies[tx.getTransactionId()].push_back({currency, tx.getAmount()});
         }
     }
@@ -627,7 +627,7 @@ void TransactionManager::rebuildLedgers() {
                       const std::function<LedgerDelta(const BaseTransaction &,
                                                       const std::string &)> &deltaOf) {
         for (auto &[key, wallet]: target) {
-            const auto txs = wallet.getTransactions();
+            const auto &txs = wallet.transactionsView();
             if (txs.empty()) continue;   // totals without rows: nothing to replay
             std::vector<LedgerDelta> deltas;
             deltas.reserve(txs.size());

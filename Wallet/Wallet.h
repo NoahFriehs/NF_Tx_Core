@@ -51,9 +51,11 @@ public:
 
     void removeTransaction(BaseTransaction &transaction);
 
-    //! Return the transactions
     //! Return the wallet transactions (copy)
     std::vector<BaseTransaction> getTransactions() const;
+
+    //! The wallet transactions without a copy; valid until the wallet changes.
+    const std::vector<BaseTransaction> &transactionsView() const { return transactions; }
 
     //! Set is outside wallet
     void setIsOutWallet(bool isOut);
