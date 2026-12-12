@@ -597,6 +597,23 @@ void testSpending() {
               deliveries[0].substr(deliveries[0].size() - 5) == ";42;1");
         // The varying basket shows its average (787 / 11), not the median 64.2.
         CHECK(deliveries.size() == 1 && deliveries[0].find(";71.55;DAYS;") != std::string::npos);
+
+        // Monthly, but a five-month hole in the middle: no rhythm, though the
+        // quota (one per four payments) would let that one gap pass.
+        std::vector<SpendRow> holed;
+        for (int month = 1; month <= 4; ++month) holed.push_back(spendRow("Gym", 2025, month, 3, 30.0));
+        for (int month = 9; month <= 12; ++month) holed.push_back(spendRow("Gym", 2025, month, 3, 30.0));
+        CHECK(Spending::recurring(holed, {}, Spending::epochDay(2025, 12, 20)).empty());
+        // 20 monthly payments with three odd gaps: two at most are tolerated.
+        std::vector<SpendRow> odd;
+        long long at = Spending::epochDay(2024, 1, 5);
+        for (int i = 0; i < 20; ++i) {
+            int y, m, dd;
+            Spending::civilFromEpochDay(at, y, m, dd);
+            odd.push_back(spendRow("Shop", y, m, dd, 20.0));
+            at += (i == 3 || i == 9 || i == 15) ? 45 : 30;
+        }
+        CHECK(Spending::recurring(odd, {}, at).empty());
         // Month by month, gap months as 0, one category or all of them.
         CHECK((Spending::history(rows, {}, false, SpendCategory::Subscriptions) == std::vector<std::string>{
                 "HIS;2025-01;0", "HIS;2025-02;0", "HIS;2025-03;0", "HIS;2025-04;0", "HIS;2025-05;0",

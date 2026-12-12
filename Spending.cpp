@@ -456,9 +456,7 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         std::string line;
     };
     std::vector<Hit> hits;
-    FileLog::i("Recurring", "Checking " + std::to_string(byKey.size()) + " merchant(s) of " +
-                                    std::to_string(rows.size()) + " card row(s), data until " +
-                                    isoDate(dataEnd) + ", judged as of " + isoDate(asOf));
+    std::map<std::string, size_t> verdicts;
     for (auto &[key, list]: byKey) {
         if (list.size() < 2) continue;
         std::stable_sort(list.begin(), list.end(),
@@ -468,8 +466,11 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             gaps.push_back(static_cast<double>(list[i]->epochDay - list[i - 1]->epochDay));
         }
         const double gap = median(gaps);
-        // One diagnosis line per candidate: why it was (not) taken.
-        auto verdict = [&](const std::string &outcome) {
+        // Per candidate: why it was (not) taken - counted per [reason] for
+        // the summary line, the detail only at VERBOSE (it names the
+        // merchant and its amounts).
+        auto verdict = [&](const char *reason, const std::string &outcome) {
+            ++verdicts[reason];
             std::string gapList;
             for (size_t i = 0; i < gaps.size() && i < 12; ++i) {
                 gapList += (i ? "," : "") + std::to_string(static_cast<long long>(gaps[i]));
@@ -479,7 +480,7 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
                 lo = std::min(lo, r->eur);
                 hi = std::max(hi, r->eur);
             }
-            FileLog::i("Recurring", "'" + key + "' " + std::to_string(list.size()) + " payments, gaps [" +
+            FileLog::v("Recurring", "'" + key + "' " + std::to_string(list.size()) + " payments, gaps [" +
                                             gapList + "] median " + std::to_string(static_cast<long long>(gap)) +
                                             ", amounts " + money(lo) + ".." + money(hi) + ", last " +
                                             isoDate(list.back()->epochDay) + ": " + outcome);
@@ -502,22 +503,29 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         Cadence custom{"DAYS", gap * 0.65, gap * 1.35, std::round(gap), 30.4375 / std::max(1.0, std::round(gap))};
         if (cadence == nullptr && gap >= 10 && gap <= 120) cadence = &custom;
         if (cadence == nullptr) {
-            verdict("no rhythm (median gap outside 5-9 / 10-120 / 350-380 days)");
+            verdict("no rhythm", "no rhythm (median gap outside 5-9 / 10-120 / 350-380 days)");
             continue;
         }
         const bool yearly = cadence->nominal > 300;
         if (list.size() < (yearly ? 2u : 3u)) {
-            verdict("too few payments");
+            verdict("too few", "too few payments");
             continue;
         }
-        // One odd gap is tolerated per four payments.
-        const size_t allowed = list.size() / 4;
+        // One odd gap is tolerated per four payments, two at most, and none
+        // over twice the rhythm: a months-long hole is no rhythm.
+        const size_t allowed = std::min<size_t>(list.size() / 4, 2);
         size_t offGaps = 0;
+        double widest = 0;
         for (double g: gaps) {
             if (g < cadence->lo || g > cadence->hi) ++offGaps;
+            widest = std::max(widest, g);
         }
         if (offGaps > allowed) {
-            verdict(std::to_string(offGaps) + " gap(s) off the " + cadence->name + " window");
+            verdict("off rhythm", std::to_string(offGaps) + " gap(s) off the " + cadence->name + " window");
+            continue;
+        }
+        if (widest > 2 * gap) {
+            verdict("hole", "a gap of " + std::to_string(static_cast<long long>(widest)) + " days, over twice the rhythm");
             continue;
         }
         std::vector<double> amounts;
@@ -531,7 +539,7 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         // carries it and a varying amount is only flagged (orders, usage).
         const bool variable = offAmounts > allowed;
         if (variable && list.size() < 4) {
-            verdict(std::to_string(offAmounts) + " amount(s) more than 25 % off " + money(typical));
+            verdict("amounts", std::to_string(offAmounts) + " amount(s) more than 25 % off " + money(typical));
             continue;
         }
         // A steady payment shows its regular charge; a varying one the
@@ -561,10 +569,10 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             next = epochDay(y, m, d);
         }
         if (asOf > next + static_cast<long long>(std::llround(cadence->nominal))) {
-            verdict("lapsed (next was " + isoDate(next) + ")");
+            verdict("lapsed", "lapsed (next was " + isoDate(next) + ")");
             continue;
         }
-        verdict(std::string("RECURRING ") + cadence->name + (variable ? ", variable amount" : ""));
+        verdict("recurring", std::string("RECURRING ") + cadence->name + (variable ? ", variable amount" : ""));
         const SpendRow &first = *list.front();
         hits.push_back({shown * cadence->perMonth,
                         "REC;" + SheetSerde::escapeField(displayMerchant(first.merchant)) + ";" +
@@ -575,6 +583,11 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
     }
     std::stable_sort(hits.begin(), hits.end(),
                      [](const Hit &a, const Hit &b) { return a.monthly > b.monthly; });
+    std::string counts;
+    for (const auto &[reason, n]: verdicts) counts += (counts.empty() ? "" : ", ") + reason + " " + std::to_string(n);
+    FileLog::i("Recurring", std::to_string(byKey.size()) + " merchant(s) of " + std::to_string(rows.size()) +
+                                    " card row(s), data until " + isoDate(dataEnd) + ", judged as of " +
+                                    isoDate(asOf) + (counts.empty() ? "" : ": " + counts));
     std::vector<std::string> lines;
     for (auto &h: hits) lines.push_back(std::move(h.line));
     return lines;
