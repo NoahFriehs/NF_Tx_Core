@@ -964,12 +964,19 @@ void testManualEntry() {
                 (std::filesystem::temp_directory_path() / "nf_tx_core_tests_manual").string() + "/";
         std::filesystem::remove_all(dir);
         const size_t beforeSave = getTransactionsAsStrings().size();
+        const auto walletsBeforeSave = getWalletsAsStrings();
+        CHECK_NEAR(liveWallet("BTC").getBalance(), 5.0, 1e-12);
         CHECK(save(dir));
         loadData(dir);
         CHECK(getTransactionsAsStrings().size() == beforeSave);
+        CHECK(getWalletsAsStrings() == walletsBeforeSave);
         CHECK(sheetList("T").size() == 1);
+        // Undoing the manual row on the loaded wallets takes back exactly
+        // its coins and cost - the counts alone would hide a sign error.
         CHECK(sheetDelete("Tr1"));
         CHECK(getTransactionsAsStrings().size() == beforeSave - 1);
+        CHECK_NEAR(liveWallet("BTC").getBalance(), 4.0, 1e-12);
+        CHECK_NEAR(liveWallet("BTC").getMoneySpent(), 400.0, 1e-9);
         std::filesystem::remove_all(dir);
     }
 
