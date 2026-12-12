@@ -187,7 +187,8 @@ public:
     //!       the month's CAT lines, its BUD lines,
     //!       "WCR;<invested>;<rewardsEur>;<rewards>" (crypto: purchase money,
     //!       rewards at today's price), "WMV;<currency>;<balanceChange>" per
-    //!       coin that moved
+    //!       coin that moved, "WSKIP;<currency>" per wallet with rows in the
+    //!       month but no ledger (left out of WCR / WMV)
     //!   "TAXNEEDS"             -> Tax::needs (the prices the overview needs)
     //!   "TAX;<prices>"         -> Tax::compute (prices '|'-joined)
     //!   "FIRE;<series>"        -> Fire::compute over the sheet's settings, the

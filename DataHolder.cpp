@@ -460,11 +460,21 @@ std::vector<std::string> DataHolder::wrapUpLocked(
     double rewardsEur = 0.0;
     int rewards = 0;
     std::map<std::string, long double> moved;
+    std::vector<std::string> skipped;
     for (const auto &[name, wallet]: transactionManager->getWallets()) {
         if (BaseTransaction::isFiatCurrency(name)) continue;
         const auto ledger = wallet.getLedger();
         const auto txs = wallet.getTransactions();
-        if (ledger.size() != txs.size()) continue;
+        if (ledger.size() != txs.size()) {
+            // No per-row deltas (a restored wallet whose rebuild failed): its
+            // month cannot be split out, so the figures leave it out - say so.
+            const bool touched = std::any_of(txs.begin(), txs.end(), [&](const auto &tx) {
+                const std::tm &d = tx.getTransactionData().transactionDate;
+                return d.tm_year + 1900 == year && d.tm_mon + 1 == month;
+            });
+            if (touched) skipped.push_back(name);
+            continue;
+        }
         double price = 0.0;
         const bool priced = transactionManager->currentPrice(name, price);
         for (size_t i = 0; i < txs.size(); i++) {
@@ -487,6 +497,11 @@ std::vector<std::string> DataHolder::wrapUpLocked(
         if (delta == 0.0L) continue;
         out.push_back("WMV;" + currency + ";" + SheetSerde::formatDecimalSigned(static_cast<double>(delta)));
     }
+    if (!skipped.empty()) {
+        FileLog::w("DataHolder", "Wrap-up: " + std::to_string(skipped.size()) +
+                                 " wallet(s) without a ledger left out of the month's crypto figures");
+    }
+    for (const auto &name: skipped) out.push_back("WSKIP;" + name);
     return out;
 }
 
