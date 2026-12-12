@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <map>
 #include <algorithm>
+#include <cctype>
 
 TransactionType ttConverter(const std::string &s) {
     std::string lowercase = s;
@@ -52,6 +53,24 @@ std::vector<std::string> splitString(const std::string &input, char delimiter) {
     return result;
 }
 
+namespace {
+
+//! The coarse shape of a line's first raw field: digit runs -> '9', letter
+//! runs -> 'a', other characters kept ("2024-01-02 10:00:00" -> "9-9-9 9:9:9").
+std::string firstFieldShape(const std::string &line, char delimiter) {
+    std::string shape;
+    for (const char c: line) {
+        if (c == delimiter || c == '\r') break;
+        const auto u = static_cast<unsigned char>(c);
+        const char k = std::isdigit(u) ? '9' : std::isalpha(u) ? 'a' : c;
+        if ((k == '9' || k == 'a') && !shape.empty() && shape.back() == k) continue;
+        shape += k;
+    }
+    return shape;
+}
+
+} // namespace
+
 std::vector<std::string> joinQuotedRecords(const std::vector<std::string> &lines, char delimiter,
                                            size_t maxContinuation) {
     std::vector<std::string> out;
@@ -78,6 +97,22 @@ std::vector<std::string> joinQuotedRecords(const std::vector<std::string> &lines
         if (!s.empty() && s.back() == '\r') s.pop_back();
         return s;
     };
+    // The shape most closed lines start with (a date, an id): when one
+    // dominates, a continuation line of that shape is the next record, so a
+    // stray quote cannot pull it (or a quote of its own) into this one.
+    std::map<std::string, size_t> shapes;
+    size_t closed = 0;
+    for (const auto &line: lines) {
+        inQuotes = false;
+        fieldStart = true;
+        scan(line);
+        if (inQuotes || line.empty()) continue;
+        ++closed;
+        ++shapes[firstFieldShape(line, delimiter)];
+    }
+    std::string recordShape;
+    for (const auto &[shape, n]: shapes)
+        if (!shape.empty() && n >= 3 && n * 2 > closed) recordShape = shape;
     size_t i = 0;
     while (i < lines.size()) {
         inQuotes = false;
@@ -92,6 +127,7 @@ std::vector<std::string> joinQuotedRecords(const std::vector<std::string> &lines
         size_t j = i + 1;
         while (inQuotes && j < lines.size() && j - i <= maxContinuation) {
             const std::string next = stripCr(lines[j]);
+            if (!recordShape.empty() && firstFieldShape(next, delimiter) == recordShape) break;
             record += '\n';
             record += next;
             scan(next);

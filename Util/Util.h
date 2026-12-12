@@ -28,8 +28,9 @@ std::vector<std::string> splitCsvLine(const std::string &input, char delimiter);
 //! quotes continues on the next one, joined with '\n' (a trailing '\r' of
 //! each physical line is dropped). Quote rules as splitCsvLine: a quote only
 //! opens a field at its start. A record still open after [maxContinuation]
-//! further lines, or at the end, is malformed: its lines stay as they were,
-//! so one stray quote cannot swallow the rest of the file.
+//! further lines, at the end, or at a line that starts like most records do
+//! (the same first-field shape, e.g. a timestamp) is malformed: its lines
+//! stay as they were, so a stray quote cannot swallow the next row.
 std::vector<std::string> joinQuotedRecords(const std::vector<std::string> &lines, char delimiter,
                                            size_t maxContinuation = 20);
 

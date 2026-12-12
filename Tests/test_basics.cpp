@@ -63,6 +63,25 @@ void testJoinQuotedRecords() {
         std::vector<std::string> stray{"1;\"never closed"};
         for (int i = 0; i < 30; ++i) stray.push_back(std::to_string(i + 2) + ";row");
         CHECK(joinQuotedRecords(stray, ';', 20) == stray);
+
+        // A stray quote followed by a row with a quoted field: the next row
+        // starts like every record (a timestamp), so it is not swallowed.
+        const std::vector<std::string> swallow{
+                "Timestamp,Description,Amount",
+                "2024-01-01 10:00:00,\"broken,1",
+                "2024-01-02 10:00:00,\"good\",2",
+                "2024-01-03 10:00:00,plain,3",
+                "2024-01-04 10:00:00,\"two\nlines\",4",
+        };
+        const auto kept = joinQuotedRecords(swallow, ',');
+        CHECK(kept.size() == 5);
+        CHECK(kept.size() == 5 && kept[2] == "2024-01-02 10:00:00,\"good\",2");
+        // A real multi-line field still joins when its continuation does not look like a record.
+        const auto multi = joinQuotedRecords({"Timestamp,Description,Amount", "2024-01-01 10:00:00,\"first",
+                                              "second\",1", "2024-01-02 10:00:00,x,2", "2024-01-03 10:00:00,y,3"},
+                                             ',');
+        CHECK(multi.size() == 4);
+        CHECK(multi.size() == 4 && multi[1] == "2024-01-01 10:00:00,\"first\nsecond\",1");
     }
 }
 
