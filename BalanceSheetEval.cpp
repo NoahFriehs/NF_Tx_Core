@@ -169,5 +169,35 @@ std::vector<std::string> BalanceSheet::snapshot(double trackedAssetsEur,
         }
         lines.push_back(goalLine);
     }
+    for (const auto &[day, eur]: sheetValues_)
+        lines.push_back("SV;" + day + ";" + SheetSerde::formatDecimalSigned(eur));
     return lines;
+}
+
+bool BalanceSheet::recordSheetValue(const std::tm &asOf) {
+    double liabilities = 0.0;
+    for (const auto &l: liabilities_) liabilities += l.balanceAsOf(asOf);
+    const double value = assetsTotal() - liabilities;
+    const std::string today = SheetSerde::formatDate(asOf.tm_year + 1900, asOf.tm_mon + 1, asOf.tm_mday);
+    // The stored text is the identity: a value that re-formats the same is no change.
+    const std::string formatted = SheetSerde::formatDecimalSigned(value);
+    bool changed = false;
+    const auto it = sheetValues_.find(today);
+    if (it == sheetValues_.end() || SheetSerde::formatDecimalSigned(it->second) != formatted) {
+        double stored = 0.0;
+        SheetSerde::parseDecimal(formatted, stored);
+        sheetValues_[today] = stored;
+        changed = true;
+    }
+    std::tm first = asOf;
+    first.tm_mday -= kSheetValueDays - 1;
+    first.tm_hour = 12;
+    first.tm_isdst = -1;
+    std::mktime(&first);
+    const std::string cutoff = SheetSerde::formatDate(first.tm_year + 1900, first.tm_mon + 1, first.tm_mday);
+    for (auto old = sheetValues_.begin(); old != sheetValues_.end() && old->first < cutoff;) {
+        old = sheetValues_.erase(old);
+        changed = true;
+    }
+    return changed;
 }

@@ -1227,7 +1227,7 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
     return lines;
 }
 
-std::string BalanceSheet::serialize(const std::tm &asOf) const {
+std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) const {
     std::string text;
     // All collections, one line each, in the stored order (later phases
     // append their entries here - the section shape never changes).
@@ -1299,6 +1299,12 @@ std::string BalanceSheet::serialize(const std::tm &asOf) const {
         if (!text.empty()) text += '\n';
         text += "BX;" + key + ";" + std::to_string(level);
     }
+    if (withSheetValues) {
+        for (const auto &[day, eur]: sheetValues_) {
+            if (!text.empty()) text += '\n';
+            text += "SV;" + day + ";" + SheetSerde::formatDecimalSigned(eur);
+        }
+    }
     // The goal latches: emitted ONLY while latched (the fired state is
     // the only non-default state; absence = disarmed).
     for (const auto &entry: goalLatches_) {
@@ -1346,6 +1352,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::vector<std::pair<std::string, std::string>> nextProfiles;
     FireSettings nextFire;
     bool nextFireSet = false;
+    std::map<std::string, double> nextSheetValues;
     if (!text.empty()) {
         std::size_t start = 0;
         while (start <= text.size()) {
@@ -1410,6 +1417,18 @@ size_t BalanceSheet::parse(const std::string &text) {
                     nextBudgets.push_back(b);
                 } else if (kind == "BX" && parseBudgetLatchLine(line, id, level)) {
                     nextBudgetLatches[id] = level;
+                } else {
+                    ++rejected;
+                    FileLog::e("BalanceSheet",
+                               "Sheet section line rejected on load (skipped): " + line);
+                }
+            } else if (kind == "SV") {
+                const std::vector<std::string> f = SheetSerde::splitLine(line);
+                int y, m, d;
+                double eur = 0.0;
+                if (f.size() == 3 && SheetSerde::parseDate(f[1], y, m, d) &&
+                    SheetSerde::parseDecimal(f[2], eur)) {
+                    nextSheetValues[f[1]] = eur;
                 } else {
                     ++rejected;
                     FileLog::e("BalanceSheet",
@@ -1543,6 +1562,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     overrides_ = std::move(nextOverrides);
     budgets_ = std::move(nextBudgets);
     budgetLatches_ = std::move(nextBudgetLatches);
+    sheetValues_ = std::move(nextSheetValues);
     watchlist_ = std::move(nextWatchlist);
     deemed_ = std::move(nextDeemed);
     foreignTax_ = std::move(nextForeignTax);

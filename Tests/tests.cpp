@@ -46,6 +46,7 @@ void testBalanceSheet();
 void testDataHolderInstances();
 void testNetWorthSnapshot();
 void testRetiredStockLines();
+void testSheetValues();
 void testDeemedLines();
 void testTaxPriceLines();
 void testPriceCache();
@@ -151,6 +152,7 @@ int main() {
     testDataHolderInstances();
     testNetWorthSnapshot();
     testRetiredStockLines();
+    testSheetValues();
     testDeemedLines();
     testTaxPriceLines();
     testPriceCache();

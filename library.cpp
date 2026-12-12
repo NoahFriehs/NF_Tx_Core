@@ -454,6 +454,7 @@ void calculateBalances() {
     // The restore sequence (set*Data) ends here: re-mirror the manual rows
     // when it replaced them (every post runs this - no renumbering).
     DataHolder::GetInstance().syncManualIfStale();
+    DataHolder::GetInstance().recordSheetValue();
 }
 
 void setWalletData(const std::vector<std::string> &data) {

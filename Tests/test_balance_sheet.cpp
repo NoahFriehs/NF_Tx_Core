@@ -1182,3 +1182,58 @@ void testAlerts() {
         std::filesystem::remove_all(saveDir);
     }
 }
+
+void testSheetValues() {
+    SECTION("sheet value per day: upsert, same-day edit, prune, save/load, not exported");
+    auto dayOf = [](int year, int month, int day) {
+        std::tm t{};
+        t.tm_year = year - 1900;
+        t.tm_mon = month - 1;
+        t.tm_mday = day;
+        t.tm_hour = 10;
+        return t;
+    };
+    BalanceSheet sheet;
+    // An empty sheet records 0: a house entered later still has a "before".
+    CHECK(sheet.recordSheetValue(dayOf(2026, 12, 1)));
+    CHECK(!sheet.recordSheetValue(dayOf(2026, 12, 1)));
+    CHECK(sheet.getSheetValues().at("2026-12-01") == 0.0);
+
+    // A same-day edit re-records the day; the earlier day keeps its value.
+    CHECK(sheet.setLine("A;h1;House;REAL_ESTATE;300000;2026-12-02T09:00:00;-"));
+    CHECK(sheet.setLine("L;l1;Car loan;20000;0;2026-01-01;-;-"));
+    CHECK(sheet.recordSheetValue(dayOf(2026, 12, 2)));
+    CHECK(sheet.setLine("A;h1;House;REAL_ESTATE;310000;2026-12-02T09:00:00;-"));
+    CHECK(sheet.recordSheetValue(dayOf(2026, 12, 2)));
+    CHECK_NEAR(sheet.getSheetValues().at("2026-12-02"), 290000.0, 1e-9);
+    CHECK(sheet.getSheetValues().at("2026-12-01") == 0.0);
+
+    // Debts above the assets stay negative.
+    BalanceSheet debt;
+    CHECK(debt.setLine("L;l2;Loan;5000;0;2026-01-01;-;-"));
+    CHECK(debt.recordSheetValue(dayOf(2026, 12, 2)));
+    CHECK_NEAR(debt.getSheetValues().at("2026-12-02"), -5000.0, 1e-9);
+
+    // The snapshot appends the records after the NW / GP lines.
+    const auto snap = sheet.snapshot(100.0, dayOf(2026, 12, 2));
+    CHECK(snap.front().rfind("NW;", 0) == 0);
+    CHECK(snap.size() == 3 && snap[1] == "SV;2026-12-01;0" && snap[2] == "SV;2026-12-02;290000");
+
+    // Save/load keeps them; the export form and the emptiness check do not.
+    BalanceSheet copy;
+    CHECK(copy.parse(sheet.serialize(dayOf(2026, 12, 2))) == 0);
+    CHECK(copy.getSheetValues() == sheet.getSheetValues());
+    CHECK(sheet.serialize(dayOf(2026, 12, 2), false).find("SV;") == std::string::npos);
+    BalanceSheet onlyValues;
+    CHECK(onlyValues.recordSheetValue(dayOf(2026, 12, 2)));
+    CHECK(onlyValues.serialize(dayOf(2026, 12, 2), false).empty());
+    CHECK(copy.parse("SV;2026-02-30;1\nSV;2026-12-01;x") == 2);
+
+    // Only the newest 35 days stay: 2026-12-01 + 34 days = 2027-01-04.
+    CHECK(sheet.recordSheetValue(dayOf(2027, 1, 4)));
+    CHECK(sheet.getSheetValues().count("2026-12-01") == 1);
+    CHECK(sheet.recordSheetValue(dayOf(2027, 1, 5)));
+    CHECK(sheet.getSheetValues().count("2026-12-01") == 0);
+    CHECK(sheet.getSheetValues().count("2026-12-02") == 1);
+    CHECK(sheet.getSheetValues().size() == 3);
+}

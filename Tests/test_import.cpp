@@ -814,8 +814,9 @@ void testImportStateSemantics() {
         CHECK(sheetSet("L;cs-1;Future;2500;0;2035-01-01;-;-"));
         CHECK(sheetSet("A;cs-2;Car;VEHICLE;7000;2026-01-01T12:00:00;-"));
         const std::vector<std::string> snap = sheetSnapshot();
-        CHECK(snap.size() == 1);
         CHECK(snap[0] == "NW;40;7000;2500;4540");
+        // calculateBalances recorded today's sheet value (before the two entries).
+        CHECK(snap.size() == 2 && snap[1].rfind("SV;", 0) == 0 && snap[1].substr(snap[1].rfind(';')) == ";0");
         CHECK(sheetDelete("Lcs-1"));
         CHECK(sheetDelete("Acs-2"));   // leave the holder state clean
     }

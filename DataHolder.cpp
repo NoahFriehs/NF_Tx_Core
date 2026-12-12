@@ -120,7 +120,7 @@ BaseTransaction DataHolder::manualRow(const ManualTx &t) {
 void DataHolder::restoreSheetSection(const std::string &text) {
     std::lock_guard<std::mutex> lock(mutexData);
     if (text.empty() || !transactionManager) return;
-    if (!sheet_.serialize(SheetSerde::todayWallClock()).empty()) {
+    if (!sheet_.serialize(SheetSerde::todayWallClock(), false).empty()) {
         FileLog::i("DataHolder", "Export sheet section skipped: the sheet already holds entries");
         return;
     }
@@ -130,6 +130,14 @@ void DataHolder::restoreSheetSection(const std::string &text) {
                    "Export sheet section: " + std::to_string(rejected) + " line(s) rejected (skipped)");
     }
     sheetAutoSave();
+}
+
+void DataHolder::recordSheetValue() {
+    std::lock_guard<std::mutex> lock(mutexData);
+    if (!transactionManager) return;
+    if (!sheet_.recordSheetValue(SheetSerde::todayWallClock())) return;
+    // Without a store location the record lives in memory until the app's next save.
+    if (!transactionManager->getSaveDir().empty()) sheetAutoSave();
 }
 
 void DataHolder::syncManual() {

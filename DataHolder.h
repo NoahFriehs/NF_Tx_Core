@@ -172,6 +172,10 @@ public:
     //! Entry edits keep calling [syncManual] (same ids, new content).
     void syncManualIfStale();
 
+    //! Records today's sheet value (BalanceSheet::recordSheetValue) and
+    //! saves when it changed - at most once a day plus after sheet edits.
+    void recordSheetValue();
+
     //! Loads [text] (an export's balance-sheet section) into the sheet when
     //! the sheet is empty. A sheet that already holds entries wins: a
     //! fast-start re-parse of the restore file must not undo the user's

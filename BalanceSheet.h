@@ -395,6 +395,20 @@ public:
     //! the net-worth snapshot).
     double assetsTotal() const;
 
+    //! The sheet's value per day (kind "SV", core-owned, never
+    //! user-editable): non-financial assets minus liabilities, "YYYY-MM-DD"
+    //! -> EUR. The hero percent divides by the net worth as it was on its
+    //! basis day; the wallet series cannot know what the sheet held then.
+    //! Persisted as "SV;<day>;<eur>", kept OUT of the own export (derived).
+    const std::map<std::string, double> &getSheetValues() const { return sheetValues_; }
+
+    //! Upserts [asOf]'s sheet value (the last call of a day wins) and drops
+    //! the records older than kSheetValueDays. true = the stored state changed.
+    bool recordSheetValue(const std::tm &asOf);
+
+    //! Enough for the longest hero basis (30 days) plus a few quiet days.
+    static constexpr int kSheetValueDays = 35;
+
     //! The net worth without the non-financial assets (the FIRE base: a
     //! house or a car does not pay for living).
     double investableNetWorth(double trackedAssetsEur, const std::tm &asOf) const {
@@ -411,6 +425,8 @@ public:
     //!   NW;<trackedAssets>;<nonFinancial>;<liabilities>;<net>
     //! followed by one GP line per goal, in stored goal order:
     //!   GP;<id>;<current>;<target>;<progress|->;<reached|->>
+    //! then one line per recorded sheet value, oldest first:
+    //!   SV;<YYYY-MM-DD>;<sheetNet>
     //! [trackedAssetsEur] = the core's own current EUR wallet value, the
     //! internal "EUR" cash buffer INCLUDED - injected by the caller (the
     //! sheet holds no wallet state of its own; the buffer-inclusion
@@ -529,7 +545,9 @@ public:
     //! The full save-section text: every collection, one line per entry,
     //! '\n'-joined, the same shape as listLines (all kinds, so a later
     //! phase adds entries WITHOUT a format change). Empty sheet = "".
-    std::string serialize(const std::tm &asOf) const;
+    //! [withSheetValues] = false leaves the derived SV records out (the own
+    //! export, and the "does the sheet hold entries" checks).
+    std::string serialize(const std::tm &asOf, bool withSheetValues = true) const;
 
     //! Parse the save-section text (inverse of serialize; lines are
     //! dispatched by kind prefix, order-independent). Returns the number
@@ -643,6 +661,7 @@ private:
     FireSettings fire_;
     bool fireSet_ = false;
     std::map<std::string, int> budgetLatches_;
+    std::map<std::string, double> sheetValues_;
 };
 
 // The line-format text helpers (the single escape rule, both directions).

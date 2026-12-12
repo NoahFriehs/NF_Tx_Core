@@ -288,7 +288,8 @@ std::string buildCsvFile(TransactionManager &tm, const BalanceSheet &sheet,
                          return a.timeKey < b.timeKey;
                      });
 
-    const std::string section = sheet.serialize(now);
+    // The recorded sheet values are derived: a restore records them again.
+    const std::string section = sheet.serialize(now, false);
 
     std::string out;
     out.reserve(128 + 160 * rows.size() + section.size());
