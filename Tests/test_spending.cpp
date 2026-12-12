@@ -690,6 +690,13 @@ void testSpending() {
         CHECK(allMonths.front() == "HIS;2025-01;5");
         CHECK(allMonths.back() == "HIS;2026-05;63.58");
         CHECK(Spending::history({}, {}, true, SpendCategory::Other).empty());
+        // First hit wins: an entry after a broader one of another category
+        // (or one the merchant key cannot carry) would never match.
+        for (const auto &[word, category]: Spending::keywords()) {
+            const bool reached = Spending::categorize(word, "") == category;
+            if (!reached) std::cerr << "keyword '" << word << "' is shadowed or never matches\n";
+            CHECK(reached);
+        }
         // A card row with an empty date (it parses as 1900) is left out, so
         // the history is one month, not a century of empty ones.
         {

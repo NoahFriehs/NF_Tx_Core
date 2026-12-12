@@ -66,6 +66,9 @@ std::string displayMerchant(const std::string &merchant);
 //! vocabulary wins, else the built-in keyword table, else OTHER.
 SpendCategory categorize(const std::string &merchant, const std::string &exportCategory);
 
+//! The built-in keyword table in match order, as (keyword, category).
+std::vector<std::pair<std::string, SpendCategory>> keywords();
+
 //! The payments and refunds of the card bucket. Top-ups, transfers,
 //! excluded rows (REFUNDED/Declined) and other credits are left out. Sign:
 //! a CDC card or manual row books a payment negative, a Curve row

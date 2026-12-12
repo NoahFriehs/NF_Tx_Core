@@ -288,6 +288,12 @@ std::string merchantKey(const std::string &merchant) {
     return withoutReferences(out);
 }
 
+std::vector<std::pair<std::string, SpendCategory>> keywords() {
+    std::vector<std::pair<std::string, SpendCategory>> out;
+    for (const auto &k: kKeywords) out.emplace_back(k.word, k.category);
+    return out;
+}
+
 SpendCategory categorize(const std::string &merchant, const std::string &exportCategory) {
     const std::string exported = lower(exportCategory);
     for (const auto &e: kExportCategories) {
