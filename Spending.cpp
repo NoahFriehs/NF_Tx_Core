@@ -569,7 +569,11 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             d = std::min(d, kDays[m - 1] + (m == 2 && leap ? 1 : 0));
             next = epochDay(y, m, d);
         }
-        if (asOf > next + static_cast<long long>(std::llround(cadence->nominal))) {
+        // Lapsed once two payments are missed - or, for a rhythm that has
+        // already skipped and slipped, once the wait exceeds its longest gap.
+        const long long overdue = std::max(next + static_cast<long long>(std::llround(cadence->nominal)),
+                                           last + static_cast<long long>(std::llround(widest)));
+        if (asOf > overdue) {
             verdict("lapsed", "lapsed (next was " + isoDate(next) + ")");
             continue;
         }

@@ -112,7 +112,8 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
 //! payments must also agree on the amount (within 25 % of the median);
 //! from four on a varying amount is flagged, not rejected, and its
 //! typicalEur is the average (a steady one shows the median). Still active =
-//! the next payment at most one interval overdue, judged as of the earlier
+//! the next payment at most one interval overdue, or the wait since the
+//! last one within its longest gap so far, judged as of the earlier
 //! of [todayEpochDay] and the newest date of any row in [rows]. Largest monthly cost
 //! first:
 //! "REC;<merchant>;<token>;<typicalEur>;<WEEKLY|MONTHLY|YEARLY|DAYS>;

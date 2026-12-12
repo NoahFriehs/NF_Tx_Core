@@ -632,6 +632,26 @@ void testSpending() {
             at += (i == 3 || i == 9 || i == 15) ? 45 : 30;
         }
         CHECK(Spending::recurring(odd, {}, at).size() == 1);
+        // A ~6-week buy that has been skipped and postponed (98 days) stays
+        // active while the wait is within that gap, not only two rhythms.
+        std::vector<SpendRow> slipping;
+        long long bought = Spending::epochDay(2025, 1, 5);
+        const int slips[] = {42, 42, 49, 42, 98, 42, 56, 42, 42};
+        for (int i = 0; i <= 9; ++i) {
+            int y, m, dd;
+            Spending::civilFromEpochDay(bought, y, m, dd);
+            slipping.push_back(spendRow("Shake Box", y, m, dd, 64.0));
+            if (i < 9) bought += slips[i];
+        }
+        const auto waitAt = [&](long long days) {
+            auto withEnd = slipping;
+            int y, m, dd;
+            Spending::civilFromEpochDay(bought + days, y, m, dd);
+            withEnd.push_back(spendRow("Bakery", y, m, dd, 3.0));
+            return Spending::recurring(withEnd, {}, bought + days).size();
+        };
+        CHECK(waitAt(95) == 1);
+        CHECK(waitAt(99) == 0);
         // Month by month, gap months as 0, one category or all of them.
         CHECK((Spending::history(rows, {}, false, SpendCategory::Subscriptions) == std::vector<std::string>{
                 "HIS;2025-01;0", "HIS;2025-02;0", "HIS;2025-03;0", "HIS;2025-04;0", "HIS;2025-05;0",
