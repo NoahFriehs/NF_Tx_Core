@@ -186,6 +186,9 @@ public:
     //! lines out (empty for an unknown query or no live core):
     //!   "CATEGORIES"           -> the category tokens, display order
     //!   "MONTHS"               -> "YYYY-MM" with card spending, newest first
+    //!   "MERGES"               -> "MRG;<id>;<from>;<group>" per merchant merge: the
+    //!                             merged text and its group's name as MERCHANTS
+    //!                             shows it (both ';;'-escaped)
     //!   "SPEND;YYYY-MM"        -> Spending::byCategory lines
     //!   "MERCHANTS;YYYY-MM|ALL"-> Spending::merchants lines
     //!   "RECURRING"            -> Spending::recurring lines (as of today)

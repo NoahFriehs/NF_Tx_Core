@@ -406,6 +406,21 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
                              sheet_.investableNetWorth(transactionManager->getTotalValueOfAssetsIncludingBuffer(), today),
                              rows, arg, today);
     }
+    if (head == "MERGES") {
+        // The group's shown name: the display text of any of its rows (a
+        // merged group's rows all carry its newest text).
+        std::map<std::string, std::string> names;
+        for (const auto &r: rows) names.emplace(r.key, Spending::displayMerchant(r.merchant));
+        std::vector<std::string> out;
+        for (const auto &a: sheet_.getMerchantAliases()) {
+            const auto group = aliases.find(Spending::merchantKey(a.from));
+            if (group == aliases.end()) continue;
+            const auto name = names.find(group->second);
+            out.push_back("MRG;" + a.id + ";" + SheetSerde::escapeField(a.from) + ";" +
+                          SheetSerde::escapeField(name == names.end() ? a.to : name->second));
+        }
+        return out;
+    }
     if (head == "MONTHS") {
         std::set<std::string> months;
         for (const auto &r: rows) {

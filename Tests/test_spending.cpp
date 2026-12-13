@@ -580,6 +580,9 @@ void testSpending() {
     CHECK(sheetSet("MA;a6;CAFETERIA;Streaming"));
     CHECK((sheetList("MA") == std::vector<std::string>{"MA;a1;Supermarket;Groceries", "MA;a6;CAFETERIA;Streaming"}));
     CHECK(coreQuery("MERCHANTS;2024-04")[0] == "MER;Groceries;GROCERIES;52;2;0");
+    // Each merge names its group as the merchant list shows it.
+    CHECK((coreQuery("MERGES") == std::vector<std::string>{"MRG;a1;Supermarket;Groceries",
+                                                          "MRG;a6;CAFETERIA;Streaming"}));
     // The merges survive a save + load, and undoing one splits the group again.
     {
         BalanceSheet a;
@@ -600,6 +603,7 @@ void testSpending() {
     CHECK(sheetDelete("MAa6"));
     CHECK(!sheetDelete("MAa6"));
     CHECK(coreQuery("MERCHANTS;2024-04").size() == 4);
+    CHECK(coreQuery("MERGES").empty());
 
     SECTION("spending: recurring payments");
     {
