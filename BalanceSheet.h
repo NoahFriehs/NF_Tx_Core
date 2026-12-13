@@ -125,9 +125,9 @@ struct CategoryOverride {
 };
 
 //! A user merge of two merchant spellings of one vendor ("yfood labs
-//! gmbh" + "yfood.eu"): the spending views group [from]'s payments under
-//! [to]'s merchant key. Both are texts as shown, keyed by
-//! Spending::merchantKey.
+//! gmbh" + "yfood.eu"): the spending views group both keys' payments as
+//! one merchant. Merges chain into groups (A+B, B+C = one group of three).
+//! Both are texts as shown, keyed by Spending::merchantKey.
 struct MerchantAlias {
     //! App-generated id (a UUID), the upsert/delete key.
     std::string id;
@@ -371,12 +371,14 @@ public:
 
     //! The category overrides (active; input order) and as the
     //! merchant key -> category map the spending views take (a later
-    //! entry for the same key wins).
+    //! entry for the same key - or the same merged group, under its group
+    //! key - wins).
     const std::vector<CategoryOverride> &getCategoryOverrides() const { return overrides_; }
     std::map<std::string, SpendCategory> overrideMap() const;
 
-    //! The merchant merges (active; input order) and as the resolved
-    //! merchant key -> group key map (a chain A->B, B->C maps A and B to C).
+    //! The merchant merges (active; input order) and as the merchant key ->
+    //! group key map (every merged key except the group key itself; the
+    //! group key = the group's smallest key).
     const std::vector<MerchantAlias> &getMerchantAliases() const { return aliases_; }
     std::map<std::string, std::string> aliasMap() const;
 
@@ -539,8 +541,7 @@ public:
     //!   category one of the Spending tokens)
     //! The merchant merge line (kind "MA"):
     //!   MA;<id>;<fromMerchant>;<toMerchant>   (both escaped, max 512, keys
-    //!   differ; one merge per from key - a new one replaces it; a merge
-    //!   that would close a cycle is rejected)
+    //!   differ; a merge of two keys already in one group is rejected)
     //! The budget line (kind "BG"):
     //!   BG;<id>;<category>;<limitEur>   (limit decimal > 0)
     //! The watchlist line (kind "W"):
@@ -633,7 +634,8 @@ private:
     //! Parse + validate one merchant merge (shape, texts, distinct keys).
     static bool parseAliasLine(const std::string &line, std::string &outId, MerchantAlias &out);
     static std::string aliasLine(const MerchantAlias &a);
-    //! [aliases]' from key -> group key map; false when it holds a cycle.
+    //! [aliases]' merchant key -> group key map; false when a merge links
+    //! two keys that are already one group (the map is filled either way).
     static bool resolveAliases(const std::vector<MerchantAlias> &aliases,
                                std::map<std::string, std::string> &out);
     static std::string budgetLine(const Budget &b);

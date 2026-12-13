@@ -399,7 +399,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     const auto aliases = sheet_.aliasMap();
     auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
     Spending::applyAliases(rows, aliases);
-    const auto overrides = Spending::withAliases(sheet_.overrideMap(), aliases);
+    const auto overrides = sheet_.overrideMap();
     if (head == "FIRE") {
         const std::tm today = SheetSerde::todayWallClock();
         return Fire::compute(sheet_.fireSettings(),
@@ -413,9 +413,9 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &r: rows) names.emplace(r.key, Spending::displayMerchant(r.merchant));
         std::vector<std::string> out;
         for (const auto &a: sheet_.getMerchantAliases()) {
-            const auto group = aliases.find(Spending::merchantKey(a.from));
-            if (group == aliases.end()) continue;
-            const auto name = names.find(group->second);
+            const std::string key = Spending::merchantKey(a.from);
+            const auto group = aliases.find(key);
+            const auto name = names.find(group == aliases.end() ? key : group->second);
             out.push_back("MRG;" + a.id + ";" + SheetSerde::escapeField(a.from) + ";" +
                           SheetSerde::escapeField(name == names.end() ? a.to : name->second));
         }
@@ -548,7 +548,7 @@ std::vector<std::string> DataHolder::budgetCheckLocked(const std::tm &today, boo
     const auto aliases = sheet_.aliasMap();
     auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
     Spending::applyAliases(rows, aliases);
-    const auto overrides = Spending::withAliases(sheet_.overrideMap(), aliases);
+    const auto overrides = sheet_.overrideMap();
     std::vector<std::string> fired;
     for (const auto &b: sheet_.getBudgets()) {
         const double spent = Spending::spentIn(rows, overrides, b.category,

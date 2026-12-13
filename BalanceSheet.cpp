@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <regex>
 
 #include "FileLog.h"
@@ -340,21 +341,35 @@ std::string BalanceSheet::aliasLine(const MerchantAlias &a) {
 
 bool BalanceSheet::resolveAliases(const std::vector<MerchantAlias> &aliases,
                                   std::map<std::string, std::string> &out) {
-    std::map<std::string, std::string> next;
-    for (const auto &a: aliases) next[Spending::merchantKey(a.from)] = Spending::merchantKey(a.to);
-    out.clear();
-    for (const auto &[from, first]: next) {
-        std::string key = first;
-        // A chain longer than the merge count has looped.
-        size_t steps = 0;
-        for (auto it = next.find(key); it != next.end(); it = next.find(key)) {
-            key = it->second;
-            if (++steps > next.size()) return false;
+    // Each merge links two keys; a group is every key linked to another,
+    // keyed by its smallest member (any fixed pick works: the shown name
+    // comes from the group's newest payment).
+    std::map<std::string, std::string> parent;
+    std::function<std::string(const std::string &)> root = [&](const std::string &k) -> std::string {
+        auto it = parent.find(k);
+        if (it == parent.end() || it->second == k) return k;
+        return it->second = root(it->second);
+    };
+    bool redundant = false;
+    for (const auto &a: aliases) {
+        const std::string x = Spending::merchantKey(a.from);
+        const std::string y = Spending::merchantKey(a.to);
+        parent.emplace(x, x);
+        parent.emplace(y, y);
+        const std::string rx = root(x);
+        const std::string ry = root(y);
+        if (rx == ry) {
+            redundant = true;
+            continue;
         }
-        if (key == from) return false;
-        out[from] = key;
+        if (rx < ry) parent[ry] = rx; else parent[rx] = ry;
     }
-    return true;
+    out.clear();
+    for (const auto &[key, unused]: parent) {
+        const std::string r = root(key);
+        if (r != key) out[key] = r;
+    }
+    return !redundant;
 }
 
 bool BalanceSheet::parseWatchLine(const std::string &line, std::string &outId, WatchItem &out) {
@@ -571,14 +586,19 @@ std::string BalanceSheet::budgetLine(const Budget &b) {
 
 std::map<std::string, std::string> BalanceSheet::aliasMap() const {
     std::map<std::string, std::string> map;
-    // setLine and load keep the merges cycle-free; a failed resolve means none apply.
-    if (!resolveAliases(aliases_, map)) map.clear();
+    resolveAliases(aliases_, map);
     return map;
 }
 
 std::map<std::string, SpendCategory> BalanceSheet::overrideMap() const {
+    const auto aliases = aliasMap();
     std::map<std::string, SpendCategory> map;
-    for (const auto &o: overrides_) map[Spending::merchantKey(o.merchant)] = o.category;
+    // A merged group takes the latest override set on any of its names.
+    for (const auto &o: overrides_) {
+        const std::string key = Spending::merchantKey(o.merchant);
+        const auto group = aliases.find(key);
+        map[group == aliases.end() ? key : group->second] = o.category;
+    }
     return map;
 }
 
@@ -839,23 +859,20 @@ bool BalanceSheet::setLine(const std::string &line) {
             FileLog::w("BalanceSheet", "setLine rejected a merchant merge line");
             return false;
         }
-        // One merge per merged merchant: a new one for the same key
-        // replaces the old one whatever its id.
-        const std::string key = Spending::merchantKey(a.from);
         std::vector<MerchantAlias> next;
         bool placed = false;
         for (const auto &x: aliases_) {
             if (x.id == id) {
                 next.push_back(a);   // an edit keeps its position
                 placed = true;
-            } else if (Spending::merchantKey(x.from) != key) {
+            } else {
                 next.push_back(x);
             }
         }
         if (!placed) next.push_back(std::move(a));
         std::map<std::string, std::string> resolved;
         if (!resolveAliases(next, resolved)) {
-            FileLog::w("BalanceSheet", "setLine rejected a merchant merge that closes a cycle");
+            FileLog::w("BalanceSheet", "setLine rejected a merge of two merchants already in one group");
             return false;
         }
         aliases_ = std::move(next);
@@ -1653,13 +1670,6 @@ size_t BalanceSheet::parse(const std::string &text) {
     goalLatches_ = std::move(nextLatches);
     manualTxs_ = std::move(nextManual);
     overrides_ = std::move(nextOverrides);
-    std::map<std::string, std::string> resolvedAliases;
-    if (!resolveAliases(nextAliases, resolvedAliases)) {
-        // Only a hand-edited file gets here (setLine refuses a cycle).
-        rejected += nextAliases.size();
-        FileLog::e("BalanceSheet", "Merchant merges form a cycle on load (all skipped)");
-        nextAliases.clear();
-    }
     aliases_ = std::move(nextAliases);
     budgets_ = std::move(nextBudgets);
     budgetLatches_ = std::move(nextBudgetLatches);

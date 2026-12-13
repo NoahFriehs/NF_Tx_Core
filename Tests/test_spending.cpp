@@ -562,28 +562,34 @@ void testSpending() {
     const auto merged = coreQuery("MERCHANTS;2024-04");
     CHECK(merged.size() == 3);
     CHECK(!merged.empty() && merged[0] == "MER;Groceries;GROCERIES;52;2;0");
-    // A chain resolves once: Cafeteria -> Supermarket lands in the same group.
+    // The latest override on any name of the group wins.
+    CHECK(sheetSet("CM;o5;Groceries;SHOPPING"));
+    CHECK(sheetSet("CM;o6;Supermarket;DINING"));
+    CHECK(coreQuery("MERCHANTS;2024-04")[0] == "MER;Groceries;DINING;52;2;1");
+    CHECK(sheetDelete("CMo5") && sheetDelete("CMo6"));
+    // Merges chain into one group: Cafeteria + Supermarket joins Groceries too.
     CHECK(sheetSet("MA;a2;Cafeteria;Supermarket"));
     CHECK(coreQuery("MERCHANTS;2024-04")[0] == "MER;Groceries;GROCERIES;67;3;0");
     CHECK((coreQuery("SPEND;2024-04") == std::vector<std::string>{
             "CAT;GROCERIES;67;3", "CAT;SUBSCRIPTIONS;5;1"}));
-    // A merged merchant's own override follows it into the group.
+    // A merged merchant's own override applies to the group.
     CHECK(sheetSet("CM;o4;Cafeteria;HEALTH"));
     CHECK(coreQuery("MERCHANTS;2024-04")[0] == "MER;Groceries;HEALTH;67;3;1");
     CHECK(sheetDelete("CMo4"));
-    // Refused: a cycle, a merge into its own key, a bad shape.
+    // Refused: two names already in one group, a merge into its own key, a bad shape.
     CHECK(!sheetSet("MA;a3;Groceries;Cafeteria"));
     CHECK(!sheetSet("MA;a4;Groceries;GROCERIES"));
     CHECK(!sheetSet("MA;a5;Groceries"));
     CHECK(sheetList("MA").size() == 2);
-    // One merge per merged merchant: a new target replaces the old merge.
+    // Undoing a merge splits its group again.
+    CHECK(sheetDelete("MAa2"));
     CHECK(sheetSet("MA;a6;CAFETERIA;Streaming"));
     CHECK((sheetList("MA") == std::vector<std::string>{"MA;a1;Supermarket;Groceries", "MA;a6;CAFETERIA;Streaming"}));
     CHECK(coreQuery("MERCHANTS;2024-04")[0] == "MER;Groceries;GROCERIES;52;2;0");
     // Each merge names its group as the merchant list shows it.
     CHECK((coreQuery("MERGES") == std::vector<std::string>{"MRG;a1;Supermarket;Groceries",
                                                           "MRG;a6;CAFETERIA;Streaming"}));
-    // The merges survive a save + load, and undoing one splits the group again.
+    // The merges survive a save + load.
     {
         BalanceSheet a;
         CHECK(a.setLine("MA;x1;Supermarket;Groceries"));
@@ -592,12 +598,12 @@ void testSpending() {
         CHECK(b.parse(a.serialize(SheetSerde::todayWallClock())) == 0);
         const std::tm asOf = SheetSerde::todayWallClock();
         CHECK(b.listLines("MA", asOf) == a.listLines("MA", asOf));
-        CHECK((b.aliasMap() == std::map<std::string, std::string>{{"cafeteria", "groceries"},
-                                                                   {"supermarket", "groceries"}}));
-        // A hand-edited cycle is skipped whole on load.
+        CHECK((b.aliasMap() == std::map<std::string, std::string>{{"groceries", "cafeteria"},
+                                                                   {"supermarket", "cafeteria"}}));
+        // A hand-edited duplicate link loads and changes nothing.
         BalanceSheet c;
-        CHECK(c.parse("MA;y1;A shop;B shop\nMA;y2;B shop;A shop") == 2);
-        CHECK(c.aliasMap().empty());
+        CHECK(c.parse("MA;y1;A shop;B shop\nMA;y2;B shop;A shop") == 0);
+        CHECK((c.aliasMap() == std::map<std::string, std::string>{{"b shop", "a shop"}}));
     }
     CHECK(sheetDelete("MAa1"));
     CHECK(sheetDelete("MAa6"));

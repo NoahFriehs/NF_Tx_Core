@@ -381,15 +381,6 @@ void applyAliases(std::vector<SpendRow> &rows, const std::map<std::string, std::
     }
 }
 
-std::map<std::string, SpendCategory> withAliases(std::map<std::string, SpendCategory> overrides,
-                                                 const std::map<std::string, std::string> &aliases) {
-    for (const auto &[from, to]: aliases) {
-        const auto it = overrides.find(from);
-        if (it != overrides.end() && !overrides.count(to)) overrides[to] = it->second;
-    }
-    return overrides;
-}
-
 SpendCategory categoryOf(const SpendRow &row,
                          const std::map<std::string, SpendCategory> &overrides) {
     const auto it = overrides.find(row.key);
