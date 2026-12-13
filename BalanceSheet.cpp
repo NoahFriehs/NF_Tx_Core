@@ -318,6 +318,45 @@ std::string BalanceSheet::overrideLine(const CategoryOverride &o) {
            spendCategoryToken(o.category);
 }
 
+bool BalanceSheet::parseAliasLine(const std::string &line, std::string &outId, MerchantAlias &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "MA") return false;
+    outId = f[1];
+    if (!validId(outId)) return false;
+    if (!validLabel(f[2]) || !validLabel(f[3])) return false;
+    const std::string from = Spending::merchantKey(f[2]);
+    const std::string to = Spending::merchantKey(f[3]);
+    if (from.empty() || to.empty() || from == to) return false;
+    out = MerchantAlias();
+    out.id = outId;
+    out.from = f[2];
+    out.to = f[3];
+    return true;
+}
+
+std::string BalanceSheet::aliasLine(const MerchantAlias &a) {
+    return "MA;" + a.id + ";" + SheetSerde::escapeField(a.from) + ";" + SheetSerde::escapeField(a.to);
+}
+
+bool BalanceSheet::resolveAliases(const std::vector<MerchantAlias> &aliases,
+                                  std::map<std::string, std::string> &out) {
+    std::map<std::string, std::string> next;
+    for (const auto &a: aliases) next[Spending::merchantKey(a.from)] = Spending::merchantKey(a.to);
+    out.clear();
+    for (const auto &[from, first]: next) {
+        std::string key = first;
+        // A chain longer than the merge count has looped.
+        size_t steps = 0;
+        for (auto it = next.find(key); it != next.end(); it = next.find(key)) {
+            key = it->second;
+            if (++steps > next.size()) return false;
+        }
+        if (key == from) return false;
+        out[from] = key;
+    }
+    return true;
+}
+
 bool BalanceSheet::parseWatchLine(const std::string &line, std::string &outId, WatchItem &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 4 || f[0] != "W") return false;
@@ -528,6 +567,13 @@ std::string BalanceSheet::watchLine(const WatchItem &w) {
 std::string BalanceSheet::budgetLine(const Budget &b) {
     return "BG;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
            SheetSerde::formatDecimal(b.limitEur);
+}
+
+std::map<std::string, std::string> BalanceSheet::aliasMap() const {
+    std::map<std::string, std::string> map;
+    // setLine and load keep the merges cycle-free; a failed resolve means none apply.
+    if (!resolveAliases(aliases_, map)) map.clear();
+    return map;
 }
 
 std::map<std::string, SpendCategory> BalanceSheet::overrideMap() const {
@@ -786,6 +832,35 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
+    if (kind == "MA") {
+        std::string id;
+        MerchantAlias a;
+        if (!parseAliasLine(line, id, a)) {
+            FileLog::w("BalanceSheet", "setLine rejected a merchant merge line");
+            return false;
+        }
+        // One merge per merged merchant: a new one for the same key
+        // replaces the old one whatever its id.
+        const std::string key = Spending::merchantKey(a.from);
+        std::vector<MerchantAlias> next;
+        bool placed = false;
+        for (const auto &x: aliases_) {
+            if (x.id == id) {
+                next.push_back(a);   // an edit keeps its position
+                placed = true;
+            } else if (Spending::merchantKey(x.from) != key) {
+                next.push_back(x);
+            }
+        }
+        if (!placed) next.push_back(std::move(a));
+        std::map<std::string, std::string> resolved;
+        if (!resolveAliases(next, resolved)) {
+            FileLog::w("BalanceSheet", "setLine rejected a merchant merge that closes a cycle");
+            return false;
+        }
+        aliases_ = std::move(next);
+        return true;
+    }
     if (kind == "BG") {
         std::string id;
         Budget b;
@@ -1016,6 +1091,14 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
         deemed_.erase(it);
         return true;
     }
+    if (kindId.size() > 2 && kindId.compare(0, 2, "MA") == 0) {
+        const std::string aid = kindId.substr(2);
+        auto it = std::find_if(aliases_.begin(), aliases_.end(),
+                               [&](const MerchantAlias &x) { return x.id == aid; });
+        if (it == aliases_.end()) return false;
+        aliases_.erase(it);
+        return true;
+    }
     if (kindId.size() > 2 && kindId.compare(0, 2, "CM") == 0) {
         const std::string oid = kindId.substr(2);
         auto it = std::find_if(overrides_.begin(), overrides_.end(),
@@ -1199,6 +1282,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &a: priceAlerts_) lines.push_back(alertLine(a));
     } else if (kind == "CM") {
         for (const auto &o: overrides_) lines.push_back(overrideLine(o));
+    } else if (kind == "MA") {
+        for (const auto &a: aliases_) lines.push_back(aliasLine(a));
     } else if (kind == "BG") {
         for (const auto &b: budgets_) lines.push_back(budgetLine(b));
     } else if (kind == "W") {
@@ -1254,6 +1339,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
     for (const auto &o: overrides_) {
         if (!text.empty()) text += '\n';
         text += overrideLine(o);
+    }
+    for (const auto &a: aliases_) {
+        if (!text.empty()) text += '\n';
+        text += aliasLine(a);
     }
     for (const auto &b: budgets_) {
         if (!text.empty()) text += '\n';
@@ -1340,6 +1429,7 @@ size_t BalanceSheet::parse(const std::string &text) {
     std::map<std::string, GoalLatch> nextLatches;
     std::vector<ManualTx> nextManual;
     std::vector<CategoryOverride> nextOverrides;
+    std::vector<MerchantAlias> nextAliases;
     std::vector<Budget> nextBudgets;
     std::map<std::string, int> nextBudgetLatches;
     std::vector<WatchItem> nextWatchlist;
@@ -1406,13 +1496,16 @@ size_t BalanceSheet::parse(const std::string &text) {
                 // The retired stock holdings: positions are ISIN wallets
                 // now. The line is logged whole, the next save drops it.
                 FileLog::w("BalanceSheet", "Retired stock line dropped on load: " + line);
-            } else if (kind == "CM" || kind == "BG" || kind == "BX") {
+            } else if (kind == "CM" || kind == "MA" || kind == "BG" || kind == "BX") {
                 std::string id;
                 CategoryOverride o;
+                MerchantAlias a;
                 Budget b;
                 int level = 0;
                 if (kind == "CM" && parseOverrideLine(line, id, o)) {
                     nextOverrides.push_back(std::move(o));
+                } else if (kind == "MA" && parseAliasLine(line, id, a)) {
+                    nextAliases.push_back(std::move(a));
                 } else if (kind == "BG" && parseBudgetLine(line, id, b)) {
                     nextBudgets.push_back(b);
                 } else if (kind == "BX" && parseBudgetLatchLine(line, id, level)) {
@@ -1560,6 +1653,14 @@ size_t BalanceSheet::parse(const std::string &text) {
     goalLatches_ = std::move(nextLatches);
     manualTxs_ = std::move(nextManual);
     overrides_ = std::move(nextOverrides);
+    std::map<std::string, std::string> resolvedAliases;
+    if (!resolveAliases(nextAliases, resolvedAliases)) {
+        // Only a hand-edited file gets here (setLine refuses a cycle).
+        rejected += nextAliases.size();
+        FileLog::e("BalanceSheet", "Merchant merges form a cycle on load (all skipped)");
+        nextAliases.clear();
+    }
+    aliases_ = std::move(nextAliases);
     budgets_ = std::move(nextBudgets);
     budgetLatches_ = std::move(nextBudgetLatches);
     sheetValues_ = std::move(nextSheetValues);

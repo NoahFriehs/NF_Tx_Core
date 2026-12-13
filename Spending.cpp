@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <set>
 
 #include "BalanceSheet.h"
 #include "FileLog.h"
@@ -355,6 +356,38 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
                                " left out of spending");
     }
     return rows;
+}
+
+void applyAliases(std::vector<SpendRow> &rows, const std::map<std::string, std::string> &aliases) {
+    if (aliases.empty()) return;
+    std::set<std::string> merged;
+    for (const auto &[from, to]: aliases) merged.insert(to);
+    for (auto &r: rows) {
+        const auto it = aliases.find(r.key);
+        if (it != aliases.end()) r.key = it->second;
+    }
+    // The newest payment's text per merged group (the later row wins a tie).
+    std::map<std::string, const SpendRow *> newest;
+    for (const auto &r: rows) {
+        if (!merged.count(r.key)) continue;
+        auto &n = newest[r.key];
+        if (n == nullptr || r.epochDay >= n->epochDay) n = &r;
+    }
+    std::map<std::string, std::string> names;
+    for (const auto &[key, row]: newest) names[key] = row->merchant;
+    for (auto &r: rows) {
+        const auto it = names.find(r.key);
+        if (it != names.end()) r.merchant = it->second;
+    }
+}
+
+std::map<std::string, SpendCategory> withAliases(std::map<std::string, SpendCategory> overrides,
+                                                 const std::map<std::string, std::string> &aliases) {
+    for (const auto &[from, to]: aliases) {
+        const auto it = overrides.find(from);
+        if (it != overrides.end() && !overrides.count(to)) overrides[to] = it->second;
+    }
+    return overrides;
 }
 
 SpendCategory categoryOf(const SpendRow &row,

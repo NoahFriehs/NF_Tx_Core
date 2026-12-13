@@ -556,6 +556,51 @@ void testSpending() {
     CHECK(sheetDelete("CMo2"));
     CHECK(coreQuery("SPEND;2024-04")[1] == "CAT;DINING;15;1");
 
+    SECTION("spending: a merchant merge groups two spellings under the newer one");
+    // Supermarket (04-01) joins Groceries (04-04): one merchant, the newer text.
+    CHECK(sheetSet("MA;a1;Supermarket;Groceries"));
+    const auto merged = coreQuery("MERCHANTS;2024-04");
+    CHECK(merged.size() == 3);
+    CHECK(!merged.empty() && merged[0] == "MER;Groceries;GROCERIES;52;2;0");
+    // A chain resolves once: Cafeteria -> Supermarket lands in the same group.
+    CHECK(sheetSet("MA;a2;Cafeteria;Supermarket"));
+    CHECK(coreQuery("MERCHANTS;2024-04")[0] == "MER;Groceries;GROCERIES;67;3;0");
+    CHECK((coreQuery("SPEND;2024-04") == std::vector<std::string>{
+            "CAT;GROCERIES;67;3", "CAT;SUBSCRIPTIONS;5;1"}));
+    // A merged merchant's own override follows it into the group.
+    CHECK(sheetSet("CM;o4;Cafeteria;HEALTH"));
+    CHECK(coreQuery("MERCHANTS;2024-04")[0] == "MER;Groceries;HEALTH;67;3;1");
+    CHECK(sheetDelete("CMo4"));
+    // Refused: a cycle, a merge into its own key, a bad shape.
+    CHECK(!sheetSet("MA;a3;Groceries;Cafeteria"));
+    CHECK(!sheetSet("MA;a4;Groceries;GROCERIES"));
+    CHECK(!sheetSet("MA;a5;Groceries"));
+    CHECK(sheetList("MA").size() == 2);
+    // One merge per merged merchant: a new target replaces the old merge.
+    CHECK(sheetSet("MA;a6;CAFETERIA;Streaming"));
+    CHECK((sheetList("MA") == std::vector<std::string>{"MA;a1;Supermarket;Groceries", "MA;a6;CAFETERIA;Streaming"}));
+    CHECK(coreQuery("MERCHANTS;2024-04")[0] == "MER;Groceries;GROCERIES;52;2;0");
+    // The merges survive a save + load, and undoing one splits the group again.
+    {
+        BalanceSheet a;
+        CHECK(a.setLine("MA;x1;Supermarket;Groceries"));
+        CHECK(a.setLine("MA;x2;Cafeteria;Supermarket"));
+        BalanceSheet b;
+        CHECK(b.parse(a.serialize(SheetSerde::todayWallClock())) == 0);
+        const std::tm asOf = SheetSerde::todayWallClock();
+        CHECK(b.listLines("MA", asOf) == a.listLines("MA", asOf));
+        CHECK((b.aliasMap() == std::map<std::string, std::string>{{"cafeteria", "groceries"},
+                                                                   {"supermarket", "groceries"}}));
+        // A hand-edited cycle is skipped whole on load.
+        BalanceSheet c;
+        CHECK(c.parse("MA;y1;A shop;B shop\nMA;y2;B shop;A shop") == 2);
+        CHECK(c.aliasMap().empty());
+    }
+    CHECK(sheetDelete("MAa1"));
+    CHECK(sheetDelete("MAa6"));
+    CHECK(!sheetDelete("MAa6"));
+    CHECK(coreQuery("MERCHANTS;2024-04").size() == 4);
+
     SECTION("spending: recurring payments");
     {
         std::vector<SpendRow> rows;

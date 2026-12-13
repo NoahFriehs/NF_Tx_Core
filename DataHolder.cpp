@@ -396,8 +396,10 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &t: sheet_.getForeignTax()) foreignWht[t.year] += t.eur;
         return E1kv::compute(lines, foreignWht);
     }
-    const auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
-    const auto overrides = sheet_.overrideMap();
+    const auto aliases = sheet_.aliasMap();
+    auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
+    Spending::applyAliases(rows, aliases);
+    const auto overrides = Spending::withAliases(sheet_.overrideMap(), aliases);
     if (head == "FIRE") {
         const std::tm today = SheetSerde::todayWallClock();
         return Fire::compute(sheet_.fireSettings(),
@@ -528,8 +530,10 @@ std::vector<std::string> DataHolder::budgetCheckLocked(const std::tm &today, boo
     const std::string month = monthOf(today);
     if (sheet_.pruneBudgetLatches(month)) changed = true;
     if (sheet_.getBudgets().empty()) return {};
-    const auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
-    const auto overrides = sheet_.overrideMap();
+    const auto aliases = sheet_.aliasMap();
+    auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
+    Spending::applyAliases(rows, aliases);
+    const auto overrides = Spending::withAliases(sheet_.overrideMap(), aliases);
     std::vector<std::string> fired;
     for (const auto &b: sheet_.getBudgets()) {
         const double spent = Spending::spentIn(rows, overrides, b.category,

@@ -79,6 +79,17 @@ constexpr int kFirstSpendYear = 2000;
 constexpr int kLastSpendYear = 2100;
 std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions);
 
+//! [rows] with the user's merchant merges applied ([aliases] = merchant
+//! key -> group key, see BalanceSheet::aliasMap): a merged row takes its
+//! group's key, and every row of a merged group shows the text of the
+//! group's newest payment - the name the vendor uses now.
+void applyAliases(std::vector<SpendRow> &rows, const std::map<std::string, std::string> &aliases);
+
+//! [overrides] with a merged merchant's override carried to its group key
+//! when the group has none of its own.
+std::map<std::string, SpendCategory> withAliases(std::map<std::string, SpendCategory> overrides,
+                                                 const std::map<std::string, std::string> &aliases);
+
 //! The category of one row: the user override for its key, else categorize.
 SpendCategory categoryOf(const SpendRow &row,
                          const std::map<std::string, SpendCategory> &overrides);
