@@ -335,6 +335,13 @@ bool BalanceSheet::parseAliasLine(const std::string &line, std::string &outId, M
     return true;
 }
 
+bool BalanceSheet::aliasOfOneKey(const std::string &line) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "MA" || !validId(f[1]) || !validLabel(f[2]) || !validLabel(f[3])) return false;
+    const std::string key = Spending::merchantKey(f[2]);
+    return !key.empty() && key == Spending::merchantKey(f[3]);
+}
+
 std::string BalanceSheet::aliasLine(const MerchantAlias &a) {
     return "MA;" + a.id + ";" + SheetSerde::escapeField(a.from) + ";" + SheetSerde::escapeField(a.to);
 }
@@ -1523,6 +1530,10 @@ size_t BalanceSheet::parse(const std::string &text) {
                     nextOverrides.push_back(std::move(o));
                 } else if (kind == "MA" && parseAliasLine(line, id, a)) {
                     nextAliases.push_back(std::move(a));
+                } else if (kind == "MA" && aliasOfOneKey(line)) {
+                    // The two spellings share one key by now: the merge is
+                    // built in, the next save drops the line.
+                    FileLog::i("BalanceSheet", "Merchant merge of one key dropped on load: " + line);
                 } else if (kind == "BG" && parseBudgetLine(line, id, b)) {
                     nextBudgets.push_back(b);
                 } else if (kind == "BX" && parseBudgetLatchLine(line, id, level)) {

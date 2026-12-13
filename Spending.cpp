@@ -266,7 +266,27 @@ std::string displayMerchant(const std::string &merchant) {
     return withoutReferences(s);
 }
 
-std::string merchantKey(const std::string &merchant) {
+namespace {
+
+//! Web suffixes a shop name carries in one spelling and not in another
+//! ("yfood.eu" / "yfood labs gmbh").
+const char *const kWebSuffixes[] = {".com", ".eu", ".de", ".at", ".ch", ".net", ".org", ".io",
+                                    ".co.uk", ".uk", ".it", ".fr", ".nl", ".es", ".shop", ".app", ".ai"};
+
+//! Trailing words that name the company form or the sales channel, not the
+//! vendor: dropped from the end of a key while another word stays.
+const char *const kTrailingWords[] = {
+        // legal forms
+        "gmbh", "mbh", "ges.m.b.h.", "ag", "kg", "og", "e.u.", "eu", "se", "ab", "as", "oy", "ltd", "ltd.",
+        "limited", "inc", "inc.", "llc", "plc", "corp", "corp.", "co", "co.", "&", "+", "sa", "s.a.", "srl",
+        "s.r.l.", "spa", "s.p.a.", "bv", "b.v.", "nv", "n.v.", "sarl", "sas",
+        // sales-channel descriptors
+        "labs", "online", "shop", "store"};
+
+//! The key before the vendor normalization: lower case, one space between
+//! words, the card prefixes and the per-payment references removed. The
+//! keyword table matches against this form.
+std::string baseKey(const std::string &merchant) {
     std::string out;
     bool space = false;
     for (char c: lower(merchant)) {
@@ -289,6 +309,41 @@ std::string merchantKey(const std::string &merchant) {
     return withoutReferences(out);
 }
 
+} // namespace
+
+std::string merchantKey(const std::string &merchant) {
+    const std::string base = baseKey(merchant);
+    std::vector<std::string> words;
+    std::string word;
+    for (char c: base + ' ') {
+        if (c != ' ') {
+            word += c;
+            continue;
+        }
+        if (word.empty()) continue;
+        if (word.compare(0, 4, "www.") == 0 && word.size() > 4) word = word.substr(4);
+        for (const char *suffix: kWebSuffixes) {
+            const std::string sfx(suffix);
+            if (word.size() >= sfx.size() + 3 && word.compare(word.size() - sfx.size(), sfx.size(), sfx) == 0) {
+                word.resize(word.size() - sfx.size());
+                break;
+            }
+        }
+        words.push_back(word);
+        word.clear();
+    }
+    auto trailing = [](const std::string &w) {
+        for (const char *t: kTrailingWords) {
+            if (w == t) return true;
+        }
+        return false;
+    };
+    while (words.size() > 1 && trailing(words.back())) words.pop_back();
+    std::string key;
+    for (const auto &w: words) key += (key.empty() ? "" : " ") + w;
+    return key.empty() ? base : key;
+}
+
 std::vector<std::pair<std::string, SpendCategory>> keywords() {
     std::vector<std::pair<std::string, SpendCategory>> out;
     for (const auto &k: kKeywords) out.emplace_back(k.word, k.category);
@@ -300,7 +355,7 @@ SpendCategory categorize(const std::string &merchant, const std::string &exportC
     for (const auto &e: kExportCategories) {
         if (exported == e.name) return e.category;
     }
-    const std::string key = merchantKey(merchant);
+    const std::string key = baseKey(merchant);
     for (const auto &k: kKeywords) {
         if (containsKeyword(key, k.word, k.wholeWord)) return k.category;
     }
@@ -359,26 +414,19 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
 }
 
 void applyAliases(std::vector<SpendRow> &rows, const std::map<std::string, std::string> &aliases) {
-    if (aliases.empty()) return;
-    std::set<std::string> merged;
-    for (const auto &[from, to]: aliases) merged.insert(to);
     for (auto &r: rows) {
         const auto it = aliases.find(r.key);
         if (it != aliases.end()) r.key = it->second;
     }
-    // The newest payment's text per merged group (the later row wins a tie).
+    // The newest payment's text per group (the later row wins a tie).
     std::map<std::string, const SpendRow *> newest;
     for (const auto &r: rows) {
-        if (!merged.count(r.key)) continue;
         auto &n = newest[r.key];
         if (n == nullptr || r.epochDay >= n->epochDay) n = &r;
     }
     std::map<std::string, std::string> names;
     for (const auto &[key, row]: newest) names[key] = row->merchant;
-    for (auto &r: rows) {
-        const auto it = names.find(r.key);
-        if (it != names.end()) r.merchant = it->second;
-    }
+    for (auto &r: rows) r.merchant = names[r.key];
 }
 
 SpendCategory categoryOf(const SpendRow &row,

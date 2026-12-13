@@ -634,6 +634,8 @@ private:
     //! Parse + validate one merchant merge (shape, texts, distinct keys).
     static bool parseAliasLine(const std::string &line, std::string &outId, MerchantAlias &out);
     static std::string aliasLine(const MerchantAlias &a);
+    //! A well-formed merge line whose two texts share one merchant key.
+    static bool aliasOfOneKey(const std::string &line);
     //! [aliases]' merchant key -> group key map; false when a merge links
     //! two keys that are already one group (the map is filled either way).
     static bool resolveAliases(const std::vector<MerchantAlias> &aliases,

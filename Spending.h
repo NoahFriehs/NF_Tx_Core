@@ -50,8 +50,14 @@ struct SpendRow {
 
 namespace Spending {
 
-//! Lower-case, trimmed, inner whitespace collapsed, the "Crv*" and refund
-//! prefixes removed: "Crv*SPOTIFY  AB" and "Spotify AB" share one key.
+//! The grouping key of one vendor: lower-case, trimmed, inner whitespace
+//! collapsed, the "Crv*" and refund prefixes and the per-payment references
+//! removed, then the vendor normalized - a web suffix off each word
+//! ("yfood.eu" -> "yfood", at least 3 characters stay) and trailing legal
+//! forms / sales-channel words off the end while another word stays
+//! ("yfood labs gmbh" -> "yfood", "Spotify AB" -> "spotify"). The keyword
+//! table matches the form before that normalization ("apple.com" stays a
+//! subscription).
 std::string merchantKey(const std::string &merchant);
 
 //! [merchant] for display: the per-payment references and the card /
@@ -81,8 +87,8 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
 
 //! [rows] with the user's merchant merges applied ([aliases] = merchant
 //! key -> group key, see BalanceSheet::aliasMap): a merged row takes its
-//! group's key, and every row of a merged group shows the text of the
-//! group's newest payment - the name the vendor uses now.
+//! group's key, and every row of a group (merged or one key) shows the
+//! text of the group's newest payment - the name the vendor uses now.
 void applyAliases(std::vector<SpendRow> &rows, const std::map<std::string, std::string> &aliases);
 
 //! The category of one row: the user override for its key, else categorize.

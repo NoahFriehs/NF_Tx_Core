@@ -478,7 +478,22 @@ void testCurveTwelveColumns() {
 void testSpending() {
     DataHolder::GetInstance().resetForTests();
     SECTION("spending: merchant keys and the category table");
-    CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify ab");
+    CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify");
+    // One vendor, one key: web suffixes and trailing legal forms / channel words go.
+    CHECK(Spending::merchantKey("yfood labs gmbh") == "yfood");
+    CHECK(Spending::merchantKey("YFOOD.EU") == "yfood");
+    CHECK(Spending::merchantKey("www.Zalando.de") == "zalando");
+    CHECK(Spending::merchantKey("Example Foods GmbH & Co KG") == "example foods");
+    CHECK(Spending::merchantKey("Acme Online Shop") == "acme");
+    CHECK(Spending::merchantKey("PAYPAL *NETFLIX.COM 1111111") == "paypal netflix");
+    // One word always stays; a short name keeps its suffix.
+    CHECK(Spending::merchantKey("Shop") == "shop");
+    CHECK(Spending::merchantKey("Store GmbH") == "store");
+    CHECK(Spending::merchantKey("x.com") == "x.com");
+    CHECK(Spending::merchantKey("Bar Rosso") == "bar rosso");
+    // The keywords still read the full text: a domain-named subscription stays one.
+    CHECK(Spending::categorize("APPLE.COM/BILL", "") == SpendCategory::Subscriptions);
+    CHECK(Spending::categorize("Booking.com Hotel", "") == SpendCategory::Travel);
     CHECK(Spending::merchantKey("Refund: Billa 12") == "billa 12");
     // Per-payment references do not split a merchant.
     CHECK(Spending::merchantKey("PAYPAL *NETFLIX 1111111111") == "paypal netflix");
@@ -602,8 +617,12 @@ void testSpending() {
                                                                    {"supermarket", "cafeteria"}}));
         // A hand-edited duplicate link loads and changes nothing.
         BalanceSheet c;
-        CHECK(c.parse("MA;y1;A shop;B shop\nMA;y2;B shop;A shop") == 0);
-        CHECK((c.aliasMap() == std::map<std::string, std::string>{{"b shop", "a shop"}}));
+        CHECK(c.parse("MA;y1;Alpha;Beta\nMA;y2;Beta;Alpha") == 0);
+        CHECK((c.aliasMap() == std::map<std::string, std::string>{{"beta", "alpha"}}));
+        // A merge whose spellings share one key by now loads as no merge, not as an error.
+        BalanceSheet d;
+        CHECK(d.parse("MA;z1;yfood labs gmbh;yfood.eu") == 0);
+        CHECK(d.getMerchantAliases().empty());
     }
     CHECK(sheetDelete("MAa1"));
     CHECK(sheetDelete("MAa6"));
@@ -652,6 +671,16 @@ void testSpending() {
               deliveries[0].substr(deliveries[0].size() - 5) == ";42;1");
         // The varying basket shows its average (787 / 11), not the median 64.2.
         CHECK(deliveries.size() == 1 && deliveries[0].find(";71.55;DAYS;") != std::string::npos);
+        // The vendor renamed itself after four orders: one key, the newer name shown.
+        std::vector<SpendRow> renamed = orders;
+        for (int i = 0; i < 4; ++i) {
+            renamed[i].merchant = "YFOOD LABS GMBH";
+            renamed[i].key = Spending::merchantKey(renamed[i].merchant);
+        }
+        Spending::applyAliases(renamed, {});
+        const auto joined = Spending::recurring(renamed, {}, day + 5);
+        CHECK(joined.size() == 1 && joined[0].rfind("REC;yfood.eu;", 0) == 0 &&
+              joined[0].find(";71.55;DAYS;") != std::string::npos);
 
         // A five-month pause ends a run: the gym that restarted is judged on
         // its four payments since then.
