@@ -1756,8 +1756,9 @@ void testFire() {
         CHECK(Fire::parseLine("FI;4;1000;500;0;0;1990;60;0;-;-;-;-", 2026, s));
         auto out = Fire::compute(s, 250000, {}, "", today);
         CHECK(firstWithPrefix(out, "WD;") == "WD;2034-07;12000;-;300;2059-07;0;2090-03");
-        // One WP line per year from the one the phase starts in to the end age 100.
-        CHECK(countWithPrefix(out, "WP;") == 56);
+        // One WP line per year to the end age 100, the way there included.
+        CHECK(countWithPrefix(out, "WP;") == 64);
+        CHECK(firstWithPrefix(out, "WP;1;") == "WP;1;256000;256000;256000;256000;1");
         CHECK(firstWithPrefix(out, "WP;9;") == "WP;9;292000;292000;292000;292000;1");
         CHECK(firstWithPrefix(out, "WP;64;") == "WP;64;0;0;0;0;0");
         // The PJ lines keep saving: the withdrawal has its own stream.

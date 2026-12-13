@@ -98,9 +98,10 @@ std::string lineOf(const FireSettings &s);
 //!       pays in full, "forever" when it holds to the end (the end age);
 //!       successShare = the share of Monte Carlo paths above 0 at the end
 //!   "WP;<year>;<deterministic>;<p10>;<p50>;<p90>;<aliveShare>" per year from
-//!       today (the PJ count) that ends after the phase start, to the end:
-//!       the same model as WD (its own fixed-seed 1000 paths, saving until
-//!       the start, then withdrawing); aliveShare = paths above 0 then
+//!       1 (the PJ count) to the end: the WD model the whole way (its own
+//!       fixed-seed 1000 paths, saving until the start, then withdrawing -
+//!       a start beyond the PJ horizon still gets its way there);
+//!       aliveShare = paths above 0 then
 //!   "AH;<YYYY-MM>;<V>" the series' value at each month's last day
 std::vector<std::string> compute(const FireSettings &settings, double investableEur,
                                  const std::vector<SpendRow> &rows, const std::string &series,

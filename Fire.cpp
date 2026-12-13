@@ -344,7 +344,6 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
             return std::max(0.0, expensesYear / 12.0 - pension);
         };
         auto monthOf = [&](int t) { return monthText((todayIdx + t) / 12, (todayIdx + t) % 12 + 1); };
-        const int firstYear = start / 12 + 1;
         const int years = (end + 11) / 12;
         // The deterministic path, its yearly values and how long it pays in full.
         std::vector<double> deterministicAt(years + 1, 0.0);
@@ -380,7 +379,7 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
                       (pensionFrom >= 0 ? monthOf(pensionFrom) : "-") + ";" +
                       (lasts >= 0 ? std::to_string(lasts) : "forever") + ";" +
                       (lasts >= 0 ? monthOf(start + lasts) : "-") + ";" + share + ";" + monthOf(end));
-        for (int y = firstYear; y <= years; ++y) {
+        for (int y = 1; y <= years; ++y) {
             auto &values = paths[y];
             const int alive = static_cast<int>(std::count_if(values.begin(), values.end(),
                                                              [](double x) { return x > 0.0; }));
