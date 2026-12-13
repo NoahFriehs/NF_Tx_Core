@@ -97,6 +97,7 @@ std::string lineOf(const FireSettings &s);
 //!       year figure at the start); lasts = the months the deterministic pot
 //!       pays in full, "forever" when it holds to the end (the end age);
 //!       successShare = the share of Monte Carlo paths above 0 at the end
+//!       (the end month's year; the paths step a year at a time)
 //!   "WP;<year>;<deterministic>;<p10>;<p50>;<p90>;<aliveShare>" per year from
 //!       1 (the PJ count) to the end: the WD model the whole way (its own
 //!       fixed-seed 1000 paths, saving until the start, then withdrawing -

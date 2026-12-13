@@ -361,19 +361,30 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
             }
             if ((t + 1) % 12 == 0) deterministicAt[(t + 1) / 12] = v;
         }
-        // The Monte Carlo of the same model on its own stream: the PJ lines stay as they were.
+        // The Monte Carlo of the same model on its own stream (the PJ lines
+        // stay as they were), in yearly steps: up to 100 years x 1000 paths
+        // run on the core thread at every FIRE refresh. A year's random
+        // growth is the sum of its twelve monthly ones; its saving or
+        // withdrawals grow to the year end at the mean rate (exact without a
+        // spread). A pot that runs dry in a year ends it at 0.
+        std::vector<double> flowsToYearEnd(years + 1, 0.0);
+        for (int t = 0; t < years * 12; ++t) {
+            const double flow = t < start ? savingsMonth : -withdrawal(t);
+            flowsToYearEnd[t / 12 + 1] += flow * std::pow(monthlyGrowth, 11 - t % 12);
+        }
+        const double muYear = muMonth * 12.0;
         std::vector<std::vector<double>> paths(years + 1, std::vector<double>(kPaths, 0.0));
-        int aliveAtEnd = 0;
         Rng phaseRng{0x5EEDF12FULL};
         for (int p = 0; p < kPaths; ++p) {
             double pv = investableEur;
-            for (int t = 0; t < years * 12; ++t) {
-                const double grown = pv * std::exp(muMonth + sigmaMonth * phaseRng.normal());
-                pv = t < start ? grown + savingsMonth : std::max(0.0, grown - withdrawal(t));
-                if (t + 1 == end && pv > 0.0) ++aliveAtEnd;
-                if ((t + 1) % 12 == 0) paths[(t + 1) / 12][p] = pv;
+            for (int y = 1; y <= years; ++y) {
+                pv = std::max(0.0, pv * std::exp(muYear + sigmaYear * phaseRng.normal()) + flowsToYearEnd[y]);
+                paths[y][p] = pv;
             }
         }
+        // Success = still above 0 at the end of the end month's year.
+        const int aliveAtEnd = static_cast<int>(std::count_if(paths[years].begin(), paths[years].end(),
+                                                              [](double x) { return x > 0.0; }));
         const std::string share = SheetSerde::formatDecimal(aliveAtEnd / static_cast<double>(kPaths));
         out.push_back("WD;" + monthOf(start) + ";" + money(withdrawal(start) * 12.0) + ";" +
                       (pensionFrom >= 0 ? monthOf(pensionFrom) : "-") + ";" +
