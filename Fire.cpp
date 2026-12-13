@@ -15,6 +15,11 @@ constexpr int kMaxMonths = 1200;
 constexpr int kMinExpenseMonths = 3;
 constexpr int kPaths = 1000;
 constexpr int kMaxYears = 50;
+// The older settings line held a real return; it loads at this inflation.
+constexpr double kDefaultInflationPct = 2.0;
+// The withdrawal horizon without a birth year.
+constexpr int kDefaultPhaseYears = 50;
+constexpr int kDefaultEndAge = 100;
 
 std::string optDecimal(double v) {
     return v < 0.0 ? "-" : SheetSerde::formatDecimal(v);
@@ -113,27 +118,55 @@ namespace Fire {
 
 bool parseLine(const std::string &line, int currentYear, FireSettings &out) {
     const auto f = SheetSerde::splitLine(line);
-    if (f.size() != 8 || f[0] != "FI") return false;
+    if ((f.size() != 8 && f.size() != 13) || f[0] != "FI") return false;
     FireSettings s;
     if (!SheetSerde::parseDecimal(f[1], s.swrPct) || s.swrPct <= 0.0 || s.swrPct > 20.0) return false;
     if (!parseOptDecimal(f[2], s.expensesMonthly) || !parseOptDecimal(f[3], s.savingsMonthly)) return false;
-    if (!SheetSerde::parseDecimal(f[4], s.realReturnPct) || s.realReturnPct < -10.0 || s.realReturnPct > 20.0) {
-        return false;
-    }
+    double returnPct = 0.0;
+    if (!SheetSerde::parseDecimal(f[4], returnPct)) return false;
     if (!SheetSerde::parseDecimal(f[5], s.volatilityPct) || s.volatilityPct < 0.0 || s.volatilityPct > 60.0) {
         return false;
     }
     if (!parseOptInt(f[6], 1900, currentYear, s.birthYear) || !parseOptInt(f[7], 30, 100, s.retireAge)) return false;
+    if (f.size() == 8) {
+        // A real return: keep it exact at the default inflation.
+        if (returnPct < -10.0 || returnPct > 20.0) return false;
+        const double nominal = ((1.0 + returnPct / 100.0) * (1.0 + kDefaultInflationPct / 100.0) - 1.0) * 100.0;
+        s.returnPct = std::round(nominal * 1e9) / 1e9;
+        s.inflationPct = kDefaultInflationPct;
+        out = s;
+        return true;
+    }
+    if (returnPct < -10.0 || returnPct > 25.0) return false;
+    s.returnPct = returnPct;
+    if (!SheetSerde::parseDecimal(f[8], s.inflationPct) || s.inflationPct < -5.0 || s.inflationPct > 20.0) {
+        return false;
+    }
+    if (!parseOptDecimal(f[9], s.pensionMonthly)) return false;
+    s.pensionMonthly = std::max(0.0, s.pensionMonthly);
+    if (!parseOptInt(f[10], 30, 100, s.pensionAge) || !parseOptInt(f[11], 50, 120, s.endAge)) return false;
+    const std::string &stop = f[12];
+    if (stop.size() == 7 && stop[4] == '-') {
+        int y = 0, m = 0, d = 0;
+        if (!SheetSerde::parseDate(stop + "-01", y, m, d) || y < 1900 || y > 2200) return false;
+        s.stopYear = y;
+        s.stopMonth = m;
+    } else if (!parseOptInt(stop, 30, 100, s.stopAge)) {
+        return false;
+    }
     out = s;
     return true;
 }
 
 std::string lineOf(const FireSettings &s) {
+    auto optAge = [](int v) { return v > 0 ? std::to_string(v) : std::string("-"); };
+    const std::string stop = s.stopYear > 0 ? monthText(s.stopYear, s.stopMonth) : optAge(s.stopAge);
     return "FI;" + SheetSerde::formatDecimal(s.swrPct) + ";" + optDecimal(s.expensesMonthly) + ";" +
-           optDecimal(s.savingsMonthly) + ";" + SheetSerde::formatDecimalSigned(s.realReturnPct) + ";" +
-           SheetSerde::formatDecimal(s.volatilityPct) + ";" +
-           (s.birthYear > 0 ? std::to_string(s.birthYear) : "-") + ";" +
-           (s.retireAge > 0 ? std::to_string(s.retireAge) : "-");
+           optDecimal(s.savingsMonthly) + ";" + SheetSerde::formatDecimalSigned(s.returnPct) + ";" +
+           SheetSerde::formatDecimal(s.volatilityPct) + ";" + optAge(s.birthYear) + ";" + optAge(s.retireAge) + ";" +
+           SheetSerde::formatDecimalSigned(s.inflationPct) + ";" +
+           (s.pensionMonthly > 0.0 ? SheetSerde::formatDecimal(s.pensionMonthly) : "-") + ";" +
+           optAge(s.pensionAge) + ";" + optAge(s.endAge) + ";" + stop;
 }
 
 std::vector<std::string> compute(const FireSettings &settings, double investableEur,
@@ -188,8 +221,9 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
         savingsSource = "AUTO";
     }
 
-    // -- The deterministic way: monthly compounding plus the saving.
-    const double r = settings.realReturnPct / 100.0;
+    // -- The deterministic way: monthly compounding plus the saving, in
+    //    today's euros.
+    const double r = (1.0 + settings.returnPct / 100.0) / (1.0 + settings.inflationPct / 100.0) - 1.0;
     const double monthlyGrowth = std::pow(1.0 + r, 1.0 / 12.0);
     int fireMonths = -1;
     if (fireNumber > 0.0) {
@@ -269,6 +303,93 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
                       money(values[kPaths * 9 / 10]) + ";" +
                       (fireNumber > 0.0 ? SheetSerde::formatDecimal(reachedBy[y] / static_cast<double>(kPaths))
                                         : "-"));
+    }
+
+    const int todayIdx = (today.tm_year + 1900) * 12 + today.tm_mon;
+    const int age = settings.birthYear > 0 ? today.tm_year + 1900 - settings.birthYear : -1;
+
+    // -- Coast date: the first month the saving could stop and growth alone
+    //    still reach the FIRE number by the retire age.
+    if (fireNumber > 0.0 && age >= 0 && settings.retireAge > 0) {
+        const int toRetire = (settings.retireAge - age) * 12;
+        std::string coastDate = "-";
+        double v = investableEur;
+        for (int m = 0; m <= std::max(0, toRetire); ++m) {
+            if (v * std::pow(monthlyGrowth, std::max(0, toRetire - m)) >= fireNumber) {
+                coastDate = m == 0 ? "now" : monthText((todayIdx + m) / 12, (todayIdx + m) % 12 + 1);
+                break;
+            }
+            v = v * monthlyGrowth + savingsMonth;
+        }
+        out.push_back("CD;" + coastDate);
+    }
+
+    // -- After the saving stops: withdraw the expenses minus the pension.
+    int start = -1;
+    if (settings.stopAge > 0) {
+        if (age >= 0) start = std::max(0, (settings.stopAge - age) * 12);
+    } else if (settings.stopYear > 0) {
+        start = std::max(0, settings.stopYear * 12 + settings.stopMonth - 1 - todayIdx);
+    }
+    if (start < 0) start = fireMonths;
+    if (fireNumber > 0.0 && start >= 0 && start < kMaxMonths) {
+        int end = age >= 0 ? ((settings.endAge > 0 ? settings.endAge : kDefaultEndAge) - age) * 12
+                           : start + kDefaultPhaseYears * 12;
+        end = std::min(std::max(end, start + 12), kMaxMonths);
+        const int pensionFrom = settings.pensionMonthly <= 0.0 ? -1
+            : settings.pensionAge > 0 && age >= 0 ? std::max(start, (settings.pensionAge - age) * 12)
+            : start;
+        auto withdrawal = [&](int t) {
+            const double pension = pensionFrom >= 0 && t >= pensionFrom ? settings.pensionMonthly : 0.0;
+            return std::max(0.0, expensesYear / 12.0 - pension);
+        };
+        auto monthOf = [&](int t) { return monthText((todayIdx + t) / 12, (todayIdx + t) % 12 + 1); };
+        const int firstYear = start / 12 + 1;
+        const int years = (end + 11) / 12;
+        // The deterministic path, its yearly values and how long it pays in full.
+        std::vector<double> deterministicAt(years + 1, 0.0);
+        int lasts = -1;
+        double v = investableEur;
+        for (int t = 0; t < years * 12; ++t) {
+            if (t < start) {
+                v = v * monthlyGrowth + savingsMonth;
+            } else {
+                v = v * monthlyGrowth - withdrawal(t);
+                if (v < 0.0) {
+                    if (lasts < 0 && t < end) lasts = t - start;
+                    v = 0.0;
+                }
+            }
+            if ((t + 1) % 12 == 0) deterministicAt[(t + 1) / 12] = v;
+        }
+        // The Monte Carlo of the same model on its own stream: the PJ lines stay as they were.
+        std::vector<std::vector<double>> paths(years + 1, std::vector<double>(kPaths, 0.0));
+        int aliveAtEnd = 0;
+        Rng phaseRng{0x5EEDF12FULL};
+        for (int p = 0; p < kPaths; ++p) {
+            double pv = investableEur;
+            for (int t = 0; t < years * 12; ++t) {
+                const double grown = pv * std::exp(muMonth + sigmaMonth * phaseRng.normal());
+                pv = t < start ? grown + savingsMonth : std::max(0.0, grown - withdrawal(t));
+                if (t + 1 == end && pv > 0.0) ++aliveAtEnd;
+                if ((t + 1) % 12 == 0) paths[(t + 1) / 12][p] = pv;
+            }
+        }
+        const std::string share = SheetSerde::formatDecimal(aliveAtEnd / static_cast<double>(kPaths));
+        out.push_back("WD;" + monthOf(start) + ";" + money(withdrawal(start) * 12.0) + ";" +
+                      (pensionFrom >= 0 ? monthOf(pensionFrom) : "-") + ";" +
+                      (lasts >= 0 ? std::to_string(lasts) : "forever") + ";" +
+                      (lasts >= 0 ? monthOf(start + lasts) : "-") + ";" + share + ";" + monthOf(end));
+        for (int y = firstYear; y <= years; ++y) {
+            auto &values = paths[y];
+            const int alive = static_cast<int>(std::count_if(values.begin(), values.end(),
+                                                             [](double x) { return x > 0.0; }));
+            std::sort(values.begin(), values.end());
+            out.push_back("WP;" + std::to_string(y) + ";" + money(deterministicAt[y]) + ";" +
+                          money(values[kPaths / 10]) + ";" + money(values[kPaths / 2]) + ";" +
+                          money(values[kPaths * 9 / 10]) + ";" +
+                          SheetSerde::formatDecimal(alive / static_cast<double>(kPaths)));
+        }
     }
 
     // -- The actual history: each month's last value.

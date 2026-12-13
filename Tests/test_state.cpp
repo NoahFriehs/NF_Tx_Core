@@ -1583,11 +1583,21 @@ void testFire() {
     SECTION("fire: settings line serde and validation");
     {
         FireSettings s;
-        CHECK(Fire::lineOf(s) == "FI;4;-;-;5;15;-;-");
+        CHECK(Fire::lineOf(s) == "FI;4;-;-;7.1;15;-;-;2;-;-;-;-");
+        // The older 8-field line held a real return: it loads as the nominal
+        // return that keeps it at the default 2 % inflation (0.99 x 1.02).
         CHECK(Fire::parseLine("FI;3.5;2000;-;-1;0;1990;60", 2026, s));
         CHECK(s.swrPct == 3.5 && s.expensesMonthly == 2000 && s.savingsMonthly < 0);
-        CHECK(s.realReturnPct == -1 && s.volatilityPct == 0 && s.birthYear == 1990 && s.retireAge == 60);
-        CHECK(Fire::lineOf(s) == "FI;3.5;2000;-;-1;0;1990;60");
+        CHECK(s.returnPct == 0.98 && s.inflationPct == 2 && s.volatilityPct == 0 && s.birthYear == 1990 &&
+              s.retireAge == 60);
+        CHECK(Fire::lineOf(s) == "FI;3.5;2000;-;0.98;0;1990;60;2;-;-;-;-");
+        CHECK(Fire::parseLine("FI;4;-;-;6;15;1990;60;3;1200;67;95;2040-06", 2026, s));
+        CHECK(s.returnPct == 6 && s.inflationPct == 3 && s.pensionMonthly == 1200 && s.pensionAge == 67 &&
+              s.endAge == 95 && s.stopYear == 2040 && s.stopMonth == 6 && s.stopAge == 0);
+        CHECK(Fire::lineOf(s) == "FI;4;-;-;6;15;1990;60;3;1200;67;95;2040-06");
+        CHECK(Fire::parseLine("FI;4;-;-;6;15;1990;60;-1;-;-;-;55", 2026, s));
+        CHECK(s.stopAge == 55 && s.stopYear == 0 && s.inflationPct == -1);
+        CHECK(Fire::lineOf(s) == "FI;4;-;-;6;15;1990;60;-1;-;-;-;55");
         FireSettings untouched;
         CHECK(!Fire::parseLine("FI;0;-;-;5;15;-;-", 2026, untouched));
         CHECK(!Fire::parseLine("FI;25;-;-;5;15;-;-", 2026, untouched));
@@ -1595,6 +1605,14 @@ void testFire() {
         CHECK(!Fire::parseLine("FI;4;-;-;5;15;2030;-", 2026, untouched));
         CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;20", 2026, untouched));
         CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;x", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;26;15;-;-;2;-;-;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;21;-;-;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;2;-5;-;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;2;-;20;-;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;2;-;-;40;-", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;2;-;-;-;2030-13", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;2;-;-;-;20", 2026, untouched));
+        CHECK(!Fire::parseLine("FI;4;-;-;5;15;-;-;2;-;-;-", 2026, untouched));
         CHECK(untouched.swrPct == 4.0);
     }
 
@@ -1604,7 +1622,7 @@ void testFire() {
         CHECK(sheet.listLines("FI", today).empty());
         CHECK(sheet.setLine("FI;4;2500;-;5;15;1990;60"));
         CHECK(sheet.setLine("FI;3;2500;-;5;15;1990;60"));
-        CHECK(sheet.listLines("FI", today) == std::vector<std::string>({"FI;3;2500;-;5;15;1990;60"}));
+        CHECK(sheet.listLines("FI", today) == std::vector<std::string>({"FI;3;2500;-;7.1;15;1990;60;2;-;-;-;-"}));
         CHECK(!sheet.setLine("FI;3;2500"));
         BalanceSheet back;
         CHECK(back.parse(sheet.serialize(today)) == 0);
@@ -1623,7 +1641,7 @@ void testFire() {
         rows.push_back(fireRow(2024, 1, 100));
         FireSettings s;
         auto out = Fire::compute(s, 30000, rows, "", today);
-        CHECK(out[0] == "FI;4;-;-;5;15;-;-");
+        CHECK(out[0] == "FI;4;-;-;7.1;15;-;-;2;-;-;-;-");
         // 2023-02 .. 2024-01: 12 x 200, the refund nets out; 2400 / 4 % = 60000.
         CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;2400;AUTO;12;60000;0.5;-;NONE;", 0) == 0);
 
@@ -1691,6 +1709,95 @@ void testFire() {
         CHECK(fn.size() == 11 && fn[9] == "-" && fn[10] == "-");
         CHECK(countWithPrefix(out, "PJ;") == 50);
         CHECK(firstWithPrefix(out, "PJ;50;") == "PJ;50;100;100;100;100;0");
+        // Out of reach and no stop setting: no withdrawal phase.
+        CHECK(countWithPrefix(out, "WD;") == 0 && countWithPrefix(out, "WP;") == 0);
+    }
+
+    SECTION("fire: the nominal return over inflation is the real return of the older line");
+    {
+        FireSettings older, nominal;
+        CHECK(Fire::parseLine("FI;4;200;-;5;15;1990;60", 2026, older));
+        CHECK(Fire::parseLine("FI;4;200;-;7.1;15;1990;60;2;-;-;-;-", 2026, nominal));
+        const std::string series = "R;2026-01-01;100;50|R;2026-02-10;170;20";
+        auto a = Fire::compute(older, 30000, {}, series, today);
+        auto b = Fire::compute(nominal, 30000, {}, series, today);
+        CHECK(a == b);
+        // Inflation over the nominal return lowers the real one: a later FIRE month.
+        CHECK(Fire::parseLine("FI;4;200;-;7.1;15;1990;60;4;-;-;-;-", 2026, nominal));
+        const auto later = Fire::compute(nominal, 30000, {}, series, today);
+        CHECK(std::stoi(SheetSerde::splitLine(firstWithPrefix(later, "FN;"))[9]) >
+              std::stoi(SheetSerde::splitLine(firstWithPrefix(a, "FN;"))[9]));
+    }
+
+    SECTION("fire: the coast date");
+    {
+        FireSettings s;
+        // 0 % real: the pot has to reach 60000 itself - 10 months of 1000 from 50000.
+        CHECK(Fire::parseLine("FI;4;200;1000;0;0;1990;60;0;-;-;-;-", 2026, s));
+        CHECK(firstWithPrefix(Fire::compute(s, 50000, {}, "", today), "CD;") == "CD;2027-01");
+        CHECK(firstWithPrefix(Fire::compute(s, 10000, {}, "", today), "CD;") == "CD;2030-05");
+        CHECK(firstWithPrefix(Fire::compute(s, 60000, {}, "", today), "CD;") == "CD;now");
+        // Saving nothing never gets there.
+        CHECK(Fire::parseLine("FI;4;200;0;0;0;1990;60;0;-;-;-;-", 2026, s));
+        CHECK(firstWithPrefix(Fire::compute(s, 10000, {}, "", today), "CD;") == "CD;-");
+        // At 5 % real 50000 grows past 60000 by 60 alone.
+        CHECK(Fire::parseLine("FI;4;200;1000;5;0;1990;60;0;-;-;-;-", 2026, s));
+        CHECK(firstWithPrefix(Fire::compute(s, 50000, {}, "", today), "CD;") == "CD;now");
+        // Without the ages: no coast date.
+        CHECK(Fire::parseLine("FI;4;200;1000;0;0;-;-;0;-;-;-;-", 2026, s));
+        CHECK(countWithPrefix(Fire::compute(s, 50000, {}, "", today), "CD;") == 0);
+    }
+
+    SECTION("fire: the withdrawal phase - how long it lasts, the pension, the start");
+    {
+        FireSettings s;
+        // 0 % real, no spread: 12000 a year -> 300000; 250000 + 500 a month
+        // reaches it in 100 months (2034-07); then 1000 a month for 300 months.
+        CHECK(Fire::parseLine("FI;4;1000;500;0;0;1990;60;0;-;-;-;-", 2026, s));
+        auto out = Fire::compute(s, 250000, {}, "", today);
+        CHECK(firstWithPrefix(out, "WD;") == "WD;2034-07;12000;-;300;2059-07;0;2090-03");
+        // One WP line per year from the one the phase starts in to the end age 100.
+        CHECK(countWithPrefix(out, "WP;") == 56);
+        CHECK(firstWithPrefix(out, "WP;9;") == "WP;9;292000;292000;292000;292000;1");
+        CHECK(firstWithPrefix(out, "WP;64;") == "WP;64;0;0;0;0;0");
+        // The PJ lines keep saving: the withdrawal has its own stream.
+        CHECK(firstWithPrefix(out, "PJ;1;") == "PJ;1;256000;256000;256000;256000;0");
+
+        // A pension of 400 from 67 (2057-03) stretches it to 318 months.
+        CHECK(Fire::parseLine("FI;4;1000;500;0;0;1990;60;0;400;67;-;-", 2026, s));
+        out = Fire::compute(s, 250000, {}, "", today);
+        CHECK(firstWithPrefix(out, "WD;") == "WD;2034-07;12000;2057-03;318;2061-01;0;2090-03");
+        // A pension that covers the expenses from the start: nothing is drawn.
+        CHECK(Fire::parseLine("FI;4;1000;500;0;0;1990;60;0;1000;-;-;-", 2026, s));
+        out = Fire::compute(s, 250000, {}, "", today);
+        CHECK(firstWithPrefix(out, "WD;") == "WD;2034-07;0;2034-07;forever;-;1;2090-03");
+
+        // The stop month or age moves the start; the end age the horizon.
+        CHECK(Fire::parseLine("FI;4;1000;500;0;0;1990;60;0;-;-;80;2030-01", 2026, s));
+        out = Fire::compute(s, 250000, {}, "", today);
+        CHECK(firstWithPrefix(out, "WD;").rfind("WD;2030-01;12000;-;", 0) == 0);
+        CHECK(firstWithPrefix(out, "WD;").substr(firstWithPrefix(out, "WD;").size() - 8) == ";2070-03");
+        CHECK(Fire::parseLine("FI;4;1000;500;0;0;1990;60;0;-;-;-;40", 2026, s));
+        CHECK(firstWithPrefix(Fire::compute(s, 250000, {}, "", today), "WD;").rfind("WD;2030-03;", 0) == 0);
+        // A stop age without a birth year falls back to the FIRE month; 50 years then.
+        CHECK(Fire::parseLine("FI;4;1000;500;0;0;-;-;0;-;-;-;40", 2026, s));
+        CHECK(firstWithPrefix(Fire::compute(s, 250000, {}, "", today), "WD;") ==
+              "WD;2034-07;12000;-;300;2059-07;0;2084-07");
+
+        // With a spread: the shares are fractions, the bands ordered, the same every run.
+        CHECK(Fire::parseLine("FI;4;1000;500;7;15;1990;60;2;-;-;-;-", 2026, s));
+        out = Fire::compute(s, 250000, {}, "", today);
+        const auto wd = SheetSerde::splitLine(firstWithPrefix(out, "WD;"));
+        CHECK(wd.size() == 8 && std::stod(wd[6]) > 0.0 && std::stod(wd[6]) < 1.0);
+        bool banded = true;
+        for (const auto &line: out) {
+            if (line.rfind("WP;", 0) != 0) continue;
+            const auto f = SheetSerde::splitLine(line);
+            banded = banded && std::stod(f[3]) <= std::stod(f[4]) && std::stod(f[4]) <= std::stod(f[5]) &&
+                     std::stod(f[6]) >= 0.0 && std::stod(f[6]) <= 1.0;
+        }
+        CHECK(banded);
+        CHECK(Fire::compute(s, 250000, {}, "", today) == out);
     }
 }
 

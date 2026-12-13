@@ -1,7 +1,10 @@
 // The FIRE (financial independence) tracker: the FIRE number from yearly
-// expenses and a safe withdrawal rate, the way there at a real return plus
-// a monthly saving, Coast FIRE, and a Monte Carlo spread of the way. The
-// settings are one sheet line; the figures are computed on every query.
+// expenses and a safe withdrawal rate, the way there at a return plus a
+// monthly saving, Coast FIRE, a Monte Carlo spread of the way, and the phase
+// after the saving stops (withdrawing the expenses minus a pension). The
+// math runs in today's euros: the real return = (1 + nominal) / (1 +
+// inflation) - 1. The settings are one sheet line; the figures are computed
+// on every query.
 
 #ifndef NF_TX_CORE_FIRE_H
 #define NF_TX_CORE_FIRE_H
@@ -13,24 +16,42 @@
 #include "Spending.h"
 
 //! The user's FIRE inputs. A negative override = unset (the automatic
-//! figure applies); a 0 age field = unset (no Coast FIRE).
+//! figure applies); a 0 age / year field = unset.
 struct FireSettings {
     double swrPct = 4.0;
     double expensesMonthly = -1.0;
     double savingsMonthly = -1.0;
-    double realReturnPct = 5.0;
+    //! Nominal; the default is a 5 % real return at the default inflation.
+    double returnPct = 7.1;
     double volatilityPct = 15.0;
     int birthYear = 0;
     int retireAge = 0;
+    double inflationPct = 2.0;
+    //! Today's euros, indexed with inflation (0 = none).
+    double pensionMonthly = 0.0;
+    //! 0 = the pension runs from the phase start.
+    int pensionAge = 0;
+    //! The horizon of the withdrawal phase (0 = 100, or 50 years without a birth year).
+    int endAge = 0;
+    //! When the saving stops: a month (stopYear + stopMonth), an age
+    //! (stopAge), or neither = the FIRE month.
+    int stopYear = 0;
+    int stopMonth = 0;
+    int stopAge = 0;
 };
 
 namespace Fire {
 
 //! Parse + validate one settings line:
-//! "FI;<swrPct>;<expensesMonthly|->;<savingsMonthly|->;<realReturnPct>;
-//!  <volatilityPct>;<birthYear|->;<retireAge|->". SWR in (0, 20], return in
-//! [-10, 20], volatility in [0, 60], overrides >= 0, birth year 1900..[currentYear],
-//! retire age 30..100. false = rejected, [out] untouched.
+//! "FI;<swrPct>;<expensesMonthly|->;<savingsMonthly|->;<returnPct>;
+//!  <volatilityPct>;<birthYear|->;<retireAge|->;<inflationPct>;
+//!  <pensionMonthly|->;<pensionAge|->;<endAge|->;<stop YYYY-MM|age|->".
+//! SWR in (0, 20], return (nominal) in [-10, 25], volatility in [0, 60],
+//! inflation in [-5, 20], amounts >= 0, birth year 1900..[currentYear], ages
+//! 30..100 (end age 50..120), a stop month 1900..2200. The older 8-field
+//! line held a REAL return: it loads as the nominal return that gives the
+//! same real one at the default 2 % inflation. false = rejected, [out]
+//! untouched.
 bool parseLine(const std::string &line, int currentYear, FireSettings &out);
 
 //! The settings as a line (the inverse of parseLine).
@@ -62,7 +83,24 @@ std::string lineOf(const FireSettings &s);
 //!       1000 Monte Carlo paths of monthly log-normal returns with the real
 //!       return as mean and the volatility as spread, a fixed seed (the same
 //!       input gives the same lines on every platform); probability = the
-//!       share of paths that reached the FIRE number by then
+//!       share of paths that reached the FIRE number by then. All amounts
+//!       are today's euros (the real return)
+//!   "CD;<YYYY-MM|now|->" the coast date when both ages are set and there is a
+//!       FIRE number: the first month the saving could stop with growth
+//!       alone still reaching the FIRE number by the retire age ("-" = not
+//!       even when saving until then)
+//!   "WD;<start YYYY-MM>;<withdrawYear>;<pensionFrom YYYY-MM|->;
+//!    <lastsMonths|forever>;<depletion YYYY-MM|->;<successShare>;<end YYYY-MM>"
+//!       the phase after the saving stops (only with a FIRE number and a
+//!       start: the stop setting, else the FIRE month): no saving, a monthly
+//!       withdrawal of the expenses minus the pension (floored at 0; the
+//!       year figure at the start); lasts = the months the deterministic pot
+//!       pays in full, "forever" when it holds to the end (the end age);
+//!       successShare = the share of Monte Carlo paths above 0 at the end
+//!   "WP;<year>;<deterministic>;<p10>;<p50>;<p90>;<aliveShare>" per year from
+//!       today (the PJ count) that ends after the phase start, to the end:
+//!       the same model as WD (its own fixed-seed 1000 paths, saving until
+//!       the start, then withdrawing); aliveShare = paths above 0 then
 //!   "AH;<YYYY-MM>;<V>" the series' value at each month's last day
 std::vector<std::string> compute(const FireSettings &settings, double investableEur,
                                  const std::vector<SpendRow> &rows, const std::string &series,
