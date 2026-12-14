@@ -290,6 +290,30 @@ void testIdCounters() {
     CHECK(tx.getTransactionId() >= high);
 }
 
+void testRestoredIdsMoveTheCounters() {
+    SECTION("set*Data: restored wallet and row ids push the id counters past them");
+    TransactionManager tm;
+    const int walletHigh = Wallet::getWalletIdCounter() + 1000;
+    const int txHigh = BaseTransaction::getTxIdCounter() + 1000;
+    WalletData restored;
+    WalletData::deserializeFromXml(walletDataXml(walletHigh, "BTC", 1.0), restored);
+    tm.setWalletData({restored});
+    WalletData restoredCard;
+    WalletData::deserializeFromXml(walletDataXml(walletHigh + 5, "CRO", 2.0), restoredCard);
+    tm.setCardWalletData({restoredCard});
+    TransactionData row;
+    row.deserializeFromXml(txDataXml(txHigh, "BTC", 1.0));
+    tm.setTransactionData({row});
+    TransactionData cardRow;
+    cardRow.deserializeFromXml(txDataXml(txHigh + 7, "EUR", -2.0));
+    tm.setCardTransactionData({cardRow});
+    // A wallet or row created after the restore (a manual entry) must not
+    // reuse an id the restored state already holds.
+    CHECK(Wallet().getWalletId() > walletHigh + 5);
+    auto tx = parseCdc(cdcLine("2023-04-01 12:34:56", "ETH", "1", "10", "crypto_purchase"));
+    CHECK(tx.getTransactionId() > txHigh + 7);
+}
+
 void testManagerStates() {
     SECTION("TransactionManager state flags (regression: inverted card condition)");
     {

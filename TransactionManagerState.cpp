@@ -298,12 +298,23 @@ void TransactionManager::clearAll() {
     FileLog::i("TransactionManager", "Cleared all data");
 }
 
+namespace {
+// Restored ids come from another session: the forward-only counters move
+// past them, so a wallet or row created afterwards (a manual entry) never
+// reuses one of them.
+void reserveIds(const Wallet &wallet) {
+    Wallet::setWalletIdCounter(wallet.getWalletId() + 1);
+    for (const auto &tx: wallet.getTransactions()) BaseTransaction::setTxIdCounter(tx.getTransactionId() + 1);
+}
+} // namespace
+
 void TransactionManager::setWalletData(const std::vector<WalletData> &_wallets) {
     std::lock_guard<std::mutex> lock(mutex);
     FileLog::i("TransactionManager", "Setting wallet data");
     for (auto &walletData: _wallets) {
         Wallet wallet;
         wallet.setWalletData(walletData.getWalletStruct());
+        reserveIds(wallet);
         if (!wallet.getIsOutWallet())
             wallets.insert(std::pair<std::string, Wallet>(walletData.currencyType, wallet));
         else outWallets.insert(std::pair<std::string, Wallet>(walletData.currencyType, wallet));
@@ -321,6 +332,7 @@ void TransactionManager::setCardWalletData(const std::vector<WalletData> &_cardW
     for (auto &walletData: _cardWallets) {
         Wallet wallet;
         wallet.setWalletData(walletData.getWalletStruct());
+        reserveIds(wallet);
         std::string key = walletData.currencyType;   // two card wallets may share a name (see loadData)
         if (cardWallets.count(key) > 0) key += " #" + std::to_string(walletData.walletId);
         cardWallets.insert(std::pair<std::string, Wallet>(key, wallet));
@@ -337,6 +349,7 @@ void TransactionManager::setTransactionData(const std::vector<TransactionData> &
     for (auto &tx: txData) {
         BaseTransaction transaction;
         transaction.setTransactionData(tx.getTransactionStruct());
+        BaseTransaction::setTxIdCounter(transaction.getTransactionId() + 1);
         transactions.push_back(transaction);
     }
     fillMissingSources();
@@ -348,6 +361,7 @@ void TransactionManager::setCardTransactionData(const std::vector<TransactionDat
     for (auto &tx: txData) {
         BaseTransaction transaction;
         transaction.setTransactionData(tx.getTransactionStruct());
+        BaseTransaction::setTxIdCounter(transaction.getTransactionId() + 1);
         cardTransactions.push_back(transaction);
     }
     fillMissingSources();

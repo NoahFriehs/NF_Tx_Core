@@ -27,6 +27,7 @@ void testParserRobustness();
 void testParserModes();
 void testWalletSemantics();
 void testIdCounters();
+void testRestoredIdsMoveTheCounters();
 void testManagerStates();
 void testReferencedQuietWalletKept();
 void testBlockPitParser();
@@ -138,6 +139,7 @@ int main() {
     testParserModes();
     testWalletSemantics();
     testIdCounters();
+    testRestoredIdsMoveTheCounters();
     testManagerStates();
     testReferencedQuietWalletKept();
     testBlockPitParser();
