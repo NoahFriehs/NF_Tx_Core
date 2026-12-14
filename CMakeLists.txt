@@ -92,6 +92,14 @@ if(NF_TX_CORE_BUILD_TESTS)
     set_tests_properties(big_fixture_10k PROPERTIES
         PASS_REGULAR_EXPRESSION "big_fixture_10k: [0-9]+ checks, 0 failures")
 
+    # Text dump of the whole query surface over the fixtures (manual use:
+    # Tests/golden.sh diffs two commits' dumps; no ctest entry - some views
+    # follow the wall clock). library.cpp is compiled in, as for the tests.
+    add_executable(NF_Tx_Core_GoldenDump Tests/golden_dump.cpp library.cpp)
+    target_link_libraries(NF_Tx_Core_GoldenDump PRIVATE NF_Tx_Core_core)
+    target_compile_definitions(NF_Tx_Core_GoldenDump PRIVATE
+        NF_TX_CORE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests/fixtures")
+
     # Local, seedable mutation fuzz loop (manual use: run in a sanitizer
     # build; deliberately not a ctest entry - no CI surface).
     add_executable(NF_Tx_Core_Fuzz Tests/fuzz.cpp)
