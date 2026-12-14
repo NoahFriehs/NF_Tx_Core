@@ -3,6 +3,7 @@
 #include <cctype>
 #include <algorithm>
 #include "BaseTransaction.h"
+#include "../FileLog.h"
 #include "../RowSource.h"
 #include "../Util/Util.h"
 

@@ -1,26 +1,12 @@
 // TransactionManager: save / load, the state blob and the restore-from-data setters.
 
-#include <set>
 #include <unordered_set>
-#include <stdexcept>
-#include <cstring>
-#include <algorithm>
 #include <filesystem>
-#include <functional>
-#include <iomanip>
-#include <sstream>
 #include <system_error>
-#include <ctime>
 #include <unordered_map>
-#include <unordered_set>
 #include "TransactionManager.h"
 #include "FileLog.h"
 #include "BinaryUtil.h"
-#include "ExportCsv.h"
-#include "TradeRepublic.h"
-#include "Util/Util.h"
-#include <cmath>
-#include <cstdlib>
 #include <cstdio>
 #include <map>
 
@@ -116,8 +102,8 @@ void TransactionManager::loadData(const std::string &dirPath) {
     // set atomically). Any other combination - a file missing, or a
     // MID-RECORD failure (the reader returns 0 + an error log) - is an
     // inconsistent store: treat it as absent instead of loading a
-    // half-state. The app's guarded re-import is the recovery (Room
-    // fallback + the fast-start re-parse).
+    // half-state. The app's guarded re-import is the recovery (the
+    // fast-start re-parse).
     if (stateVersion == 0 || walletVersion == 0 || cardVersion == 0) {
         if (stateVersion > 0 || walletVersion > 0 || cardVersion > 0) {
             FileLog::e("TransactionManager",

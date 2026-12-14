@@ -133,8 +133,7 @@ bool isFundIsin(const std::string &c) {
 //! A CDC row's amounts are in its native currency (kept in notes; a row
 //! converted at import reads "EUR (USD -12.5)"). Notes that are no
 //! currency code (a manual row's note, a Curve category) mean EUR.
-std::string nativeCurrencyOf(const BaseTransaction &tx, const TransactionData &d) {
-    (void) tx;
+std::string nativeCurrencyOf(const TransactionData &d) {
     // A manual row's notes are the user's text ("DCA buy"), never a code.
     if (d.transactionHash.rfind("manual:", 0) == 0) return "EUR";
     const std::string code = leadingNotesCurrency(d.notes);
@@ -173,7 +172,7 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
     const double amount = static_cast<double>(d.amount);
     const double toAmount = static_cast<double>(d.toAmount);
     const double native = std::fabs(static_cast<double>(d.nativeAmount));
-    const std::string nativeCur = nativeCurrencyOf(tx, d);
+    const std::string nativeCur = nativeCurrencyOf(d);
     e.id = d.transactionId;
 
     auto make = [&](Kind k, const std::string &c, double q, double v, const std::string &vc) {

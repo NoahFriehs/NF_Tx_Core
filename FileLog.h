@@ -16,7 +16,6 @@ private:
     static bool logIsEnabled;
     static bool isInitialized;
     static std::string LOG_FILENAME;
-    static std::string TIMESTAMP_FORMAT;
     static int maxLogLevel;
 
     static std::string dateTimeFormatter() {
@@ -106,61 +105,6 @@ public:
 
     static int getMaxLogLevel() {
         return maxLogLevel;
-    }
-
-    static void setLogEnabled(bool logEnabled) {
-        logIsEnabled = logEnabled;
-    }
-
-    static bool getLogEnabled() {
-        return logIsEnabled;
-    }
-
-    static std::string getLogFilename() {
-        return LOG_FILENAME;
-    }
-
-    static void setLogFilename(const std::string &logFilename) {
-        LOG_FILENAME = logFilename;
-        createLogFileIfNeeded();
-    }
-
-    static int getLogSize() {
-        std::ifstream logFile(LOG_FILENAME);
-        if (!logFile) {
-            std::cerr << "Error: Could not open log file" << std::endl;
-            return 0;
-        }
-
-        int lineCount = 0;
-        std::string line;
-        while (std::getline(logFile, line)) {
-            lineCount++;
-        }
-
-        return lineCount;
-    }
-
-    static std::string getLog() {
-        std::ifstream logFile(LOG_FILENAME);
-        if (!logFile) {
-            std::cerr << "Error: Could not open log file" << std::endl;
-            return "";
-        }
-
-        std::string logContent((std::istreambuf_iterator<char>(logFile)),
-                               std::istreambuf_iterator<char>());
-        return logContent;
-    }
-
-    static void clearLog() {
-        std::ofstream logFile(LOG_FILENAME);
-        if (!logFile) {
-            std::cerr << "Error: Could not open log file" << std::endl;
-            return;
-        }
-
-        logFile.close();
     }
 
     static std::string logLevelToString(int logLevel) {

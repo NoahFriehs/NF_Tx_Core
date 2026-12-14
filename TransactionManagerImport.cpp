@@ -3,29 +3,16 @@
 #include "RowSource.h"
 
 #include <set>
-#include <unordered_set>
-#include <stdexcept>
-#include <cstring>
 #include <algorithm>
-#include <filesystem>
-#include <functional>
-#include <iomanip>
-#include <sstream>
-#include <system_error>
 #include <ctime>
-#include <unordered_map>
-#include <unordered_set>
 #include "TransactionManager.h"
 #include "FileLog.h"
-#include "BinaryUtil.h"
 #include "ExportCsv.h"
 #include "FlatexNote.h"
 #include "TradeRepublic.h"
 #include "MappedCsv.h"
 #include "Util/Util.h"
 #include <cmath>
-#include <cstdlib>
-#include <cstdio>
 #include <map>
 
 size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &lines,

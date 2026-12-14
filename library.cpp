@@ -376,8 +376,8 @@ double getMoneySpent(int walletId) {
 
 std::vector<std::string> getWalletsAsStrings() {
     // Regular + outside wallets: transactions may legally reference an
-    // outside wallet's id, and the Kotlin Room layer enforces that as a
-    // foreign key, so the complete set must be exported.
+    // outside wallet's id, and the app resolves every row's wallet id
+    // against this list, so the complete set must be exported.
     auto *tm = DataHolder::GetInstance().GetTransactionManager();
     const auto &wallets = tm->getWallets();
     const auto &outWallets = tm->getOutWallets();

@@ -46,7 +46,7 @@
 // re-saved in v7 on the next store. A wallet store that fails MID-RECORD
 // reads as UNREADABLE (0 + an error log; the loader treats the store as
 // absent) - never as a silent half-state. The app's guarded re-import is
-// the recovery (Room fallback + the fast-start re-parse).
+// the recovery (the fast-start re-parse).
 //
 // Writes are atomic: data goes to "<name>.tmp" (synced to disk) and is
 // renamed over the target, so a crash mid-save can never corrupt the
@@ -297,7 +297,6 @@ public:
     }
 
     size_t position() const { return pos_; }
-    size_t fileSize() const { return size_; }
 
 private:
     bool finish(size_t n) {

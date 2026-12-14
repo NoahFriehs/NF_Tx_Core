@@ -4,7 +4,7 @@
 #include "../FileLog.h"
 #include <algorithm>
 
-AssetValue::AssetValue() : isConnected(true), isRunning(true) {}
+AssetValue::AssetValue() = default;
 
 class StaticPrices;
 

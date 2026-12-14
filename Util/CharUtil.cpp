@@ -1,5 +1,7 @@
 
 #include "CharUtil.h"
+#include "../FileLog.h"
+#include <cstdio>
 
 void stringToCharArray(char *destination, size_t size, const std::string &src) {
     if (destination == nullptr || size == 0) return;
@@ -10,12 +12,4 @@ void stringToCharArray(char *destination, size_t size, const std::string &src) {
     }
     // snprintf is bounded by size and always NUL-terminates.
     std::snprintf(destination, size, "%s", src.c_str());
-}
-
-std::string charArrayToString(char source[]) {
-    return std::string(source);
-}
-
-void copyCharArrayToString(std::string &destination, const char source[]) {
-    destination = source;
 }

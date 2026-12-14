@@ -3,7 +3,6 @@
 #define NF_TX_CORE_TRANSACTIONSTRUCT_H
 
 #include "../Enums.h"
-#include "../Util/CharUtil.h"
 #include "../Util/Util.h"
 #include <string>
 #include <ctime>

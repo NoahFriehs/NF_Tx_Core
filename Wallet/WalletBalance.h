@@ -37,14 +37,6 @@ struct WalletsBalance {
     long double nativeBonusBalance = 0.0;
     long double moneySpent = 0.0;
 
-    void fillFromWalletBalances(const std::vector<WalletBalance> &walletBalances) {
-        for (const auto &walletBalance: walletBalances) {
-            nativeBalance += walletBalance.nativeBalance;
-            moneySpent += walletBalance.moneySpent;
-            nativeBonusBalance += walletBalance.nativeBonusBalance;
-        }
-    }
-
     void fillFromWalletBalanceMap(const std::map<std::string, WalletBalance> &walletBalanceMap) {
         for (const auto &pair: walletBalanceMap) {
             // Fiat cash (the EUR buffer, a USD balance) is not an asset

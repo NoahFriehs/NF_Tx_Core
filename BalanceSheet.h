@@ -352,28 +352,22 @@ public:
     //! The liability collection (active; input order, which the line list
     //! keeps).
     const std::vector<Liability> &getLiabilities() const { return liabilities_; }
-    std::vector<Liability> &mutableLiabilities() { return liabilities_; }
 
     //! The non-financial asset collection (active; input order).
     const std::vector<Asset> &getAssets() const { return assets_; }
-    std::vector<Asset> &mutableAssets() { return assets_; }
 
     //! The goal collection (active; input order).
     const std::vector<Goal> &getGoals() const { return goals_; }
-    std::vector<Goal> &mutableGoals() { return goals_; }
 
     //! The price alert collection (active; input order).
     const std::vector<PriceAlert> &getPriceAlerts() const { return priceAlerts_; }
-    std::vector<PriceAlert> &mutablePriceAlerts() { return priceAlerts_; }
 
     //! The manual transaction collection (active; input order).
     const std::vector<ManualTx> &getManualTxs() const { return manualTxs_; }
 
-    //! The category overrides (active; input order) and as the
-    //! merchant key -> category map the spending views take (a later
-    //! entry for the same key - or the same merged group, under its group
-    //! key - wins).
-    const std::vector<CategoryOverride> &getCategoryOverrides() const { return overrides_; }
+    //! The category overrides as the merchant key -> category map the
+    //! spending views take (a later entry for the same key - or the same
+    //! merged group, under its group key - wins).
     std::map<std::string, SpendCategory> overrideMap() const;
 
     //! The merchant merges (active; input order) and as the merchant key ->

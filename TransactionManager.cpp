@@ -2,21 +2,13 @@
 #include <set>
 #include <unordered_set>
 #include <stdexcept>
-#include <cstring>
 #include <algorithm>
-#include <filesystem>
 #include <functional>
-#include <iomanip>
-#include <sstream>
-#include <system_error>
 #include <ctime>
 #include <unordered_map>
-#include <unordered_set>
 #include "TransactionManager.h"
 #include "RowSource.h"
 #include "FileLog.h"
-#include "BinaryUtil.h"
-#include "ExportCsv.h"
 #include "TradeRepublic.h"
 #include "Util/Util.h"
 #include <cmath>
@@ -657,7 +649,8 @@ void TransactionManager::removeEmptyWallets() {
     // no stored transaction references its id - transactions may carry a
     // walletId of a wallet they were never added to (e.g. special type
     // handling in addCDCTransactionsToWallets), and consumers of the data
-    // (Room, the save format) require the referenced wallets to exist.
+    // (the app's wallet lists, the save format) require the referenced
+    // wallets to exist.
     // Wallet ids come from one forward-only counter, so they are unique
     // across all three maps and can be collected in a single set.
     std::unordered_set<int> referencedIds;

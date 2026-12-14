@@ -31,7 +31,6 @@ public:
     //! into the past (TTL expiry without sleeping). No-op when the
     //! symbol is not cached.
     void ageEntryForTest(const std::string &symbol, long long ageSeconds);
-    //void reloadCache(AssetValue* assetValue);
 };
 
 

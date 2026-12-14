@@ -57,8 +57,6 @@ int lastParseBudgetCut(void);
 //! aggregation stopped). Read it together with lastParseBudgetCut.
 int lastParseUnprocessedRows(void);
 
-//void calculate();
-
 //! \brief Resets the library.
 void clearAll();
 

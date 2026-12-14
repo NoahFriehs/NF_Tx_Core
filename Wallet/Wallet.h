@@ -45,8 +45,6 @@ public:
     //! export does not carry the way add/withdraw read it).
     void book(BaseTransaction &transaction, const LedgerDelta &delta);
 
-    //void addBonus(BaseTransaction &transaction);
-
     void updateTransaction(BaseTransaction &transaction);
 
     void removeTransaction(BaseTransaction &transaction);

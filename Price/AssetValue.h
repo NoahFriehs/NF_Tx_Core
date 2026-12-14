@@ -5,15 +5,12 @@
 
 #include <string>
 #include <vector>
-#include <stdexcept>
 #include "PriceCache.h"
 
 // Asset value class
 class AssetValue {
 private:
     PriceCache cache;
-    bool isConnected;
-    bool isRunning;
 
 public:
     AssetValue();

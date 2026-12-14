@@ -2,27 +2,14 @@
 
 #include <set>
 #include <cmath>
-#include <unordered_set>
-#include <stdexcept>
-#include <cstring>
 #include <algorithm>
-#include <filesystem>
 #include <functional>
 #include <iomanip>
 #include <sstream>
-#include <system_error>
 #include <ctime>
-#include <unordered_map>
-#include <unordered_set>
 #include "TransactionManager.h"
 #include "FileLog.h"
-#include "BinaryUtil.h"
-#include "ExportCsv.h"
-#include "TradeRepublic.h"
 #include "Util/Util.h"
-#include <cmath>
-#include <cstdlib>
-#include <cstdio>
 #include <map>
 
 std::vector<std::string> TransactionManager::getMoneySpentSeries() const {

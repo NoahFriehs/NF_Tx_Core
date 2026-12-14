@@ -12,7 +12,6 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #include "XML/rapidxml.hpp"
 #include "XML/rapidxml_print.hpp"
-#include "XML/rapidxml_utils.hpp"
 #pragma GCC diagnostic pop
 #include "Wallet/WalletStruct.h"
 
