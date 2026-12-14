@@ -224,8 +224,8 @@ public:
     std::vector<std::string> getMoneySpentSeries() const;
 
     //!
-    //! Daily accounting series of the inner wallets (EUR cash buffer
-    //! EXCLUDED - the total/card scope, the same as the money-spent/asset
+    //! Daily accounting series of the inner wallets (every fiat cash
+    //! wallet EXCLUDED - the total/card scope, the same as the money-spent/asset
     //! cards via WalletsBalance::fillFromWalletBalanceMap; the scope split
     //! with the buffer-inclusive per-wallet sibling is documented there),
     //! reconstructed by replaying the per-wallet ledgers chronologically.
@@ -474,6 +474,10 @@ private:
     //! decide). A wallet whose rebuilt deltas do not sum to its saved
     //! totals is left without a ledger and logged.
     void rebuildLedgers();
+
+    //! The stored copy of a fee paid in a third token (Kraken's KFEE): the
+    //! token is its currency, the row's own wallet stays its from-wallet.
+    static bool isThirdTokenFeeCopy(const BaseTransaction &tx);
 
     //! Add a vibian purchase to the wallets (Crypto)
     void vibianPurchase(BaseTransaction &transaction);

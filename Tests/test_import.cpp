@@ -1161,3 +1161,32 @@ void testInitWithoutRowsAndSaveStaging() {
 }
 
 // ------------------------------------------------------------------ main ---
+
+void testKrakenLedgerEarnMoves() {
+    SECTION("kraken ledger: earn allocation / deallocation / migration move coins, only earn rewards are income");
+    const std::vector<std::string> lines{
+            R"("txid","refid","time","type","subtype","aclass","asset","wallet","amount","fee","balance")",
+            R"("E1","D1","2024-01-01 10:00:00","deposit","","currency","DOT","spot / main",10,0,10)",
+            R"("E2","A1","2024-01-02 10:00:00","earn","allocation","currency","DOT","spot / main",-10,0,0)",
+            R"("E3","A1","2024-01-02 10:00:00","earn","allocation","currency","DOT","earn / bonded",10,0,10)",
+            R"("E4","R1","2024-01-09 10:00:00","earn","reward","currency","DOT","earn / bonded",0.05,0,10.05)",
+            R"("E5","M1","2024-01-10 10:00:00","earn","migration","currency","DOT","earn / bonded",-10.05,0,0)",
+            R"("E6","M1","2024-01-10 10:00:00","earn","migration","currency","DOT","earn / bonded",10.05,0,10.05)",
+            R"("E7","A2","2024-01-11 10:00:00","earn","autoallocation","currency","DOT","earn / flexible",1,0,1)",
+            R"("E8","X1","2024-01-12 10:00:00","earn","deallocation","currency","DOT","earn / bonded",-4,0,7.05)",
+            R"("E9","X1","2024-01-12 10:00:00","earn","deallocation","currency","DOT","spot / main",4,0,4)",
+    };
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::Kraken);
+    const auto &txs = parser.getTransactions();
+    CHECK(txs.size() == 2);   // the deposit and the reward
+    int rewards = 0;
+    for (const auto &tx: txs)
+        if (tx.getTransactionType() == crypto_earn_interest_paid) ++rewards;
+    CHECK(rewards == 1);
+    TransactionManager tm;
+    tm.setTransactions(parser.getTransactions(), Mode::Kraken);
+    tm.processTransactions();
+    CHECK_NEAR(static_cast<double>(tm.getWallets().at("DOT").getBalance()), 10.05, 1e-12);
+    CHECK_NEAR(static_cast<double>(tm.getWallets().at("DOT").getBonusBalance()), 0.05, 1e-12);
+}

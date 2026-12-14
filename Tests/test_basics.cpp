@@ -1029,3 +1029,29 @@ void testSaveFormatV3LegacyRead() {
 // upgrade-on-save, clearAll preservation) and the load-bearing state
 // semantics on the C surface (the init/restore sequence must not wipe
 // the sheet).
+
+void testCardWalletWordMatch() {
+    SECTION("card wallets: a payment joins a wallet by its first word, never by a part of a word");
+    std::vector<std::string> data{
+            CDC_HEADER,
+            "2024-04-01 12:00:00,EUR -> EUR,EUR,100.00,,,EUR,100.00,110.00,0,",
+            "2024-04-02 12:00:00,SPARKASSE,EUR,-20.00,,,EUR,-20.00,-22.00,0,",
+            "2024-04-03 12:00:00,SPAR DANKT 1,EUR,-5.00,,,EUR,-5.00,-5.50,0,",
+            "2024-04-04 12:00:00,SPAR DANKT 2,EUR,-6.00,,,EUR,-6.00,-6.60,0,",
+            "2024-04-05 12:00:00,EUR FX FEE,EUR,-1.00,,,EUR,-1.00,-1.10,0,",
+    };
+    TransactionParser parser(data);
+    parser.parseFromCsv(Mode::Card);
+    TransactionManager tm;
+    tm.setTransactions(parser.getTransactions(), Mode::Card);
+    tm.processTransactions();
+    std::map<std::string, size_t> rowsByName;
+    for (const auto &[key, wallet]: tm.getCardWallets())
+        rowsByName[wallet.getCurrencyType()] += wallet.getTransactions().size();
+    CHECK(rowsByName["EUR -> EUR"] == 1);   // the top-up wallet keeps its name and rows
+    CHECK(rowsByName["SPARKASSE"] == 1);    // "SPAR" is not part of it
+    CHECK(rowsByName["SPAR"] == 2);         // one word, one merchant
+    size_t total = 0;
+    for (const auto &[name, n]: rowsByName) total += n;
+    CHECK(total == 5);
+}

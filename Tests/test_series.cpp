@@ -1605,3 +1605,30 @@ void testThreadStress() {
     CHECK(!threw.load());
     CHECK_NEAR(racing->getTotalMoneySpent(), seqSpent, 1e-9);
 }
+
+void testDailySeriesFiatScope() {
+    SECTION("daily series: every fiat cash wallet stays out of value / P/L, as on the asset card");
+    std::vector<std::string> data{
+            blockPitHeader(),
+            bpLine("03.01.2024 10:00:00", "Kraken", "Trade", "EUR", "100", "BTC", "0.01"),
+            bpLine("03.01.2024 11:00:00", "Kraken", "Trade", "USD", "50", "ETH", "0.02"),
+    };
+    auto tm = buildTmFromBlockPitLines(data);
+    tm->calculateWalletBalances();   // the cash wallets join the currency list
+    std::vector<double> prices;
+    for (const auto &c: tm->getCurrencies()) prices.push_back(c == "USD" ? 0.9 : c == "EUR" ? 1.0 : 1000.0);
+    tm->setPrices(prices);
+    tm->calculateWalletBalances();
+    CHECK(tm->getWallets().count("USD") == 1);
+    double value = 0.0, pl = 0.0, spent = 0.0;
+    for (const auto &line: tm->getDailySeries()) {
+        const auto f = splitString(line, ';');
+        if (f.size() != 3) continue;
+        if (f[0] == "value") value = std::stod(f[2]);
+        if (f[0] == "pl") pl = std::stod(f[2]);
+        if (f[0] == "spent") spent += std::stod(f[2]);
+    }
+    CHECK_NEAR(value, tm->getTotalValueOfAssets(), 1e-6);
+    CHECK_NEAR(spent, tm->getTotalMoneySpent(), 1e-6);
+    CHECK_NEAR(pl, tm->getTotalValueOfAssets() - tm->getTotalMoneySpent(), 1e-6);
+}

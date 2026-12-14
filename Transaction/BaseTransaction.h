@@ -67,6 +67,9 @@ public:
     //! Set the from wallet id
     void setFromWalletId(int id);
 
+    //! Return the from wallet id
+    int getFromWalletId() const;
+
     //! Return the currency type
     std::string getCurrencyType() const;
 

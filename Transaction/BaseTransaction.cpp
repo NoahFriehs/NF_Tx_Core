@@ -108,6 +108,10 @@ void BaseTransaction::setFromWalletId(int id) {
     fromWalletId = id;
 }
 
+int BaseTransaction::getFromWalletId() const {
+    return fromWalletId;
+}
+
 std::string BaseTransaction::getToCurrencyType() const {
     return toCurrencyType;
 }
@@ -468,13 +472,18 @@ bool BaseTransaction::parseKrakenLedger(const std::string &txString, const Krake
     // margin and adjustments move nothing the app tracks. Fiat deposits and
     // withdrawals stay out too: the trades path books no cash side for buys,
     // so deposited money would count twice (as cash and as the coins).
-    const bool reward = (type == "staking" || type == "earn" || type == "reward" || type == "dividend") && value > 0;
+    // An "earn" row is income only as a reward: its allocation, deallocation,
+    // autoallocation and migration rows move coins between the Spot and Earn
+    // balances (the positive leg would count the moved coins again).
+    const std::string subtype = col(c.subtype);
+    const bool earnReward = type == "earn" && (subtype.empty() || subtype == "reward");
+    const bool reward = (type == "staking" || earnReward || type == "reward" || type == "dividend") && value > 0;
     const bool move = (type == "deposit" || type == "withdrawal") && !isFiatCurrency(asset);
     if (!reward && !move) return false;
     transactionId = txIdCounter++;
     transactionDate = TimestampConverter::stringToTm(col(c.time));
     transactionHash = "krl:" + col(c.txid);
-    description = "Kraken " + type + (col(c.subtype).empty() ? "" : " " + col(c.subtype));
+    description = "Kraken " + type + (subtype.empty() ? "" : " " + subtype);
     transactionTypeString = type;
     currencyType = asset;
     if (reward) {

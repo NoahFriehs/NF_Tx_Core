@@ -159,8 +159,11 @@ void TransactionManager::loadData(const std::string &dirPath) {
                         std::pair<std::string, Wallet>(walletStruct.currencyType, wallet));
 
             for (auto &tx: wallet.getTransactions()) {
-                const int score = (tx.getCurrencyType() == walletStruct.currencyType ? 2 : 0) +
-                                  (tx.getToAmount() > 0.0L ? 1 : 0);
+                // A third-token fee copy is in its token's wallet with the
+                // token as currency, yet never the row as parsed.
+                const bool ownWallet = tx.getCurrencyType() == walletStruct.currencyType &&
+                                       !isThirdTokenFeeCopy(tx);
+                const int score = (ownWallet ? 2 : 0) + (tx.getToAmount() > 0.0L ? 1 : 0);
                 auto [it, fresh] = indexById.emplace(tx.getTransactionId(), transactions.size());
                 int &held = scoreById[tx.getTransactionId()];
                 if (fresh) {

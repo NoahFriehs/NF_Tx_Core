@@ -114,12 +114,12 @@ std::string windowKey(const std::tm &date, int windowSeconds) {
 //! Replay the per-wallet ledgers of the INNER wallets chronologically
 //! into one state per key (day or fixed slot). A std::map over the keys
 //! iterates chronologically (both key formats sort time-ordered).
-//! Scope split (both sides documented on the header): by default the
-//! inner fiat (EUR) wallet is EXCLUDED - the same scope as
+//! Scope split (both sides documented on the header): by default every
+//! inner fiat cash wallet (EUR, USD, ...) is EXCLUDED - the same scope as
 //! WalletsBalance::fillFromWalletBalanceMap, the money-spent / asset-card
-//! / 4-line total family. [includeEur] = true makes the EUR cash buffer a
-//! first-class line (the per-wallet series family) so its daily state can
-//! reach consumers that track the buffer-inclusive asset basis.
+//! / 4-line total family. [includeEur] = true makes the cash wallets
+//! first-class lines (the per-wallet series family) so their daily state
+//! can reach consumers that track the buffer-inclusive asset basis.
 std::map<std::string, DayState> buildWindowState(
         const std::map<std::string, Wallet> &wallets,
         const std::function<std::string(const std::tm &)> &keyFn,
@@ -127,9 +127,9 @@ std::map<std::string, DayState> buildWindowState(
     std::map<std::string, DayState> days;
     for (const auto &entry: wallets) {
         if (only && only->count(entry.first) == 0) continue;
-        // The default keeps the pinned inner-wallet scope (the fiat buffer
-        // excluded); only the per-wallet family opts the buffer in.
-        if (entry.first == "EUR" && !includeEur) continue;
+        // The default keeps the pinned inner-wallet scope (the fiat cash
+        // excluded); only the per-wallet family opts the cash in.
+        if (!includeEur && BaseTransaction::isFiatCurrency(entry.first)) continue;
         const std::vector<LedgerDelta> ledger = entry.second.getLedger();
         const auto &txs = entry.second.getTransactions();
         if (ledger.size() != txs.size()) {

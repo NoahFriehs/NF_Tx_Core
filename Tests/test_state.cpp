@@ -1895,3 +1895,18 @@ void testRowSource() {
     fresh.setTransactionData({blockPitRow});
     CHECK(fresh.getTransactions().size() == 1 && fresh.getTransactions()[0].getSource() == "blockpit");
 }
+
+void testThirdTokenFeeSurvivesLoad() {
+    SECTION("load: a one-leg row with its fee in a third token rebuilds both wallets' ledgers");
+    std::vector<std::string> data{
+            blockPitHeader(),
+            bpLine("01.01.2024 10:00:00", "Kraken", "Gift Received", "", "", "KFEE", "1000"),
+            bpLine("02.01.2024 10:00:00", "Kraken", "Deposit", "", "", "ADA", "100", "KFEE", "5"),
+            bpLine("03.01.2024 10:00:00", "Kraken", "Staking", "", "", "ADA", "1", "KFEE", "2"),
+            bpLine("04.01.2024 10:00:00", "Kraken", "Trade", "EUR", "100", "BTC", "0.01", "KFEE", "3"),
+    };
+    auto tm = buildTmFromBlockPitLines(data);
+    CHECK_NEAR(static_cast<double>(tm->getWallets().at("ADA").getBalance()), 101.0, 1e-12);
+    CHECK_NEAR(static_cast<double>(tm->getWallets().at("KFEE").getBalance()), 990.0, 1e-12);
+    checkLedgersSurviveLoad(*tm, "third_token_fee");
+}

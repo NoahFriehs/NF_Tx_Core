@@ -611,8 +611,9 @@ void TransactionManager::rebuildLedgers() {
         // A fee settled in a third token: its copy is booked on that token's
         // wallet with the token as its currency and no other leg (the save
         // drops the fee asset, so the copy in another wallet identifies it).
-        if (currency == c && tx.getToAmount() == 0.0L &&
-            tx.getNativeAmount() == 0.0L && tx.getAmount() > 0.0L) {
+        // The row it was paid for looks alike (a deposit, a reward) but sits
+        // in its own from-wallet.
+        if (currency == c && isThirdTokenFeeCopy(tx)) {
             auto it = innerCopies.find(tx.getTransactionId());
             if (it != innerCopies.end()) {
                 for (const auto &copy: it->second) {
@@ -644,6 +645,11 @@ void TransactionManager::rebuildLedgers() {
             [&](const BaseTransaction &tx, const std::string &) { return withdraw(tx); });
     rebuild(cardWallets, "card",
             [&](const BaseTransaction &tx, const std::string &) { return add(tx); });
+}
+
+bool TransactionManager::isThirdTokenFeeCopy(const BaseTransaction &tx) {
+    return tx.getToAmount() == 0.0L && tx.getNativeAmount() == 0.0L && tx.getAmount() > 0.0L &&
+           tx.getWalletId() != tx.getFromWalletId();
 }
 
 void TransactionManager::removeEmptyWallets() {
@@ -1187,9 +1193,14 @@ Wallet *TransactionManager::getNonStrictWallet(std::string &tt) {
     // An empty needle would match (and rename) the first wallet.
     const size_t spacePos = modifiedTT.find_first_of(' ');
     const std::string prefix = spacePos == std::string::npos ? std::string() : modifiedTT.substr(0, spacePos);
+    // A payment joins a wallet whose name starts with the same WORD: a part
+    // of a word ("SPAR" in "SPARKASSE") is another merchant, and the top-up
+    // wallet is never a merchant's.
+    const auto firstWord = [](const std::string &s) { return s.substr(0, s.find(' ')); };
     for (auto &[name, w]: cardWallets) {
+        if (name == "EUR -> EUR") continue;
         if (!prefix.empty()) {
-            if (w.getCurrencyType().find(prefix) != std::string::npos) {
+            if (firstWord(w.getCurrencyType()) == prefix) {
                 // The save keys card wallets by this name: two wallets
                 // renamed to one name would lose one on the next load.
                 for (auto &[otherName, other]: cardWallets) {
@@ -1202,7 +1213,7 @@ Wallet *TransactionManager::getNonStrictWallet(std::string &tt) {
                 checkCardTxTypes(modifiedTT, prefix);
                 return &w;
             }
-        } else if (!modifiedTT.empty() && w.getCurrencyType().find(modifiedTT) != std::string::npos) {
+        } else if (!modifiedTT.empty() && firstWord(w.getCurrencyType()) == modifiedTT) {
             return &w;
         }
     }
