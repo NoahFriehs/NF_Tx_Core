@@ -1558,7 +1558,7 @@ static SpendRow fireRow(int year, int month, double eur) {
     r.key = "shop";
     r.year = year;
     r.month = month;
-    r.epochDay = Spending::epochDay(year, month, 1);
+    r.epochDay = DateUtil::epochDay(year, month, 1);
     r.eur = eur;
     return r;
 }

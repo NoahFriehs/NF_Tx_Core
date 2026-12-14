@@ -408,6 +408,10 @@ public:
     int getActiveModes() const;
 
 private:
+    //! The balance of wallet [walletId] (exchange or card), or nullptr with
+    //! a warning tagged [caller].
+    const WalletBalance *findBalance(int walletId, const char *caller) const;
+
     //! removeTransactionsByHashPrefix's work for any row predicate; the
     //! caller holds the mutex.
     size_t removeTransactionsWhere(const std::function<bool(const BaseTransaction &)> &matches,

@@ -41,18 +41,6 @@ TransactionType ttConverter(const std::string &s) {
     return STRING;
 }
 
-std::vector<std::string> splitString(const std::string &input, char delimiter) {
-    std::vector<std::string> result;
-    std::istringstream stream(input);
-    std::string token;
-
-    while (std::getline(stream, token, delimiter)) {
-        result.push_back(token);
-    }
-
-    return result;
-}
-
 namespace {
 
 //! The coarse shape of a line's first raw field: digit runs -> '9', letter
@@ -164,7 +152,7 @@ std::vector<std::string> splitCsvLine(const std::string &input, char delimiter) 
             }
         } else {
             // A quote only opens a quoted field at the start of a field,
-            // so unquoted quotes stay literal (identical to splitString).
+            // so unquoted quotes stay literal.
             if (c == '"' && current.empty()) {
                 inQuotes = true;
             } else if (c == delimiter) {
@@ -177,8 +165,7 @@ std::vector<std::string> splitCsvLine(const std::string &input, char delimiter) 
     }
     result.push_back(current);
 
-    // Match splitString for lines without quotes: trailing empty tokens
-    // (e.g. from a trailing delimiter) are dropped.
+    // Trailing empty tokens (e.g. from a trailing delimiter) are dropped.
     while (!result.empty() && result.back().empty()) {
         result.pop_back();
     }

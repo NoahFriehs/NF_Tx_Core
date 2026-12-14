@@ -3,10 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <map>
 
-#include "BalanceSheet.h"
+#include "SheetSerde.h"
+#include "Util/Date.h"
+#include "Util/Text.h"
 
 namespace {
 
@@ -42,16 +43,6 @@ bool parseOptInt(const std::string &s, int lo, int hi, int &out) {
     if (!SheetSerde::parseDecimal(s, d) || d != std::floor(d) || d < lo || d > hi) return false;
     out = static_cast<int>(d);
     return true;
-}
-
-std::string money(double v) {
-    return SheetSerde::formatDecimalSigned(std::round(v * 100.0) / 100.0);
-}
-
-std::string monthText(int year, int month) {
-    char buf[8];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d", year, month);
-    return buf;
 }
 
 // splitmix64 + Box-Muller: the standard library's distributions differ
@@ -93,11 +84,7 @@ struct SeriesPoint {
 
 std::vector<SeriesPoint> parseSeries(const std::string &series) {
     std::vector<SeriesPoint> out;
-    std::size_t start = 0;
-    while (start < series.size()) {
-        std::size_t bar = series.find('|', start);
-        const std::string line = series.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
-        start = bar == std::string::npos ? series.size() : bar + 1;
+    for (const auto &line: TextUtil::splitRaw(series, '|')) {
         const auto f = SheetSerde::splitLine(line);
         int y = 0, m = 0, d = 0;
         SeriesPoint p{};
@@ -105,7 +92,7 @@ std::vector<SeriesPoint> parseSeries(const std::string &series) {
             !SheetSerde::parseDecimal(f[2], p.value) || !SheetSerde::parseDecimal(f[3], p.flow)) {
             continue;
         }
-        p.day = Spending::epochDay(y, m, d);
+        p.day = DateUtil::epochDay(y, m, d);
         out.push_back(p);
     }
     std::sort(out.begin(), out.end(), [](const SeriesPoint &a, const SeriesPoint &b) { return a.day < b.day; });
@@ -160,7 +147,7 @@ bool parseLine(const std::string &line, int currentYear, FireSettings &out) {
 
 std::string lineOf(const FireSettings &s) {
     auto optAge = [](int v) { return v > 0 ? std::to_string(v) : std::string("-"); };
-    const std::string stop = s.stopYear > 0 ? monthText(s.stopYear, s.stopMonth) : optAge(s.stopAge);
+    const std::string stop = s.stopYear > 0 ? DateUtil::isoMonth(s.stopYear, s.stopMonth) : optAge(s.stopAge);
     return "FI;" + SheetSerde::formatDecimal(s.swrPct) + ";" + optDecimal(s.expensesMonthly) + ";" +
            optDecimal(s.savingsMonthly) + ";" + SheetSerde::formatDecimalSigned(s.returnPct) + ";" +
            SheetSerde::formatDecimal(s.volatilityPct) + ";" + optAge(s.birthYear) + ";" + optAge(s.retireAge) + ";" +
@@ -239,13 +226,13 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
     std::string fireMonthText = "-";
     if (fireMonths >= 0) {
         const int idx = (today.tm_year + 1900) * 12 + today.tm_mon + fireMonths;
-        fireMonthText = monthText(idx / 12, idx % 12 + 1);
+        fireMonthText = DateUtil::isoMonth(idx / 12, idx % 12 + 1);
     }
-    out.push_back("FN;" + money(investableEur) + ";" + (expensesYear > 0.0 ? money(expensesYear) : "-") + ";" +
+    out.push_back("FN;" + SheetSerde::formatCents(investableEur) + ";" + (expensesYear > 0.0 ? SheetSerde::formatCents(expensesYear) : "-") + ";" +
                   expenseSource + ";" + std::to_string(expenseMonths) + ";" +
-                  (fireNumber > 0.0 ? money(fireNumber) : "-") + ";" +
+                  (fireNumber > 0.0 ? SheetSerde::formatCents(fireNumber) : "-") + ";" +
                   (fireNumber > 0.0 ? SheetSerde::formatDecimalSigned(investableEur / fireNumber) : "-") + ";" +
-                  (savingsSource != "NONE" ? money(savingsMonth) : "-") + ";" + savingsSource + ";" +
+                  (savingsSource != "NONE" ? SheetSerde::formatCents(savingsMonth) : "-") + ";" + savingsSource + ";" +
                   (fireMonths >= 0 ? std::to_string(fireMonths) : "-") + ";" + fireMonthText);
 
     // -- Coast FIRE: what grows into the FIRE number by the retire age alone.
@@ -263,12 +250,12 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
             const double perMonth = gap <= 0.0 ? 0.0
                 : monthlyGrowth == 1.0 ? gap / months
                 : gap * (monthlyGrowth - 1.0) / (grown - 1.0);
-            needed = money(perMonth);
+            needed = SheetSerde::formatCents(perMonth);
         } else if (investableEur >= fireNumber) {
-            needed = money(0.0);
+            needed = SheetSerde::formatCents(0.0);
         }
         out.push_back("CO;" + std::to_string(age) + ";" + std::to_string(settings.retireAge) + ";" +
-                      money(coast) + ";" + (investableEur >= coast ? "1" : "0") + ";" + needed);
+                      SheetSerde::formatCents(coast) + ";" + (investableEur >= coast ? "1" : "0") + ";" + needed);
     }
 
     // -- Monte Carlo: the arithmetic mean return and spread of a year as a
@@ -298,9 +285,9 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
         for (int m = 0; m < 12; ++m) deterministic = deterministic * monthlyGrowth + savingsMonth;
         auto &values = atYear[y];
         std::sort(values.begin(), values.end());
-        out.push_back("PJ;" + std::to_string(y + 1) + ";" + money(deterministic) + ";" +
-                      money(values[kPaths / 10]) + ";" + money(values[kPaths / 2]) + ";" +
-                      money(values[kPaths * 9 / 10]) + ";" +
+        out.push_back("PJ;" + std::to_string(y + 1) + ";" + SheetSerde::formatCents(deterministic) + ";" +
+                      SheetSerde::formatCents(values[kPaths / 10]) + ";" + SheetSerde::formatCents(values[kPaths / 2]) + ";" +
+                      SheetSerde::formatCents(values[kPaths * 9 / 10]) + ";" +
                       (fireNumber > 0.0 ? SheetSerde::formatDecimal(reachedBy[y] / static_cast<double>(kPaths))
                                         : "-"));
     }
@@ -316,7 +303,7 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
         double v = investableEur;
         for (int m = 0; m <= std::max(0, toRetire); ++m) {
             if (v * std::pow(monthlyGrowth, std::max(0, toRetire - m)) >= fireNumber) {
-                coastDate = m == 0 ? "now" : monthText((todayIdx + m) / 12, (todayIdx + m) % 12 + 1);
+                coastDate = m == 0 ? "now" : DateUtil::isoMonth((todayIdx + m) / 12, (todayIdx + m) % 12 + 1);
                 break;
             }
             v = v * monthlyGrowth + savingsMonth;
@@ -343,7 +330,7 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
             const double pension = pensionFrom >= 0 && t >= pensionFrom ? settings.pensionMonthly : 0.0;
             return std::max(0.0, expensesYear / 12.0 - pension);
         };
-        auto monthOf = [&](int t) { return monthText((todayIdx + t) / 12, (todayIdx + t) % 12 + 1); };
+        auto monthOf = [&](int t) { return DateUtil::isoMonth((todayIdx + t) / 12, (todayIdx + t) % 12 + 1); };
         const int years = (end + 11) / 12;
         // The deterministic path, its yearly values and how long it pays in full.
         std::vector<double> deterministicAt(years + 1, 0.0);
@@ -386,7 +373,7 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
         const int aliveAtEnd = static_cast<int>(std::count_if(paths[years].begin(), paths[years].end(),
                                                               [](double x) { return x > 0.0; }));
         const std::string share = SheetSerde::formatDecimal(aliveAtEnd / static_cast<double>(kPaths));
-        out.push_back("WD;" + monthOf(start) + ";" + money(withdrawal(start) * 12.0) + ";" +
+        out.push_back("WD;" + monthOf(start) + ";" + SheetSerde::formatCents(withdrawal(start) * 12.0) + ";" +
                       (pensionFrom >= 0 ? monthOf(pensionFrom) : "-") + ";" +
                       (lasts >= 0 ? std::to_string(lasts) : "forever") + ";" +
                       (lasts >= 0 ? monthOf(start + lasts) : "-") + ";" + share + ";" + monthOf(end));
@@ -395,9 +382,9 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
             const int alive = static_cast<int>(std::count_if(values.begin(), values.end(),
                                                              [](double x) { return x > 0.0; }));
             std::sort(values.begin(), values.end());
-            out.push_back("WP;" + std::to_string(y) + ";" + money(deterministicAt[y]) + ";" +
-                          money(values[kPaths / 10]) + ";" + money(values[kPaths / 2]) + ";" +
-                          money(values[kPaths * 9 / 10]) + ";" +
+            out.push_back("WP;" + std::to_string(y) + ";" + SheetSerde::formatCents(deterministicAt[y]) + ";" +
+                          SheetSerde::formatCents(values[kPaths / 10]) + ";" + SheetSerde::formatCents(values[kPaths / 2]) + ";" +
+                          SheetSerde::formatCents(values[kPaths * 9 / 10]) + ";" +
                           SheetSerde::formatDecimal(alive / static_cast<double>(kPaths)));
         }
     }
@@ -406,10 +393,10 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
     std::map<std::string, double> monthEnd;
     for (const auto &p: points) {
         int y = 0, m = 0, d = 0;
-        Spending::civilFromEpochDay(p.day, y, m, d);
-        monthEnd[monthText(y, m)] = p.value;
+        DateUtil::civilFromEpochDay(p.day, y, m, d);
+        monthEnd[DateUtil::isoMonth(y, m)] = p.value;
     }
-    for (const auto &[month, value]: monthEnd) out.push_back("AH;" + month + ";" + money(value));
+    for (const auto &[month, value]: monthEnd) out.push_back("AH;" + month + ";" + SheetSerde::formatCents(value));
     return out;
 }
 

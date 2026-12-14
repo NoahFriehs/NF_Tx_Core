@@ -4,10 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <map>
 #include <set>
-#include <sstream>
 
 #include "ExportCsv.h"
 #include "Fire.h"
@@ -19,7 +17,9 @@
 #include "TransactionParser.h"
 #include "RowSource.h"
 #include "Util/Util.h"
+#include "Util/Date.h"
 #include "FileLog.h"
+#include "Util/Text.h"
 
 // The save/load funnels carry the sheet section with the store: the sheet
 // state injected from the holder (the single source of truth) right before
@@ -289,16 +289,6 @@ std::string DataHolder::exportCsv() {
 
 namespace {
 
-std::string monthOf(const std::tm &t) {
-    char buf[24];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d", t.tm_year + 1900, t.tm_mon + 1);
-    return buf;
-}
-
-std::string money2(double v) {
-    return SheetSerde::formatDecimalSigned(std::round(v * 100.0) / 100.0);
-}
-
 } // namespace
 
 std::vector<std::string> DataHolder::query(const std::string &q) {
@@ -308,8 +298,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     if (head == "FXSET") {
         // Handed before a parse, so it works without a live core.
         std::vector<std::string> lines;
-        std::stringstream ss(arg);
-        for (std::string line; std::getline(ss, line, '|');) if (!line.empty()) lines.push_back(line);
+        for (auto &line: TextUtil::splitRaw(arg, '|'))
+            if (!line.empty()) lines.push_back(std::move(line));
         return {std::to_string(TransactionParser::setFxRates(lines))};
     }
     if (!transactionManager) return {};
@@ -319,7 +309,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         // row in that currency itself needs no rate.
         std::map<std::string, size_t> rows;
         for (const auto &tx: transactionManager->getTransactions()) {
-            if (tx.getTransactionHash().rfind(kManualHashPrefix, 0) == 0) continue;   // a user's note
+            if (RowHash::isManual(tx.getTransactionHash())) continue;   // a user's note
             const std::string code = leadingNotesCurrency(tx.getNotes());
             if (!code.empty() && code != "EUR" && tx.getCurrencyType() != code) ++rows[code];
         }
@@ -357,8 +347,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
             list = arg.substr(cut + 1);
         }
         std::set<std::string> currencies;
-        std::stringstream ss(list);
-        for (std::string c; std::getline(ss, c, '|');) if (!c.empty()) currencies.insert(c);
+        for (const auto &c: TextUtil::splitRaw(list, '|'))
+            if (!c.empty()) currencies.insert(c);
         return transactionManager->getSpentSeriesOf(currencies, window);
     }
     if (head == "TAXNEEDS")
@@ -367,7 +357,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         // "INCOME;<prices>": the TAXNEEDS lines with their values, '|'-joined.
         const std::tm today = SheetSerde::todayWallClock();
         return Income::compute(Tax::income(transactionManager->getTransactions(), arg),
-                               Spending::epochDay(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday));
+                               DateUtil::epochDay(today));
     }
     if (head == "LOOKTHROUGH") {
         // "LOOKTHROUGH;<dimension>;<FC lines, '|'-joined>": the priced
@@ -423,17 +413,13 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     }
     if (head == "MONTHS") {
         std::set<std::string> months;
-        for (const auto &r: rows) {
-            char buf[8];
-            std::snprintf(buf, sizeof(buf), "%04d-%02d", r.year, r.month);
-            months.insert(buf);
-        }
+        for (const auto &r: rows) months.insert(DateUtil::isoMonth(r.year, r.month));
         return {months.rbegin(), months.rend()};
     }
     if (head == "RECURRING") {
         const std::tm today = SheetSerde::todayWallClock();
         return Spending::recurring(rows, overrides,
-                                   Spending::epochDay(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday));
+                                   DateUtil::epochDay(today));
     }
     if (head == "HISTORY") {
         SpendCategory category = SpendCategory::Other;
@@ -455,8 +441,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &b: sheet_.getBudgets()) {
             const double spent = Spending::spentIn(rows, overrides, b.category, y, m);
             out.push_back("BUD;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
-                          SheetSerde::formatDecimal(b.limitEur) + ";" + money2(spent) + ";" +
-                          money2(spent / b.limitEur * 100.0));
+                          SheetSerde::formatDecimal(b.limitEur) + ";" + SheetSerde::formatCents(spent) + ";" +
+                          SheetSerde::formatCents(spent / b.limitEur * 100.0));
         }
     };
     if (head == "BUDGETS") {
@@ -485,7 +471,7 @@ std::vector<std::string> DataHolder::wrapUpLocked(
             prevSpent += r.eur;
         }
     }
-    out.push_back("WSP;" + money2(spent) + ";" + std::to_string(payments) + ";" + money2(prevSpent));
+    out.push_back("WSP;" + SheetSerde::formatCents(spent) + ";" + std::to_string(payments) + ";" + SheetSerde::formatCents(prevSpent));
     for (auto &line: Spending::byCategory(rows, overrides, year, month)) out.push_back(std::move(line));
     budgetLines(out);
 
@@ -527,7 +513,7 @@ std::vector<std::string> DataHolder::wrapUpLocked(
             }
         }
     }
-    out.push_back("WCR;" + money2(static_cast<double>(invested)) + ";" + money2(rewardsEur) + ";" +
+    out.push_back("WCR;" + SheetSerde::formatCents(static_cast<double>(invested)) + ";" + SheetSerde::formatCents(rewardsEur) + ";" +
                   std::to_string(rewards));
     for (const auto &[currency, delta]: moved) {
         if (delta == 0.0L) continue;
@@ -542,7 +528,7 @@ std::vector<std::string> DataHolder::wrapUpLocked(
 }
 
 std::vector<std::string> DataHolder::budgetCheckLocked(const std::tm &today, bool &changed) {
-    const std::string month = monthOf(today);
+    const std::string month = DateUtil::isoMonth(today.tm_year + 1900, today.tm_mon + 1);
     if (sheet_.pruneBudgetLatches(month)) changed = true;
     if (sheet_.getBudgets().empty()) return {};
     const auto aliases = sheet_.aliasMap();
@@ -559,7 +545,7 @@ std::vector<std::string> DataHolder::budgetCheckLocked(const std::tm &today, boo
         sheet_.setBudgetLatch(b.id, month, level);
         changed = true;
         fired.push_back("FIRED;BUDGET;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
-                        std::to_string(level) + ";" + money2(spent) + ";" +
+                        std::to_string(level) + ";" + SheetSerde::formatCents(spent) + ";" +
                         SheetSerde::formatDecimal(b.limitEur));
     }
     return fired;

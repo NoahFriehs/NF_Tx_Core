@@ -5,8 +5,9 @@
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
+#include "Util/Date.h"
 #include "TransactionParser.h"
-#include "BalanceSheet.h"
+#include "SheetSerde.h"
 #include "ExportCsv.h"
 #include "FlatexNote.h"
 #include "TradeRepublic.h"
@@ -432,16 +433,6 @@ void TransactionParser::parseBlockPit() {
 
 namespace {
 
-// Days since 1970-01-01 of a civil date (proleptic Gregorian).
-long daysFromCivil(int y, int m, int d) {
-    y -= m <= 2;
-    const long era = (y >= 0 ? y : y - 399) / 400;
-    const long yoe = y - era * 400;
-    const long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + doe - 719468;
-}
-
 std::mutex fxMutex;
 std::map<std::string, std::map<long, double>> fxTables;   // currency -> day -> EUR per unit
 
@@ -463,7 +454,7 @@ size_t TransactionParser::setFxRates(const std::vector<std::string> &lines) {
             FileLog::w("TransactionParser", "Skipping FX rate line: " + line);
             continue;
         }
-        fresh[currency][daysFromCivil(y, m, d)] = rate;
+        fresh[currency][DateUtil::epochDay(y, m, d)] = rate;
         ++taken;
     }
     std::lock_guard<std::mutex> lock(fxMutex);
@@ -475,7 +466,7 @@ double TransactionParser::fxRateOn(const std::string &currency, const std::tm &d
     std::lock_guard<std::mutex> lock(fxMutex);
     const auto table = fxTables.find(currency);
     if (table == fxTables.end() || table->second.empty()) return 0.0;
-    const long day = daysFromCivil(date.tm_year + 1900, date.tm_mon + 1, date.tm_mday);
+    const long day = DateUtil::epochDay(date);
     const auto &rates = table->second;
     auto after = rates.lower_bound(day);
     if (after != rates.end() && after->first == day) return after->second;

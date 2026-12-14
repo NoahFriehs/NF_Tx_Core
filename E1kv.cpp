@@ -6,22 +6,12 @@
 #include <cstdlib>
 #include <set>
 
-#include "BalanceSheet.h"
+#include "SheetSerde.h"
+#include "Util/Text.h"
 
 namespace E1kv {
 
 namespace {
-
-std::vector<std::string> split(const std::string &line) {
-    std::vector<std::string> f;
-    size_t start = 0;
-    while (true) {
-        const size_t semi = line.find(';', start);
-        f.push_back(line.substr(start, semi == std::string::npos ? std::string::npos : semi - start));
-        if (semi == std::string::npos) return f;
-        start = semi + 1;
-    }
-}
 
 double num(const std::string &s) {
     double v = 0;
@@ -61,7 +51,7 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
         return true;
     };
     for (const auto &line: taxLines) {
-        const std::vector<std::string> f = split(line);
+        const std::vector<std::string> f = TextUtil::splitRaw(line, ';');
         int year = 0;
         if (f[0] == "TY" && f.size() >= 9) {
             int rewards = 0;

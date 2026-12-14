@@ -1,12 +1,12 @@
 #include "Income.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <map>
 #include <set>
 
-#include "BalanceSheet.h"
+#include "SheetSerde.h"
 #include "Spending.h"
+#include "Util/Date.h"
 
 namespace {
 
@@ -28,16 +28,6 @@ struct Month {
     double tax = 0;
     std::vector<int> ids;
 };
-
-long long dayOf(const std::tm &t) {
-    return Spending::epochDay(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
-}
-
-std::string dateOf(long long day) {
-    int y = 0, m = 0, d = 0;
-    Spending::civilFromEpochDay(day, y, m, d);
-    return SheetSerde::formatDate(y, m, d);
-}
 
 std::string num(double v) { return SheetSerde::formatDecimalSigned(v); }
 
@@ -85,11 +75,9 @@ std::vector<std::string> compute(const Tax::IncomeData &data, long long today) {
     int unpriced = 0;
 
     for (const auto &r: data.rows) {
-        const long long day = dayOf(r.date);
+        const long long day = DateUtil::epochDay(r.date);
         if (day > today) continue;
-        char key[24];
-        std::snprintf(key, sizeof(key), "%04d-%02d", r.date.tm_year + 1900, r.date.tm_mon + 1);
-        Month &m = months[key];
+        Month &m = months[DateUtil::isoMonth(r.date.tm_year + 1900, r.date.tm_mon + 1)];
         m.gross += r.gross;
         m.tax += r.withheld;
         if (m.ids.empty() || m.ids.back() != r.id) m.ids.push_back(r.id);
@@ -123,7 +111,7 @@ std::vector<std::string> compute(const Tax::IncomeData &data, long long today) {
         if (amount <= 0) continue;
         s.projected += amount;
         expectedKeys.emplace_back(day + kYear, name);
-        expected.push_back("IX;" + dateOf(day + kYear) + ";" + name + ";" + num(amount));
+        expected.push_back("IX;" + DateUtil::isoDay(day + kYear) + ";" + name + ";" + num(amount));
     }
 
     std::vector<std::string> out;
@@ -138,7 +126,7 @@ std::vector<std::string> compute(const Tax::IncomeData &data, long long today) {
     for (const auto &[name, s]: ordered) {
         projected += s->projected;
         out.push_back("IS;" + name + ";" + num(s->gross12m) + ";" + num(s->grossAll) + ";" +
-                      std::to_string(s->payments) + ";" + cadenceOf(s->days, today) + ";" + dateOf(s->lastDay) +
+                      std::to_string(s->payments) + ";" + cadenceOf(s->days, today) + ";" + DateUtil::isoDay(s->lastDay) +
                       ";" + num(s->projected));
     }
     out.push_back("IT;" + num(gross12m) + ";" + num(gross12m - tax12m) + ";" + num(projected));

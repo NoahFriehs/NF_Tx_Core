@@ -1,22 +1,14 @@
 #include "LookThrough.h"
 
 #include <algorithm>
-#include <regex>
 #include <set>
 
-#include "BalanceSheet.h"
+#include "SheetSerde.h"
 #include "Transaction/BaseTransaction.h"
+#include "Util/Text.h"
+#include "Util/Ids.h"
 
 namespace {
-
-bool isIsin(const std::string &c) {
-    static const std::regex isin("^[A-Z]{2}[A-Z0-9]{9}[0-9]$");
-    return std::regex_match(c, isin);
-}
-
-bool isFundIsin(const std::string &c) {
-    return isIsin(c) && (c.rfind("IE", 0) == 0 || c.rfind("LU", 0) == 0);
-}
 
 std::string num(double v) { return SheetSerde::formatDecimalSigned(v); }
 
@@ -83,19 +75,9 @@ std::string regionOf(const std::string &country) {
 
 Compositions parseFetched(const std::string &lines) {
     Compositions out;
-    size_t start = 0;
-    while (start < lines.size()) {
-        const size_t end = std::min(lines.find('|', start), lines.size());
+    for (const auto &line: TextUtil::splitRaw(lines, '|')) {
         // Plain fields: the caller strips ';' and '|' from names.
-        std::vector<std::string> f;
-        const std::string line = lines.substr(start, end - start);
-        for (size_t a = 0;;) {
-            const size_t b = line.find(';', a);
-            f.push_back(line.substr(a, b == std::string::npos ? std::string::npos : b - a));
-            if (b == std::string::npos) break;
-            a = b + 1;
-        }
-        start = end + 1;
+        const auto f = TextUtil::splitRaw(line, ';');
         double w = 0;
         if (f.size() != 5 || f[0] != "FC" || f[3].empty() || !SheetSerde::parseDecimal(f[4], w) || !(w > 0))
             continue;
@@ -114,7 +96,7 @@ std::vector<std::string> compute(const std::string &dimension, const std::map<st
     for (const auto &[currency, value]: values) {
         if (!(value > 0)) continue;
         total += value;
-        if (!isIsin(currency)) {
+        if (!IdUtil::isIsin(currency)) {
             slices[BaseTransaction::isFiatCurrency(currency) ? "CASH" : "CRYPTO"] += value;
             continue;
         }
@@ -124,7 +106,7 @@ std::vector<std::string> compute(const std::string &dimension, const std::map<st
             w = weightsIn(fetched, currency, dimension);
             source = "FETCHED";
         }
-        if (w.empty() && !isFundIsin(currency) && !fetched.count(currency) && !manual.count(currency)) {
+        if (w.empty() && !IdUtil::isFundIsin(currency) && !fetched.count(currency) && !manual.count(currency)) {
             // A single stock: itself, in its ISIN's country.
             const std::string country = currency.substr(0, 2);
             if (dimension == "COUNTRY") w[country] = 100;

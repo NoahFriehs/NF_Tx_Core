@@ -9,10 +9,14 @@
 #include <regex>
 #include <set>
 
-#include "BalanceSheet.h"
+#include "SheetSerde.h"
 #include "FlatexNote.h"
 #include "TradeRepublic.h"
 #include "Util/Util.h"
+#include "Util/Date.h"
+#include "Util/Text.h"
+#include "Util/Ids.h"
+#include "RowSource.h"
 
 namespace {
 
@@ -32,40 +36,8 @@ constexpr double kInterestRate = 0.25;
 // Trade Republic withholds the Austrian KESt from this year on.
 constexpr int kWithheldFromYear = 2025;
 
-long epochDay(const std::tm &t) {
-    // days_from_civil (Howard Hinnant)
-    int y = t.tm_year + 1900;
-    const unsigned m = static_cast<unsigned>(t.tm_mon + 1);
-    const unsigned d = static_cast<unsigned>(t.tm_mday);
-    y -= m <= 2;
-    const int era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400);
-    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return static_cast<long>(era) * 146097 + static_cast<long>(doe) - 719468;
-}
-
-//! The same calendar day a year earlier (29 Feb -> 28 Feb).
-long oneYearBefore(long day) {
-    // civil_from_days (Howard Hinnant), then days_from_civil via epochDay.
-    const long z = day + 719468;
-    const long era = (z >= 0 ? z : z - 146096) / 146097;
-    const unsigned doe = static_cast<unsigned>(z - era * 146097);
-    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const unsigned mp = (5 * doy + 2) / 153;
-    const unsigned d = doy - (153 * mp + 2) / 5 + 1;
-    const unsigned m = mp < 10 ? mp + 3 : mp - 9;
-    const long y = static_cast<long>(yoe) + era * 400 + (m <= 2);
-    std::tm t{};
-    t.tm_year = static_cast<int>(y - 1 - 1900);
-    t.tm_mon = static_cast<int>(m) - 1;
-    t.tm_mday = (m == 2 && d == 29) ? 28 : static_cast<int>(d);
-    return epochDay(t);
-}
-
 std::string dayOf(const std::tm &t) {
-    return SheetSerde::formatDate(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+    return DateUtil::isoDay(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
 }
 
 std::string num(double v) { return SheetSerde::formatDecimalSigned(v); }
@@ -114,20 +86,10 @@ struct Event {
     std::string named;
 };
 
-bool isIsin(const std::string &c) {
-    static const std::regex isin("^[A-Z]{2}[A-Z0-9]{9}[0-9]$");
-    return std::regex_match(c, isin);
-}
-
 //! Fiat, or a security wallet (an ISIN): neither is crypto, the crypto
 //! rules leave them out.
 bool isFiat(const std::string &c) {
-    return c.empty() || BaseTransaction::isFiatCurrency(c) || isIsin(c);
-}
-
-//! A fund (ETF) ISIN: Irish or Luxembourg domicile.
-bool isFundIsin(const std::string &c) {
-    return isIsin(c) && (c.rfind("IE", 0) == 0 || c.rfind("LU", 0) == 0);
+    return c.empty() || BaseTransaction::isFiatCurrency(c) || IdUtil::isIsin(c);
 }
 
 //! A CDC row's amounts are in its native currency (kept in notes; a row
@@ -135,7 +97,7 @@ bool isFundIsin(const std::string &c) {
 //! currency code (a manual row's note, a Curve category) mean EUR.
 std::string nativeCurrencyOf(const TransactionData &d) {
     // A manual row's notes are the user's text ("DCA buy"), never a code.
-    if (d.transactionHash.rfind("manual:", 0) == 0) return "EUR";
+    if (RowHash::isManual(d.transactionHash)) return "EUR";
     const std::string code = leadingNotesCurrency(d.notes);
     return code.empty() ? "EUR" : code;
 }
@@ -149,8 +111,7 @@ std::string brokerKindOf(const TransactionData &d, const std::string &typeString
 
 //! The row kind a mapped import wrote into the hash ("mp:<profile>:<KIND>[:<id>]").
 std::string mappedKindOf(const std::string &hash) {
-    const bool mapped = hash.rfind("mp:", 0) == 0 || hash.rfind("mpd:", 0) == 0;
-    if (!mapped) return {};
+    if (!RowHash::isMapped(hash)) return {};
     const size_t a = hash.find(':');
     const size_t b = hash.find(':', a + 1);
     if (b == std::string::npos) return {};
@@ -162,10 +123,10 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
     const TransactionData d = tx.getTransactionData();
     Event e;
     // flatex.at is an Austrian bank: it withholds the KESt.
-    e.domestic = d.transactionHash.rfind("mpd:", 0) == 0 || FlatexNote::isFlatexHash(d.transactionHash);
+    e.domestic = RowHash::isMappedDomestic(d.transactionHash) || FlatexNote::isFlatexHash(d.transactionHash);
     e.broker = TrStatement::isTradeRepublicHash(d.transactionHash);
     e.date = d.transactionDate;
-    e.day = epochDay(d.transactionDate);
+    e.day = DateUtil::epochDay(d.transactionDate);
     e.minute = static_cast<long long>(e.day) * 1440 + d.transactionDate.tm_hour * 60 + d.transactionDate.tm_min;
     const std::string coin = d.currencyType;
     const std::string to = d.toCurrencyType;
@@ -191,7 +152,7 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
         return std::vector<Event>{x};
     };
 
-    if (isIsin(coin)) {
+    if (IdUtil::isIsin(coin)) {
         // A security: bought (a positive purchase), sold (a negative manual
         // purchase or the broker's sale with its EUR proceeds).
         switch (tx.getTransactionType()) {
@@ -221,11 +182,11 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
         std::smatch m;
         if (std::regex_search(d.description, m, isinIn)) {
             e.named = m.str();
-            e.fund = isFundIsin(e.named);
+            e.fund = IdUtil::isFundIsin(e.named);
         }
     }
     // A mapped file's cash income and tax rows (gross, the tax its own row).
-    const std::string mapped = isFiat(coin) && !isIsin(coin) ? mappedKindOf(d.transactionHash) : std::string();
+    const std::string mapped = isFiat(coin) && !IdUtil::isIsin(coin) ? mappedKindOf(d.transactionHash) : std::string();
     if (mapped == "DIVIDEND" || mapped == "INTEREST") {
         return {make(mapped == "DIVIDEND" ? Kind::Dividend : Kind::Interest, "EUR", 0, amount, coin.empty() ? "EUR" : coin)};
     }
@@ -460,15 +421,11 @@ struct SecYear {
 //! The caller's price lines ("FX;USD;2024-03-01;0.92", '|'-joined) by key.
 std::map<std::string, double> parsePrices(const std::string &prices) {
     std::map<std::string, double> price;
-    size_t start = 0;
-    while (start <= prices.size()) {
-        const size_t end = std::min(prices.find('|', start), prices.size());
-        const std::string line = prices.substr(start, end - start);
+    for (const auto &line: TextUtil::splitRaw(prices, '|')) {
         const size_t semi = line.rfind(';');
         double v = 0;
         if (semi != std::string::npos && SheetSerde::parseDecimal(line.substr(semi + 1), v) && v > 0)
             price[line.substr(0, semi)] = v;
-        start = end + 1;
     }
     return price;
 }
@@ -563,8 +520,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
     for (const auto &e: events) {
         const std::string day = dayOf(e.date);
         closeYearsBefore(e.date.tm_year + 1900);
-        if (isFundIsin(e.coin) && e.kind == Kind::SecBuy) fundQty[e.coin] += e.qty;
-        if (isFundIsin(e.coin) && e.kind == Kind::SecSell) fundQty[e.coin] = std::max(0.0, fundQty[e.coin] - e.qty);
+        if (IdUtil::isFundIsin(e.coin) && e.kind == Kind::SecBuy) fundQty[e.coin] += e.qty;
+        if (IdUtil::isFundIsin(e.coin) && e.kind == Kind::SecSell) fundQty[e.coin] = std::max(0.0, fundQty[e.coin] - e.qty);
         if (e.kind == Kind::Buy || e.kind == Kind::Sell || e.kind == Kind::SecBuy || e.kind == Kind::SecSell ||
             e.kind == Kind::Dividend || e.kind == Kind::Interest || e.kind == Kind::TaxPaid ||
             (e.kind == Kind::TransferIn && !e.valueCur.empty())) {
@@ -641,7 +598,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     // Per fund: the last broker deemed distribution per share held, and its day.
     std::map<std::string, std::pair<double, std::string>> lastPerShare;
     for (const auto &e: events)
-        if (e.kind == Kind::TaxPaid && e.deemedTax && isFundIsin(e.coin))
+        if (e.kind == Kind::TaxPaid && e.deemedTax && IdUtil::isFundIsin(e.coin))
             covered.insert({e.date.tm_year + 1900 - 1, e.coin});
     int lastYear = 0;
     const int openFrom = thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900;
@@ -651,7 +608,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
             if (lastYear >= kWithheldFromYear && lastYear >= openFrom) continue;
             const bool withheldYear = lastYear >= kWithheldFromYear;
             for (auto &[isin, p]: positions) {
-                if (!isFundIsin(isin) || p.qty <= 1e-9) continue;
+                if (!IdUtil::isFundIsin(isin) || p.qty <= 1e-9) continue;
                 const std::string y4 = std::to_string(lastYear);
                 const std::string head = "TDF;" + y4 + ";" + isin + ";";
                 auto it = deemed.find({lastYear, isin});
@@ -851,7 +808,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                         std::sscanf(mark->acqDay.c_str(), "%d-%d-%d", &acq.tm_year, &acq.tm_mon, &acq.tm_mday);
                         acq.tm_year -= 1900;
                         acq.tm_mon -= 1;
-                        acquire(h, epochDay(acq), e.qty, mark->basisEur, false);
+                        acquire(h, DateUtil::epochDay(acq), e.qty, mark->basisEur, false);
                     } else {
                         acquire(h, e.day, e.qty, 0, false);
                         giftBasis.insert(e.coin + ";" + day);
@@ -918,7 +875,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 } else {
                     value = e.qty * it->second;
                 }
-                Consumed c = consume(h, e.qty, oneYearBefore(e.day));
+                Consumed c = consume(h, e.qty, DateUtil::sameDayYearBefore(e.day));
                 Year &y = years[year];
                 ++y.disposals;
                 note("SELL:" + y4, e.id);
@@ -949,7 +906,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
             }
             case Kind::Sell: {
                 const double proceeds = eur(e.value, e.valueCur, day);
-                const long specFrom = e.day < kOldRegimeEndDay ? oneYearBefore(e.day)
+                const long specFrom = e.day < kOldRegimeEndDay ? DateUtil::sameDayYearBefore(e.day)
                                                                : std::numeric_limits<long>::max();
                 const Consumed c = consume(h, e.qty, specFrom);
                 Year &y = years[year];

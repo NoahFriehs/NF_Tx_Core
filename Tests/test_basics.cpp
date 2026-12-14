@@ -3,12 +3,12 @@
 #include "test_util.h"
 
 void testSplitString() {
-    SECTION("splitString (legacy)");
-    CHECK((splitString("a,b,c", ',') == std::vector<std::string>({"a", "b", "c"})));
-    CHECK((splitString("a,b,", ',') == std::vector<std::string>({"a", "b"})));
+    SECTION("splitRaw");
+    CHECK((TextUtil::splitRaw("a,b,c", ',') == std::vector<std::string>({"a", "b", "c"})));
+    CHECK((TextUtil::splitRaw("a,b,", ',') == std::vector<std::string>({"a", "b", ""})));
     CHECK(splitCsvLine("", ',').empty());
-    CHECK((splitString("x", ',') == std::vector<std::string>({"x"})));
-    CHECK((splitString("a;b", ';') == std::vector<std::string>({"a", "b"})));
+    CHECK((TextUtil::splitRaw("x", ',') == std::vector<std::string>({"x"})));
+    CHECK((TextUtil::splitRaw("a;b", ';') == std::vector<std::string>({"a", "b"})));
 }
 
 // Every reader of an unconverted row's native currency (FXNEEDS, the tax

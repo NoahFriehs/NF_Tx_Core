@@ -1,14 +1,16 @@
-// SheetSerde: the balance-sheet line format helpers (see BalanceSheet.h).
+// SheetSerde: the balance-sheet line format helpers.
 
-#include "BalanceSheet.h"
+#include "SheetSerde.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 
 #include "FileLog.h"
+#include "Util/Date.h"
 
 // ----------------------------------------------------------------------------
 // serde helpers
@@ -58,18 +60,6 @@ bool parseDecimal(const std::string &s, double &out) {
     return true;
 }
 
-namespace {
-
-int daysInMonth(int year, int month) {
-    static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (month < 1 || month > 12) return 0;
-    int d = days[month - 1];
-    if (month == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) d = 29;
-    return d;
-}
-
-} // namespace
-
 bool parseDate(const std::string &s, int &year, int &month, int &day) {
     if (s.size() != 10 || s[4] != '-' || s[7] != '-') return false;
     for (int i: {0, 1, 2, 3, 5, 6, 8, 9}) {
@@ -80,14 +70,12 @@ bool parseDate(const std::string &s, int &year, int &month, int &day) {
     day = std::atoi(s.substr(8, 2).c_str());
     if (year < 1000 || year > 9999) return false;
     if (month < 1 || month > 12) return false;
-    if (day < 1 || day > daysInMonth(year, month)) return false;
+    if (day < 1 || day > DateUtil::daysInMonth(year, month)) return false;
     return true;
 }
 
 std::string formatDate(int year, int month, int day) {
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", year, month, day);
-    return std::string(buf);
+    return DateUtil::isoDay(year, month, day);
 }
 
 std::string formatDecimal(double v) {
@@ -133,6 +121,24 @@ std::string formatTimestamp(int year, int month, int day, int hour,
     std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02d", year, month,
                   day, hour, minute, second);
     return std::string(buf);
+}
+
+std::string formatCents(double v) {
+    return formatDecimalSigned(std::round(v * 100.0) / 100.0);
+}
+
+bool parseIntIn(const std::string &s, int lo, int hi, int &out) {
+    int v = 0;
+    try {
+        size_t used = 0;
+        v = std::stoi(s, &used);
+        if (used != s.size()) return false;
+    } catch (const std::exception &) {
+        return false;
+    }
+    if (v < lo || v > hi) return false;
+    out = v;
+    return true;
 }
 
 std::tm todayWallClock() {

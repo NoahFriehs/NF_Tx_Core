@@ -32,6 +32,8 @@
 #include "../TransactionParser.h"
 #include "../Util/CharUtil.h"
 #include "../Util/Util.h"
+#include "../Util/Date.h"
+#include "../Util/Text.h"
 #include "../Util/Utf16.h"
 #include "../DataHolder.h"
 #include "../Spending.h"

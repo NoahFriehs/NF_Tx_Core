@@ -19,6 +19,20 @@ namespace RowSourceTag {
     inline const char *const kManual = "manual";
 }
 
+//! The hash prefixes the import builders write: a manual row, a mapped
+//! import row and a mapped row from a domestic (tax-withholding) broker.
+namespace RowHash {
+    inline constexpr const char *kManual = "manual:";
+    inline constexpr const char *kMapped = "mp:";
+    inline constexpr const char *kMappedDomestic = "mpd:";
+
+    inline bool isManual(const std::string &hash) { return hash.rfind(kManual, 0) == 0; }
+    inline bool isMappedDomestic(const std::string &hash) { return hash.rfind(kMappedDomestic, 0) == 0; }
+    inline bool isMapped(const std::string &hash) {
+        return hash.rfind(kMapped, 0) == 0 || isMappedDomestic(hash);
+    }
+}
+
 //! The source of a row without one, from the marks the rows already carry:
 //! the hash prefix (manual / mapped / Trade Republic / Kraken ledger /
 //! flatex), BlockPit's "Source: " notes, the Kraken trade history's type
@@ -27,8 +41,8 @@ namespace RowSourceTag {
 inline std::string guessRowSource(const std::string &hash, const std::string &notes,
                                   const std::string &typeString, bool card) {
     auto starts = [&hash](const char *p) { return hash.rfind(p, 0) == 0; };
-    if (starts("manual:")) return RowSourceTag::kManual;
-    if (starts("mp:") || starts("mpd:")) return RowSourceTag::kMapped;
+    if (RowHash::isManual(hash)) return RowSourceTag::kManual;
+    if (RowHash::isMapped(hash)) return RowSourceTag::kMapped;
     if (starts("trs:") || starts("trc:")) return RowSourceTag::kTradeRepublic;
     if (starts("flx:")) return RowSourceTag::kFlatex;
     if (starts("krl:")) return RowSourceTag::kKraken;

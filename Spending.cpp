@@ -5,12 +5,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <cstdio>
 #include <set>
 
-#include "BalanceSheet.h"
+#include "SheetSerde.h"
 #include "FileLog.h"
 #include "RowSource.h"
+#include "Util/Date.h"
+#include "Util/Text.h"
 
 namespace {
 
@@ -160,24 +161,6 @@ bool containsKeyword(const std::string &key, const std::string &word, bool whole
     return false;
 }
 
-std::string lower(const std::string &s) {
-    std::string out = s;
-    for (auto &c: out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return out;
-}
-
-std::string money(double v) {
-    return SheetSerde::formatDecimalSigned(std::round(v * 100.0) / 100.0);
-}
-
-std::string isoDate(long long day) {
-    int y, m, d;
-    Spending::civilFromEpochDay(day, y, m, d);
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", y, m, d);
-    return buf;
-}
-
 double median(std::vector<double> v) {
     std::sort(v.begin(), v.end());
     const size_t n = v.size();
@@ -255,7 +238,7 @@ std::string withoutReferences(const std::string &text) {
 
 std::string displayMerchant(const std::string &merchant) {
     std::string s = merchant;
-    const std::string low = lower(s);
+    const std::string low = TextUtil::lower(s);
     for (const char *prefix: kMerchantPrefixes) {
         const std::string p(prefix);
         if (low.compare(0, p.size(), p) == 0) {
@@ -289,7 +272,7 @@ const char *const kTrailingWords[] = {
 std::string baseKey(const std::string &merchant) {
     std::string out;
     bool space = false;
-    for (char c: lower(merchant)) {
+    for (char c: TextUtil::lower(merchant)) {
         if (std::isspace(static_cast<unsigned char>(c))) {
             space = !out.empty();
             continue;
@@ -351,7 +334,7 @@ std::vector<std::pair<std::string, SpendCategory>> keywords() {
 }
 
 SpendCategory categorize(const std::string &merchant, const std::string &exportCategory) {
-    const std::string exported = lower(exportCategory);
+    const std::string exported = TextUtil::lower(exportCategory);
     for (const auto &e: kExportCategories) {
         if (exported == e.name) return e.category;
     }
@@ -391,13 +374,13 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
         const double eur = curve ? value : -value;
         // A credit is a refund only when it says so; other credits (top-ups,
         // transfers, cashback) are not spending.
-        if (eur < 0.0 && lower(d.description).rfind("refund", 0) != 0) continue;
+        if (eur < 0.0 && TextUtil::lower(d.description).rfind("refund", 0) != 0) continue;
         SpendRow row;
         row.merchant = d.description;
         row.key = merchantKey(d.description);
         row.year = year;
         row.month = d.transactionDate.tm_mon + 1;
-        row.epochDay = epochDay(row.year, row.month, d.transactionDate.tm_mday);
+        row.epochDay = DateUtil::epochDay(row.year, row.month, d.transactionDate.tm_mday);
         row.eur = eur;
         if (curve) {
             const size_t sep = d.notes.find(": ");
@@ -460,7 +443,7 @@ std::vector<std::string> byCategory(const std::vector<SpendRow> &rows,
     for (SpendCategory c: allSpendCategories()) {
         const auto it = sums.find(c);
         if (it == sums.end()) continue;
-        lines.push_back(std::string("CAT;") + spendCategoryToken(c) + ";" + money(it->second.first) +
+        lines.push_back(std::string("CAT;") + spendCategoryToken(c) + ";" + SheetSerde::formatCents(it->second.first) +
                         ";" + std::to_string(it->second.second));
     }
     return lines;
@@ -492,10 +475,8 @@ std::vector<std::string> history(const std::vector<SpendRow> &rows,
     }
     std::vector<std::string> lines;
     for (int index = first; index <= last; ++index) {
-        char ym[24];
-        std::snprintf(ym, sizeof(ym), "%04d-%02d", index / 12, index % 12 + 1);
         const auto it = sums.find(index);
-        lines.push_back(std::string("HIS;") + ym + ";" + money(it == sums.end() ? 0.0 : it->second));
+        lines.push_back("HIS;" + DateUtil::isoMonth(index / 12, index % 12 + 1) + ";" + SheetSerde::formatCents(it == sums.end() ? 0.0 : it->second));
     }
     return lines;
 }
@@ -526,7 +507,7 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
     std::vector<std::string> lines;
     for (const auto &[key, a]: sorted) {
         lines.push_back("MER;" + SheetSerde::escapeField(a.merchant) + ";" +
-                        spendCategoryToken(a.category) + ";" + money(a.eur) + ";" +
+                        spendCategoryToken(a.category) + ";" + SheetSerde::formatCents(a.eur) + ";" +
                         std::to_string(a.payments) + ";" + (overrides.count(key) ? "1" : "0"));
     }
     return lines;
@@ -591,8 +572,8 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             }
             FileLog::v("Recurring", "'" + key + "' " + std::to_string(list.size()) + " payments, gaps [" +
                                             gapList + "] median " + std::to_string(static_cast<long long>(gap)) +
-                                            ", amounts " + money(lo) + ".." + money(hi) + ", last " +
-                                            isoDate(list.back()->epochDay) +
+                                            ", amounts " + SheetSerde::formatCents(lo) + ".." + SheetSerde::formatCents(hi) + ", last " +
+                                            DateUtil::isoDay(list.back()->epochDay) +
                                             (pauseDays ? " (since a " + std::to_string(pauseDays) + "-day pause)" : "") +
                                             ": " + outcome);
         };
@@ -655,7 +636,7 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         // carries it and a varying amount is only flagged (orders, usage).
         const bool variable = offAmounts > allowed;
         if (variable && list.size() < 4) {
-            verdict("amounts", std::to_string(offAmounts) + " amount(s) more than 25 % off " + money(typical));
+            verdict("amounts", std::to_string(offAmounts) + " amount(s) more than 25 % off " + SheetSerde::formatCents(typical));
             continue;
         }
         // A steady payment shows its regular charge; a varying one the
@@ -672,7 +653,7 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             // Calendar steps: the same day next month / next year (clamped
             // to the month's length).
             int y, m, d;
-            civilFromEpochDay(last, y, m, d);
+            DateUtil::civilFromEpochDay(last, y, m, d);
             if (yearly) {
                 ++y;
             } else if (++m > 12) {
@@ -682,22 +663,22 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
             const bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
             d = std::min(d, kDays[m - 1] + (m == 2 && leap ? 1 : 0));
-            next = epochDay(y, m, d);
+            next = DateUtil::epochDay(y, m, d);
         }
         // Lapsed once two payments are missed - or, for a rhythm that has
         // already skipped and slipped, once the wait exceeds its longest gap.
         const long long overdue = std::max(next + static_cast<long long>(std::llround(cadence->nominal)),
                                            last + static_cast<long long>(std::llround(widest)));
         if (asOf > overdue) {
-            verdict("lapsed", "lapsed (next was " + isoDate(next) + ")");
+            verdict("lapsed", "lapsed (next was " + DateUtil::isoDay(next) + ")");
             continue;
         }
         verdict("recurring", std::string("RECURRING ") + cadence->name + (variable ? ", variable amount" : ""));
         const SpendRow &first = *list.front();
         hits.push_back({shown * cadence->perMonth,
                         "REC;" + SheetSerde::escapeField(displayMerchant(first.merchant)) + ";" +
-                                spendCategoryToken(categoryOf(first, overrides)) + ";" + money(shown) +
-                                ";" + cadence->name + ";" + isoDate(last) + ";" + isoDate(next) + ";" +
+                                spendCategoryToken(categoryOf(first, overrides)) + ";" + SheetSerde::formatCents(shown) +
+                                ";" + cadence->name + ";" + DateUtil::isoDay(last) + ";" + DateUtil::isoDay(next) + ";" +
                                 std::to_string(list.size()) + ";" +
                                 std::to_string(std::llround(cadence->nominal)) + ";" + (variable ? "1" : "0")});
     }
@@ -706,33 +687,11 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
     std::string counts;
     for (const auto &[reason, n]: verdicts) counts += (counts.empty() ? "" : ", ") + reason + " " + std::to_string(n);
     FileLog::i("Recurring", std::to_string(byKey.size()) + " merchant(s) of " + std::to_string(rows.size()) +
-                                    " card row(s), data until " + isoDate(dataEnd) + ", judged as of " +
-                                    isoDate(asOf) + (counts.empty() ? "" : ": " + counts));
+                                    " card row(s), data until " + DateUtil::isoDay(dataEnd) + ", judged as of " +
+                                    DateUtil::isoDay(asOf) + (counts.empty() ? "" : ": " + counts));
     std::vector<std::string> lines;
     for (auto &h: hits) lines.push_back(std::move(h.line));
     return lines;
-}
-
-// Howard Hinnant's days_from_civil / civil_from_days.
-long long epochDay(int year, int month, int day) {
-    year -= month <= 2;
-    const long long era = (year >= 0 ? year : year - 399) / 400;
-    const auto yoe = static_cast<unsigned>(year - era * 400);
-    const unsigned doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + static_cast<long long>(doe) - 719468;
-}
-
-void civilFromEpochDay(long long z, int &year, int &month, int &dayOfMonth) {
-    z += 719468;
-    const long long era = (z >= 0 ? z : z - 146096) / 146097;
-    const auto doe = static_cast<unsigned>(z - era * 146097);
-    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const unsigned mp = (5 * doy + 2) / 153;
-    dayOfMonth = static_cast<int>(doy - (153 * mp + 2) / 5 + 1);
-    month = static_cast<int>(mp < 10 ? mp + 3 : mp - 9);
-    year = static_cast<int>(yoe) + static_cast<int>(era * 400) + (month <= 2);
 }
 
 } // namespace Spending

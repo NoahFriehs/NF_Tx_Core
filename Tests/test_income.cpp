@@ -58,12 +58,12 @@ static void testIncomeCadenceAndProjection() {
     // Older than 12 months: in its month and the all-time total only.
     data.rows.push_back(pay(10, 2024, 12, 15, "IE00B3XXRP09", 4, 10));
     std::stable_sort(data.rows.begin(), data.rows.end(), [](const Tax::IncomeRow &a, const Tax::IncomeRow &b) {
-        return Spending::epochDay(a.date.tm_year + 1900, a.date.tm_mon + 1, a.date.tm_mday) <
-               Spending::epochDay(b.date.tm_year + 1900, b.date.tm_mon + 1, b.date.tm_mday);
+        return DateUtil::epochDay(a.date.tm_year + 1900, a.date.tm_mon + 1, a.date.tm_mday) <
+               DateUtil::epochDay(b.date.tm_year + 1900, b.date.tm_mon + 1, b.date.tm_mday);
     });
     data.held["IE00B3XXRP09"] = 20;
 
-    const long long today = Spending::epochDay(2026, 1, 10);
+    const long long today = DateUtil::epochDay(2026, 1, 10);
     const auto out = Income::compute(data, today);
     CHECK(has(out, "IM;2024-12;4;0;4"));
     CHECK(has(out, "IM;2025-12;8;1.5;6.5"));          // 5 + 1 + 2, the 1.50 tax row
@@ -94,7 +94,7 @@ static void testIncomeFlags() {
     data.rows.push_back(pay(2, 2025, 12, 15, "IE00B3XXRP09", 6, 0));
     data.held["IE00B3XXRP09"] = 20;
     data.held["US0378331005"] = 2;
-    const auto out = Income::compute(data, Spending::epochDay(2026, 1, 10));
+    const auto out = Income::compute(data, DateUtil::epochDay(2026, 1, 10));
     CHECK(has(out, "IW;NOPRICE;1"));
     CHECK(has(out, "IW;NOQTY;IE00B3XXRP09"));
     CHECK(!has(out, "IW;NOQTY;US0378331005"));
@@ -112,7 +112,7 @@ static void testIncomeTradeRepublicExport() {
     // row; the deemed distribution's KESt and the sales' tax rows are no income.
     CHECK(data.rows.size() == 4);
     CHECK(data.held.size() == 1 && data.held.count("IE00B4L5Y983") && data.held.at("IE00B4L5Y983") == 2.0);
-    const auto out = Income::compute(data, Spending::epochDay(2025, 6, 1));
+    const auto out = Income::compute(data, DateUtil::epochDay(2025, 6, 1));
     CHECK(has(out, "IM;2025-02;2;0.5;1.5"));
     CHECK(has(out, "IM;2025-03;4;1.1;2.9"));
     // 4 shares then, 2 today: half the dividend a year later.

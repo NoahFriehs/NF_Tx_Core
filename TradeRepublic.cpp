@@ -1,6 +1,7 @@
 #include "TradeRepublic.h"
 
 #include "Util/Util.h"
+#include "Util/Text.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -18,26 +19,6 @@ const std::map<std::string, int> &months() {
             {"July", 6}, {"Aug.", 7}, {"Sep.", 8}, {"Sept.", 8}, {"Okt.", 9}, {"Oct.", 9}, {"Nov.", 10},
             {"Dez.", 11}, {"Dec.", 11}};
     return m;
-}
-
-//! "1.234,56" -> 1234.56
-double euro(const std::string &s) {
-    std::string n;
-    for (char c: s) {
-        if (c == '.') continue;
-        n += c == ',' ? '.' : c;
-    }
-    return std::stod(n);
-}
-
-//! PDF text extractors write no-break spaces (after "€", inside numbers):
-//! plain spaces for the parser.
-std::string plainSpaces(std::string s) {
-    for (const char *space: {"\xC2\xA0", "\xE2\x80\xAF", "\xE2\x80\x89"}) {
-        const std::string sp(space);
-        for (size_t at = s.find(sp); at != std::string::npos; at = s.find(sp, at + 1)) s.replace(at, sp.size(), " ");
-    }
-    return s;
 }
 
 std::string collapse(const std::string &s) {
@@ -208,7 +189,7 @@ Statement parseStatement(const std::vector<std::string> &lines) {
         text += l;
         text += '\n';
     }
-    text = plainSpaces(text);
+    text = TextUtil::plainSpaces(text);
     Statement st;
 
     // The opening balance: the first amount of the cash account's overview row.
@@ -216,7 +197,7 @@ Statement parseStatement(const std::vector<std::string> &lines) {
     if (overview != std::string::npos) {
         std::smatch m;
         const std::string tail = text.substr(overview, 200);
-        if (std::regex_search(tail, m, kAmount)) st.opening = euro(m[1]);
+        if (std::regex_search(tail, m, kAmount)) st.opening = TextUtil::parseGermanDecimal(m[1]);
     }
 
     size_t begin = text.find("UMSATZÜBERSICHT");
@@ -254,8 +235,8 @@ Statement parseStatement(const std::vector<std::string> &lines) {
             ++st.failed;
             continue;
         }
-        const double moved = euro(amounts[amounts.size() - 2][1]);
-        const double balance = euro(amounts.back()[1]);
+        const double moved = TextUtil::parseGermanDecimal(amounts[amounts.size() - 2][1]);
+        const double balance = TextUtil::parseGermanDecimal(amounts.back()[1]);
         const double diff = balance - previous;
         previous = balance;
         if (std::fabs(std::fabs(diff) - moved) > 0.005) {

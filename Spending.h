@@ -145,10 +145,6 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
                                    const std::map<std::string, SpendCategory> &overrides,
                                    long long todayEpochDay);
 
-//! Days since 1970-01-01 of a civil date / the inverse.
-long long epochDay(int year, int month, int day);
-void civilFromEpochDay(long long day, int &year, int &month, int &dayOfMonth);
-
 } // namespace Spending
 
 #endif //NF_TX_CORE_SPENDING_H

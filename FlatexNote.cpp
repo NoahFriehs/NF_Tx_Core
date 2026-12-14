@@ -1,28 +1,10 @@
 #include "FlatexNote.h"
+#include "Util/Text.h"
 
 #include <cmath>
 #include <regex>
 
 namespace {
-
-//! "1.234,56" / "-700,00" -> 1234.56 / -700
-double german(const std::string &s) {
-    std::string n;
-    for (char c: s) {
-        if (c == '.') continue;
-        n += c == ',' ? '.' : c;
-    }
-    return std::stod(n);
-}
-
-//! PDF text extractors write no-break spaces: plain spaces for the regexes.
-std::string plainSpaces(std::string s) {
-    for (const char *space: {"\xC2\xA0", "\xE2\x80\xAF", "\xE2\x80\x89"}) {
-        const std::string sp(space);
-        for (size_t at = s.find(sp); at != std::string::npos; at = s.find(sp, at + 1)) s.replace(at, sp.size(), " ");
-    }
-    return s;
-}
 
 const char *kAmount = R"((-?[0-9][0-9.]*,[0-9]+)\s*([A-Z]{3}))";
 
@@ -31,7 +13,7 @@ const char *kAmount = R"((-?[0-9][0-9.]*,[0-9]+)\s*([A-Z]{3}))";
 bool amountOf(const std::string &text, const std::string &label, double &value, std::string &currency) {
     std::smatch m;
     if (!std::regex_search(text, m, std::regex(label + R"(:\s*)" + kAmount))) return false;
-    value = german(m[1]);
+    value = TextUtil::parseGermanDecimal(m[1]);
     currency = m[2];
     return true;
 }
@@ -56,7 +38,7 @@ std::optional<Note> parse(const std::vector<std::string> &lines, std::string *er
         return std::nullopt;
     };
     std::string text;
-    for (const auto &l: lines) text += plainSpaces(l) + "\n";
+    for (const auto &l: lines) text += TextUtil::plainSpaces(l) + "\n";
 
     Note n;
     std::smatch m;
@@ -95,7 +77,7 @@ std::optional<Note> parse(const std::vector<std::string> &lines, std::string *er
 
     if (!std::regex_search(text, m, std::regex(R"(Ausgef\S*hrt:\s*([0-9][0-9.]*(,[0-9]+)?)\s*St\.)")))
         return fail("no executed quantity");
-    n.quantity = german(m[1]);
+    n.quantity = TextUtil::parseGermanDecimal(m[1]);
 
     std::string currency;
     if (!amountOf(text, "Kurs", n.price, currency)) return fail("no price");

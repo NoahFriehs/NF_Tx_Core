@@ -1622,7 +1622,7 @@ void testDailySeriesFiatScope() {
     CHECK(tm->getWallets().count("USD") == 1);
     double value = 0.0, pl = 0.0, spent = 0.0;
     for (const auto &line: tm->getDailySeries()) {
-        const auto f = splitString(line, ';');
+        const auto f = TextUtil::splitRaw(line, ';');
         if (f.size() != 3) continue;
         if (f[0] == "value") value = std::stod(f[2]);
         if (f[0] == "pl") pl = std::stod(f[2]);

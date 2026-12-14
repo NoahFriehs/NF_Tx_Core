@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "FileLog.h"
+#include "Util/Date.h"
+#include "Util/Text.h"
 
 namespace {
 
@@ -29,33 +31,10 @@ constexpr double kMaxUnvaluedShare = 0.25;
 
 const char *kTag = "ReturnMetrics";
 
-//! Proleptic-Gregorian day number (Hinnant's civil algorithm): pure
-//! integer math, no timezones, no library - the window span never
-//! touches a wall clock.
-long long daysFromCivil(long long y, long long m, long long d) {
-    y -= (m <= 2) ? 1 : 0;
-    const long long era = (y >= 0 ? y : y - 399) / 400;
-    const long long yoe = y - era * 400;                                 // [0, 399]
-    const long long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1; // [0, 365]
-    const long long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;          // [0, 146096]
-    return era * 146097 + doe - 719468;
-}
-
-//! Strict "YYYY-MM-DD" validation (calendar-checked, e.g. 2023-02-30
-//! is rejected); the day number, or -1 for anything malformed.
+//! Strict "YYYY-MM-DD" (calendar-checked, e.g. 2023-02-30 is rejected);
+//! the day number, or -1 for anything malformed.
 long long dayOf(const std::string &key) {
-    if (key.size() != 10 || key[4] != '-' || key[7] != '-') return -1;
-    for (size_t i = 0; i < 10; i++)
-        if (i != 4 && i != 7 && (key[i] < '0' || key[i] > '9')) return -1;
-    const int y = std::atoi(key.substr(0, 4).c_str());
-    const int m = std::atoi(key.substr(5, 2).c_str());
-    const int d = std::atoi(key.substr(8, 2).c_str());
-    static const int kMonthDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (m < 1 || m > 12 || d < 1) return -1;
-    int dim = kMonthDays[m - 1];
-    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) dim = 29;
-    if (d > dim) return -1;
-    return daysFromCivil(y, m, d);
+    return DateUtil::parseIsoDay(key).value_or(-1);
 }
 
 //! Full-token double parse: the whole token must be consumed and the
@@ -104,14 +83,7 @@ std::string ReturnMetrics::compute(const std::string &series) {
     while (std::getline(in, raw)) {
         if (!raw.empty() && raw.back() == '\r') raw.pop_back(); // CRLF-safe
         if (raw.empty()) continue;
-        std::vector<std::string> f;
-        size_t start = 0;
-        while (true) {
-            const size_t pos = raw.find(';', start);
-            if (pos == std::string::npos) { f.push_back(raw.substr(start)); break; }
-            f.push_back(raw.substr(start, pos - start));
-            start = pos + 1;
-        }
+        const std::vector<std::string> f = TextUtil::splitRaw(raw, ';');
         DayLine line{-1, 0.0, 0.0, 0.0};
         if ((f.size() != 4 && f.size() != 5) || f[0] != "R" || dayOf(f[1]) < 0 ||
             !parseDouble(f[2], &line.value) || !parseDouble(f[3], &line.flow) ||

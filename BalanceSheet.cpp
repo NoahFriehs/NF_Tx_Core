@@ -6,12 +6,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <functional>
-#include <regex>
 
 #include "FileLog.h"
+#include "Util/Ids.h"
 
 // ----------------------------------------------------------------------------
 // AssetCategory
@@ -106,17 +105,8 @@ double Liability::balanceAsOf(const std::tm &asOf) const {
 
 namespace {
 
-constexpr size_t kMaxIdLength = 64;
 constexpr size_t kMaxLabelLength = 512;
 constexpr size_t kMaxSymbolLength = 16;
-
-bool validId(const std::string &id) {
-    if (id.empty() || id.size() > kMaxIdLength) return false;
-    for (char c: id) {
-        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-') return false;
-    }
-    return true;
-}
 
 bool validLabel(const std::string &label) {
     if (label.empty() || label.size() > kMaxLabelLength) return false;
@@ -137,18 +127,6 @@ bool validTicker(const std::string &symbol) {
     return true;
 }
 
-//! 2 letters, 9 letters/digits, a check digit (the shape only).
-bool validIsin(const std::string &s) {
-    if (s.size() != 12) return false;
-    for (size_t i = 0; i < 12; ++i) {
-        const char c = s[i];
-        const bool letter = c >= 'A' && c <= 'Z';
-        const bool digit = c >= '0' && c <= '9';
-        if (i < 2 ? !letter : i == 11 ? !digit : !(letter || digit)) return false;
-    }
-    return true;
-}
-
 } // namespace
 
 bool BalanceSheet::parseAssetLine(const std::string &line, std::string &outId,
@@ -158,7 +136,7 @@ bool BalanceSheet::parseAssetLine(const std::string &line, std::string &outId,
     if (f.size() != 7) return false;
     if (f[0] != "A") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     const std::string &label = f[2];
     if (!validLabel(label)) return false;
     AssetCategory category;
@@ -224,7 +202,7 @@ bool BalanceSheet::parseManualLine(const std::string &line, std::string &outId,
     if (f.size() != 8) return false;
     if (f[0] != "T") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     int y, m, d, h, mi, sec;
     if (!SheetSerde::parseTimestamp(f[2], y, m, d, h, mi, sec)) return false;
     ManualType type;
@@ -275,7 +253,7 @@ bool BalanceSheet::parseOverrideLine(const std::string &line, std::string &outId
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 4 || f[0] != "CM") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     if (!validLabel(f[2]) || Spending::merchantKey(f[2]).empty()) return false;
     SpendCategory category;
     if (!spendCategoryFromToken(f[3], category)) return false;
@@ -290,7 +268,7 @@ bool BalanceSheet::parseBudgetLine(const std::string &line, std::string &outId, 
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 4 || f[0] != "BG") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     SpendCategory category;
     if (!spendCategoryFromToken(f[2], category)) return false;
     double limit = 0.0;
@@ -305,7 +283,7 @@ bool BalanceSheet::parseBudgetLine(const std::string &line, std::string &outId, 
 bool BalanceSheet::parseBudgetLatchLine(const std::string &line, std::string &outKey, int &outLevel) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 4 || f[0] != "BX") return false;
-    if (!validId(f[1])) return false;
+    if (!IdUtil::isValidId(f[1])) return false;
     int y, m;
     if (!Spending::parseMonth(f[2], y, m)) return false;
     if (f[3] != "80" && f[3] != "100") return false;
@@ -323,7 +301,7 @@ bool BalanceSheet::parseAliasLine(const std::string &line, std::string &outId, M
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 4 || f[0] != "MA") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     if (!validLabel(f[2]) || !validLabel(f[3])) return false;
     const std::string from = Spending::merchantKey(f[2]);
     const std::string to = Spending::merchantKey(f[3]);
@@ -337,7 +315,7 @@ bool BalanceSheet::parseAliasLine(const std::string &line, std::string &outId, M
 
 bool BalanceSheet::aliasOfOneKey(const std::string &line) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
-    if (f.size() != 4 || f[0] != "MA" || !validId(f[1]) || !validLabel(f[2]) || !validLabel(f[3])) return false;
+    if (f.size() != 4 || f[0] != "MA" || !IdUtil::isValidId(f[1]) || !validLabel(f[2]) || !validLabel(f[3])) return false;
     const std::string key = Spending::merchantKey(f[2]);
     return !key.empty() && key == Spending::merchantKey(f[3]);
 }
@@ -383,7 +361,7 @@ bool BalanceSheet::parseWatchLine(const std::string &line, std::string &outId, W
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 4 || f[0] != "W") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     if (!validTicker(f[2])) return false;
     int y, m, d;
     if (!SheetSerde::parseDate(f[3], y, m, d)) return false;
@@ -398,17 +376,10 @@ bool BalanceSheet::parseDeemedLine(const std::string &line, std::string &outId, 
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 5 || f[0] != "DD") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     int year = 0;
-    try {
-        size_t used = 0;
-        year = std::stoi(f[2], &used);
-        if (used != f[2].size()) return false;
-    } catch (const std::exception &) {
-        return false;
-    }
-    if (year < 1900 || year > 2100) return false;
-    if (!validIsin(f[3])) return false;
+    if (!SheetSerde::parseIntIn(f[2], 1900, 2100, year)) return false;
+    if (!IdUtil::isIsin(f[3])) return false;
     double eur = 0.0;
     if (!SheetSerde::parseDecimal(f[4], eur) || eur < 0.0) return false;
     out = DeemedDistribution();
@@ -423,16 +394,9 @@ bool BalanceSheet::parseForeignTaxLine(const std::string &line, std::string &out
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 4 || f[0] != "QW") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     int year = 0;
-    try {
-        size_t used = 0;
-        year = std::stoi(f[2], &used);
-        if (used != f[2].size()) return false;
-    } catch (const std::exception &) {
-        return false;
-    }
-    if (year < 1900 || year > 2100) return false;
+    if (!SheetSerde::parseIntIn(f[2], 1900, 2100, year)) return false;
     double eur = 0.0;
     if (!SheetSerde::parseDecimal(f[3], eur) || eur < 0.0) return false;
     out = ForeignTax();
@@ -446,7 +410,7 @@ bool BalanceSheet::parseTaxPriceLine(const std::string &line, std::string &outId
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 6 || f[0] != "TP") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     if (f[2] != "PX" && f[2] != "FX") return false;
     if (!validTicker(f[3])) return false;
     int y, m, d;
@@ -471,7 +435,7 @@ bool BalanceSheet::parseReceivedLine(const std::string &line, std::string &outId
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 8 || f[0] != "GI") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     if (!validTicker(f[2])) return false;
     // "YYYY-MM-DD HH:MM"
     int y, m, d;
@@ -514,16 +478,9 @@ bool BalanceSheet::parseTaxOptionLine(const std::string &line, std::string &outI
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 3 || f[0] != "TO") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     int year = 0;
-    try {
-        size_t used = 0;
-        year = std::stoi(f[2], &used);
-        if (used != f[2].size()) return false;
-    } catch (const std::exception &) {
-        return false;
-    }
-    if (year < 1900 || year > 2100) return false;
+    if (!SheetSerde::parseIntIn(f[2], 1900, 2100, year)) return false;
     out = TaxOption();
     out.id = outId;
     out.year = year;
@@ -534,9 +491,8 @@ bool BalanceSheet::parseFundSplitLine(const std::string &line, std::string &outI
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 5 || f[0] != "FS") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
-    static const std::regex isin("^[A-Z]{2}[A-Z0-9]{9}[0-9]$");
-    if (!std::regex_match(f[2], isin)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
+    if (!IdUtil::isIsin(f[2])) return false;
     if (f[3] != "COUNTRY" && f[3] != "REGION" && f[3] != "SECTOR") return false;
     FundSplit s;
     s.id = outId;
@@ -643,7 +599,7 @@ bool BalanceSheet::parseGoalLine(const std::string &line, std::string &outId,
     if (f.size() != 6) return false;
     if (f[0] != "G") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     const std::string &label = f[2];
     if (!validLabel(label)) return false;
     double target = 0.0;
@@ -670,7 +626,7 @@ bool BalanceSheet::parseAlertLine(const std::string &line, std::string &outId,
     if (f.size() != 7) return false;
     if (f[0] != "AL") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     const std::string &symbol = f[2];
     if (symbol.empty() || symbol.size() > kMaxSymbolLength) return false;
     for (char c: symbol) {
@@ -715,7 +671,7 @@ bool BalanceSheet::parseGoalLatchLine(const std::string &line, std::string &outG
     if (f.size() != 4) return false;
     if (f[0] != "GA") return false;
     outGoalId = f[1];
-    if (!validId(outGoalId)) return false;
+    if (!IdUtil::isValidId(outGoalId)) return false;
     if (f[2] != "1") return false;
     int y, m, d, h, mi, s;
     if (!SheetSerde::parseTimestamp(f[3], y, m, d, h, mi, s)) return false;
@@ -731,7 +687,7 @@ bool BalanceSheet::parseLiabilityLine(const std::string &line, std::string &outI
     const bool hasBalTrailer = f.size() == 10;
     if (f[0] != "L") return false;
     outId = f[1];
-    if (!validId(outId)) return false;
+    if (!IdUtil::isValidId(outId)) return false;
     const std::string &label = f[2];
     if (!validLabel(label)) return false;
 

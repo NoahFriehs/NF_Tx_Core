@@ -12,6 +12,7 @@
 #include "Spending.h"
 #include "TransactionManager.h"
 #include "TransactionParser.h"
+#include "RowSource.h"
 
 //! One core: the live TransactionManager plus the user-owned sheet.
 //! The app runs exactly one per process - the C surface (JNI, the
@@ -227,7 +228,7 @@ public:
     static BaseTransaction manualRow(const ManualTx &t);
 
     //! The transaction-hash prefix that tags a manual row.
-    static constexpr const char *kManualHashPrefix = "manual:";
+    static constexpr const char *kManualHashPrefix = RowHash::kManual;
 
     //! The sheet state (read path of the save plumbing + the tests).
     const BalanceSheet &getSheet() {

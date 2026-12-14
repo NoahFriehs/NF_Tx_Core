@@ -819,18 +819,17 @@ double TransactionManager::getTotalBonus() const {
     return walletsBalance.nativeBonusBalance;
 }
 
+const WalletBalance *TransactionManager::findBalance(int walletId, const char *caller) const {
+    for (const auto *map: {&walletBalanceMap, &cardWalletBalanceMap})
+        for (const auto &item: *map)
+            if (item.second.walletId == walletId) return &item.second;
+    FileLog::w(caller, "No wallet found for id: " + std::to_string(walletId));
+    return nullptr;
+}
+
 double TransactionManager::getValueOfAssets(int walletId) {
-    for (const auto &item: walletBalanceMap) {
-        if (item.second.walletId == walletId)
-            return item.second.nativeBalance;
-    }
-    for (const auto &item: cardWalletBalanceMap) {
-        if (item.second.walletId == walletId)
-            return item.second.nativeBalance;
-    }
-    FileLog::w("TransactionsManager:getValueOfAssets",
-               "No wallet found for id: " + std::to_string(walletId));
-    return 0.0;
+    const WalletBalance *b = findBalance(walletId, "TransactionsManager:getValueOfAssets");
+    return b != nullptr ? static_cast<double>(b->nativeBalance) : 0.0;
 }
 
 const std::map<std::string, Wallet> & TransactionManager::getWallets() {
@@ -842,31 +841,13 @@ const std::map<std::string, Wallet> & TransactionManager::getOutWallets() {
 }
 
 double TransactionManager::getTotalBonus(int walletId) {
-    for (const auto &item: walletBalanceMap) {
-        if (item.second.walletId == walletId)
-            return item.second.nativeBonusBalance;
-    }
-    for (const auto &item: cardWalletBalanceMap) {
-        if (item.second.walletId == walletId)
-            return item.second.nativeBonusBalance;
-    }
-    FileLog::w("TransactionsManager:getTotalBonus",
-               "No wallet found for id: " + std::to_string(walletId));
-    return 0.0;
+    const WalletBalance *b = findBalance(walletId, "TransactionsManager:getTotalBonus");
+    return b != nullptr ? static_cast<double>(b->nativeBonusBalance) : 0.0;
 }
 
 double TransactionManager::getMoneySpent(int walletId) {
-    for (const auto &item: walletBalanceMap) {
-        if (item.second.walletId == walletId)
-            return item.second.moneySpent;
-    }
-    for (const auto &item: cardWalletBalanceMap) {
-        if (item.second.walletId == walletId)
-            return item.second.moneySpent;
-    }
-    FileLog::w("TransactionsManager:getMoneySpent",
-               "No wallet found for id: " + std::to_string(walletId));
-    return 0.0;
+    const WalletBalance *b = findBalance(walletId, "TransactionsManager:getMoneySpent");
+    return b != nullptr ? static_cast<double>(b->moneySpent) : 0.0;
 }
 
 void TransactionManager::setTransactions(std::vector<BaseTransaction> &transactions_, Mode mode) {
@@ -928,7 +909,7 @@ TransactionManager::AppendKey TransactionManager::appendKeyOf(const BaseTransact
     // rows (older imports did not): the key reads the text without it, so
     // both match.
     const std::string &hash = tx.getTransactionHash();
-    if (hash.rfind("mp:", 0) == 0 || hash.rfind("mpd:", 0) == 0) k.description = withoutTrailingIsin(k.description);
+    if (RowHash::isMapped(hash)) k.description = withoutTrailingIsin(k.description);
     const long double amount = tx.getAmount();
     k.amount = (amount != amount) ? 0.0L : amount;   // NaN guard: total ordering
     if (exportPrecision) {
@@ -1019,7 +1000,7 @@ namespace {
 // currency code when the row was in another fiat).
 bool isBlockPitRow(const BaseTransaction &tx) {
     return tx.getNotes().find("Source: ") != std::string::npos &&
-           tx.getTransactionHash().rfind("manual:", 0) != 0;
+           !RowHash::isManual(tx.getTransactionHash());
 }
 
 struct Leg {

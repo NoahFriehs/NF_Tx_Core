@@ -1,10 +1,11 @@
 #include "ExportCsv.h"
-#include "BalanceSheet.h"
+#include "SheetSerde.h"
 #include "DataHolder.h"
 #include "Transaction/BaseTransaction.h"
 #include "Structs.h"
 #include "TransactionManager.h"
 #include "Wallet/Wallet.h"
+#include "RowSource.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -154,7 +155,7 @@ std::string tailColumns(const TransactionData &d) {
 }
 
 bool isManual(const BaseTransaction &tx) {
-    return tx.getTransactionHash().rfind(DataHolder::kManualHashPrefix, 0) == 0;
+    return RowHash::isManual(tx.getTransactionHash());
 }
 
 //! How closely a wallet copy matches the bucket row of its id: 2 = the

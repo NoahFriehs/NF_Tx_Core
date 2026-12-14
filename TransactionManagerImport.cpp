@@ -566,7 +566,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         std::map<AppendKey, size_t> index;
         for (size_t i = 0; i < bucket.size(); ++i) {
             const std::string &h = bucket[i].getTransactionHash();
-            if (h.rfind("mp:", 0) == 0 || h.rfind("mpd:", 0) == 0) index.emplace(appendKeyOf(bucket[i], restoredBase_), i);
+            if (RowHash::isMapped(h)) index.emplace(appendKeyOf(bucket[i], restoredBase_), i);
         }
         return index;
     };
@@ -630,7 +630,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         const std::string token = MappedCsv::kindToken(row.kind);
         // The kind token rides the hash: later passes (tax, income) read
         // the row's kind without the profile.
-        const std::string tag = profile.domestic ? "mpd:" : "mp:";
+        const std::string tag = profile.domestic ? RowHash::kMappedDomestic : RowHash::kMapped;
         const std::string hash = tag + profile.id + ":" + token + (row.id.empty() ? "" : ":" + row.id);
         const std::string kindText = profile.name + " " + (row.word.empty() ? token : row.word);
         const bool earning = row.kind == Kind::Dividend || row.kind == Kind::Interest || row.kind == Kind::Tax;

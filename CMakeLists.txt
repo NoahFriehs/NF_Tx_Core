@@ -40,6 +40,8 @@ set(NF_TX_CORE_SOURCES
         TransactionParser.cpp
         Util/Util.cpp
         Util/CharUtil.cpp
+        Util/Date.cpp
+        Util/Text.cpp
         Wallet/Wallet.cpp)
 
 # Internal static library (linked by the shared lib and the unit tests)

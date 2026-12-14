@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <set>
 #include "Util/Util.h"
+#include "Util/Text.h"
+#include "Util/Ids.h"
 
 namespace MappedCsv {
 
@@ -20,16 +22,6 @@ const std::vector<std::pair<Kind, const char *>> kKindTokens = {
         {Kind::Card, "CARD"}, {Kind::Reward, "REWARD"}, {Kind::TransferIn, "TRANSFER_IN"},
         {Kind::TransferOut, "TRANSFER_OUT"}, {Kind::Ignore, "IGNORE"}};
 
-std::string lower(std::string s) {
-    for (char &c: s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
-std::string upper(std::string s) {
-    for (char &c: s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    return s;
-}
-
 std::string trim(const std::string &s);
 
 // A cell that becomes a wallet name: every core line splits on ';' and a
@@ -42,19 +34,13 @@ std::string nameOf(const std::string &cell) {
 }
 
 // An asset or currency cell as a code.
-std::string codeOf(const std::string &cell) { return upper(nameOf(cell)); }
+std::string codeOf(const std::string &cell) { return TextUtil::upper(nameOf(cell)); }
 
 std::string trim(const std::string &s) {
     size_t a = 0, b = s.size();
     while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
     while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
     return s.substr(a, b - a);
-}
-
-bool validId(const std::string &id) {
-    if (id.empty() || id.size() > 64) return false;
-    return std::all_of(id.begin(), id.end(),
-                       [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-'; });
 }
 
 // The cash direction a kind books when the file holds magnitudes.
@@ -259,7 +245,7 @@ std::string decode(const std::string &s) {
 std::string normalizeHeaderCell(const std::string &s) {
     std::string out = stripBom(trim(s));
     out.erase(std::remove(out.begin(), out.end(), '"'), out.end());
-    return lower(trim(out));
+    return TextUtil::lower(trim(out));
 }
 
 std::string toLine(const Profile &p) {
@@ -300,7 +286,7 @@ bool fromLine(const std::string &line, Profile &out) {
         start = sep + 1;
     }
     f.push_back(line.substr(start));
-    if (f[0] != "MP" || !validId(f[1])) return false;
+    if (f[0] != "MP" || !IdUtil::isValidId(f[1])) return false;
     // A raw ';' or '|' inside a value would have been encoded.
     if (f[3].find(';') != std::string::npos) return false;
     Profile p;
@@ -356,7 +342,7 @@ bool fromLine(const std::string &line, Profile &out) {
             else if (value == "bykind") p.sign = Sign::ByKind;
             else return false;
         } else if (key == "cu") {
-            const std::string cu = upper(trim(value));
+            const std::string cu = TextUtil::upper(trim(value));
             if (cu.empty() || cu.size() > 10) return false;
             p.currency = cu;
         } else if (key == "t") {
@@ -548,7 +534,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
     }
     // Exact kind words first, then the longest contained word.
     std::vector<std::pair<std::string, Kind>> rules;
-    for (const auto &[word, kind]: profile.kinds) rules.emplace_back(lower(trim(word)), kind);
+    for (const auto &[word, kind]: profile.kinds) rules.emplace_back(TextUtil::lower(trim(word)), kind);
     std::sort(rules.begin(), rules.end(),
               [](const auto &a, const auto &b) { return a.first.size() > b.first.size(); });
 
@@ -578,7 +564,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         row.word = cell("kind");
         row.kind = profile.defaultKind;
         if (!row.word.empty()) {
-            const std::string w = lower(row.word);
+            const std::string w = TextUtil::lower(row.word);
             bool matched = false;
             for (const auto &[word, kind]: rules) {
                 if (w == word) {
@@ -643,7 +629,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         if (profile.target == Target::Crypto) {
             row.asset = codeOf(cell("asset"));
         } else if (profile.target == Target::Securities) {
-            const std::string isin = upper(cell("isin"));
+            const std::string isin = TextUtil::upper(cell("isin"));
             row.asset = validIsin(isin) ? isin : codeOf(cell("asset"));
             if (row.asset.empty()) row.asset = nameOf(row.name);
         }

@@ -425,7 +425,7 @@ static SpendRow spendRow(const std::string &merchant, int y, int m, int d, doubl
     r.key = Spending::merchantKey(merchant);
     r.year = y;
     r.month = m;
-    r.epochDay = Spending::epochDay(y, m, d);
+    r.epochDay = DateUtil::epochDay(y, m, d);
     r.eur = eur;
     return r;
 }
@@ -536,9 +536,9 @@ void testSpending() {
     CHECK(spendCategoryFromToken("DINING", parsed) && parsed == SpendCategory::Dining);
     CHECK(!spendCategoryFromToken("dining", parsed));
     int y, m, d;
-    Spending::civilFromEpochDay(Spending::epochDay(2024, 2, 29), y, m, d);
+    DateUtil::civilFromEpochDay(DateUtil::epochDay(2024, 2, 29), y, m, d);
     CHECK(y == 2024 && m == 2 && d == 29);
-    CHECK(Spending::epochDay(1970, 1, 1) == 0);
+    CHECK(DateUtil::epochDay(1970, 1, 1) == 0);
 
     SECTION("spending: per category from the card fixtures (both sign conventions)");
     CHECK(initWithData(loadFixture("curve_card.csv"), static_cast<int>(Mode::CurveCard), "tests.log", 0));
@@ -647,21 +647,21 @@ void testSpending() {
         rows.push_back(spendRow("PAYPAL *SPOTIFY 1111111", 2026, 3, 15, 10.99));
         rows.push_back(spendRow("PAYPAL *SPOTIFY 2222222", 2026, 4, 15, 10.99));
         rows.push_back(spendRow("PAYPAL *SPOTIFY 3333333", 2026, 5, 15, 10.99));
-        const long long today = Spending::epochDay(2026, 5, 25);
+        const long long today = DateUtil::epochDay(2026, 5, 25);
         const auto rec = Spending::recurring(rows, {}, today);
         // Judged where the data ends: half a year later the same rows still
         // show their subscriptions (the export simply stops in May).
-        CHECK(Spending::recurring(rows, {}, Spending::epochDay(2026, 11, 30)).size() == 4);
+        CHECK(Spending::recurring(rows, {}, DateUtil::epochDay(2026, 11, 30)).size() == 4);
 
         // A delivery every ~6 weeks with changing baskets (the yfood shape,
         // 11 payments): a DAYS rhythm with a variable amount.
         std::vector<SpendRow> orders;
-        long long day = Spending::epochDay(2025, 1, 10);
+        long long day = DateUtil::epochDay(2025, 1, 10);
         const int gapsDays[] = {41, 43, 42, 40, 44, 42, 41, 43, 42, 42};
         const double amounts[] = {59.9, 72.5, 59.9, 88.0, 64.2, 59.9, 99.0, 59.9, 92.3, 61.0, 70.4};
         for (int i = 0; i < 11; ++i) {
             int y, m, dd;
-            Spending::civilFromEpochDay(day, y, m, dd);
+            DateUtil::civilFromEpochDay(day, y, m, dd);
             orders.push_back(spendRow("yfood.eu", y, m, dd, amounts[i]));
             if (i < 10) day += gapsDays[i];
         }
@@ -687,19 +687,19 @@ void testSpending() {
         std::vector<SpendRow> holed;
         for (int month = 1; month <= 4; ++month) holed.push_back(spendRow("Gym", 2025, month, 3, 30.0));
         for (int month = 9; month <= 12; ++month) holed.push_back(spendRow("Gym", 2025, month, 3, 30.0));
-        const auto restarted = Spending::recurring(holed, {}, Spending::epochDay(2025, 12, 20));
+        const auto restarted = Spending::recurring(holed, {}, DateUtil::epochDay(2025, 12, 20));
         CHECK(restarted.size() == 1 && restarted[0].find(";MONTHLY;2025-12-03;2026-01-03;4;") != std::string::npos);
         // One payment since the pause is no run yet.
         holed.resize(5);
-        CHECK(Spending::recurring(holed, {}, Spending::epochDay(2025, 9, 20)).empty());
+        CHECK(Spending::recurring(holed, {}, DateUtil::epochDay(2025, 9, 20)).empty());
         // A 6-week delivery paused for 563 days, then back with one skip:
         // recurring on the run since the pause.
         std::vector<SpendRow> paused;
-        long long shipped = Spending::epochDay(2023, 3, 1);
+        long long shipped = DateUtil::epochDay(2023, 3, 1);
         const int pausedGaps[] = {42, 42, 42, 43, 42, 42, 563, 42, 84, 42};
         for (int i = 0; i <= 10; ++i) {
             int y, m, dd;
-            Spending::civilFromEpochDay(shipped, y, m, dd);
+            DateUtil::civilFromEpochDay(shipped, y, m, dd);
             paused.push_back(spendRow("YFOOD.EU", y, m, dd, i % 2 ? 31.44 : 47.58));
             if (i < 10) shipped += pausedGaps[i];
         }
@@ -709,11 +709,11 @@ void testSpending() {
         // A delivery app ordered from every few days, quiet for 83 days, then
         // used steadily: recurring on the run since that pause.
         std::vector<SpendRow> takeaway;
-        long long ordered = Spending::epochDay(2025, 1, 2);
+        long long ordered = DateUtil::epochDay(2025, 1, 2);
         const int orderGaps[] = {2, 5, 7, 3, 11, 4, 6, 2, 9, 3, 5, 8, 1, 6, 83, 37, 19, 14};
         for (int i = 0; i <= 18; ++i) {
             int y, m, dd;
-            Spending::civilFromEpochDay(ordered, y, m, dd);
+            DateUtil::civilFromEpochDay(ordered, y, m, dd);
             takeaway.push_back(spendRow("Takeaway App", y, m, dd, 20.0));
             if (i < 18) ordered += orderGaps[i];
         }
@@ -723,10 +723,10 @@ void testSpending() {
         // One skipped month charged two days late (62 days, over twice the
         // 30-day rhythm) is still monthly.
         std::vector<SpendRow> skipped;
-        long long charged = Spending::epochDay(2025, 1, 3);
+        long long charged = DateUtil::epochDay(2025, 1, 3);
         for (int i = 0; i < 12; ++i) {
             int y, m, dd;
-            Spending::civilFromEpochDay(charged, y, m, dd);
+            DateUtil::civilFromEpochDay(charged, y, m, dd);
             skipped.push_back(spendRow("Stream", y, m, dd, 13.0));
             charged += i == 6 ? 62 : 30;
         }
@@ -735,10 +735,10 @@ void testSpending() {
         // 20 monthly payments with three odd gaps: one per four payments is
         // tolerated however long the series.
         std::vector<SpendRow> odd;
-        long long at = Spending::epochDay(2024, 1, 5);
+        long long at = DateUtil::epochDay(2024, 1, 5);
         for (int i = 0; i < 20; ++i) {
             int y, m, dd;
-            Spending::civilFromEpochDay(at, y, m, dd);
+            DateUtil::civilFromEpochDay(at, y, m, dd);
             odd.push_back(spendRow("Shop", y, m, dd, 20.0));
             at += (i == 3 || i == 9 || i == 15) ? 45 : 30;
         }
@@ -746,18 +746,18 @@ void testSpending() {
         // A ~6-week buy that has been skipped and postponed (98 days) stays
         // active while the wait is within that gap, not only two rhythms.
         std::vector<SpendRow> slipping;
-        long long bought = Spending::epochDay(2025, 1, 5);
+        long long bought = DateUtil::epochDay(2025, 1, 5);
         const int slips[] = {42, 42, 49, 42, 98, 42, 56, 42, 42};
         for (int i = 0; i <= 9; ++i) {
             int y, m, dd;
-            Spending::civilFromEpochDay(bought, y, m, dd);
+            DateUtil::civilFromEpochDay(bought, y, m, dd);
             slipping.push_back(spendRow("Shake Box", y, m, dd, 64.0));
             if (i < 9) bought += slips[i];
         }
         const auto waitAt = [&](long long days) {
             auto withEnd = slipping;
             int y, m, dd;
-            Spending::civilFromEpochDay(bought + days, y, m, dd);
+            DateUtil::civilFromEpochDay(bought + days, y, m, dd);
             withEnd.push_back(spendRow("Bakery", y, m, dd, 3.0));
             return Spending::recurring(withEnd, {}, bought + days).size();
         };
