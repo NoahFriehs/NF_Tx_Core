@@ -318,7 +318,7 @@ JNIEXPORT jlong JNICALL
 Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_getDuplicateSkips(JNIEnv *, jobject) {
     try {
         return static_cast<jlong>(
-                DataHolder::GetInstance().GetTransactionManager()->getDuplicateSkips());
+                DataHolder::getInstance().getTransactionManager()->getDuplicateSkips());
     } catch (const std::exception &e) {
         FileLog::e("library", "JNI getDuplicateSkips failed: " + std::string(e.what()));
         return 0;
@@ -333,7 +333,7 @@ JNIEXPORT jint JNICALL
 Java_at_msd_friehs_1bicha_cdcsvparser_core_CoreService_getFailedLines(JNIEnv *, jobject) {
     try {
         return static_cast<jint>(
-                DataHolder::GetInstance().GetTransactionManager()->getFailedLines());
+                DataHolder::getInstance().getTransactionManager()->getFailedLines());
     } catch (const std::exception &e) {
         FileLog::e("library", "JNI getFailedLines failed: " + std::string(e.what()));
         return -1;

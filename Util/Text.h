@@ -2,6 +2,7 @@
 #define NF_TX_CORE_TEXT_H
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace TextUtil {
@@ -13,7 +14,7 @@ std::string upper(std::string s);
 //! Every field between [sep]s, empty ones included ("a;;b;" -> a, "", b,
 //! ""; "" -> one empty field). No escapes: the sheet's ';;' escape is
 //! SheetSerde::splitLine.
-std::vector<std::string> splitRaw(const std::string &s, char sep);
+std::vector<std::string> splitRaw(std::string_view s, char sep);
 
 //! The no-break spaces PDF text extractors write (U+00A0, U+202F,
 //! U+2009) as plain spaces.

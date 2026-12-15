@@ -5,4 +5,4 @@
 bool FileLog::logIsEnabled = true;
 bool FileLog::isInitialized = false;
 std::string FileLog::LOG_FILENAME = "CDCsvParser.log";
-int FileLog::maxLogLevel = FileLog::LOG_VERBOSE;
+int FileLog::maxLogLevel = FileLog::kVerbose;

@@ -4,6 +4,7 @@
 
 
 #include <string>
+#include <string_view>
 #include <ctime>
 #include "../Enums.h"
 #include "../Structs.h"
@@ -154,6 +155,10 @@ public:
     //! Return the transaction id counter
     static int getTxIdCounter();
 
+    //! A fresh process's counter (0), past the forward-only guard of
+    //! setTxIdCounter: the tests emulate a process start with it.
+    static void resetTxIdCounterForTests();
+
     //! Fill the transaction from the transaction data
     void setTransactionData(const TransactionStruct &txStruct);
 
@@ -187,7 +192,7 @@ private:
 
 public:
     //! Check if a currency string represents a fiat currency
-    static bool isFiatCurrency(const std::string &currency);
+    static bool isFiatCurrency(std::string_view currency);
 
 
 };

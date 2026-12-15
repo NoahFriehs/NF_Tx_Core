@@ -3,7 +3,7 @@
 #include "test_util.h"
 
 void testBalanceSheet() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("serde: escape round trip, upsert, delete, validation");
     {
         BalanceSheet sheet;
@@ -346,10 +346,10 @@ void testBalanceSheet() {
         std::filesystem::remove_all(saveDir);
         std::filesystem::create_directories(saveDir);
 
-        DataHolder &dh = DataHolder::GetInstance();
+        DataHolder &dh = DataHolder::getInstance();
 
         // A restore-style cold start: a fresh manager, init finds no store.
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         CHECK(!init("tests.log", std::string()));
         CHECK(!dh.isInitialized());
 
@@ -366,7 +366,7 @@ void testBalanceSheet() {
         // The Firebase-restore shape: a NEW manager (the init of the next
         // incarnation) + clearAll + the set*Data sequence. The sheet lives
         // in the holder, so every step of it leaves the entry in place.
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         clearAll();
         CHECK(getActiveModes() == 0);
         setWalletData({walletDataXml(1, "BTC", 2.5)});
@@ -405,7 +405,7 @@ void testBalanceSheet() {
         // Next cold start: a fresh manager loads the store (leg 1) - the
         // import state resets to the saved rows, the sheet comes back
         // from the v5 section.
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         dh.loadData(saveDir);
         CHECK(getActiveModes() == 1);   // the restored import state
         auto lines = sheetList("L");
@@ -415,7 +415,7 @@ void testBalanceSheet() {
 
         // Edit the entry (upsert) - the core auto-saves to the loaded dir.
         CHECK(sheetSet("L;loan-1;Mortgage (renovated);160000;3.575;2019-02-01;2049-02-01;950.00"));
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         dh.loadData(saveDir);
         CHECK(sheetList("L")[0].find(";Mortgage (renovated);") != std::string::npos);
 
@@ -423,7 +423,7 @@ void testBalanceSheet() {
         CHECK(sheetDelete("Lloan-1"));
         CHECK(sheetList("L").empty());
         CHECK(!sheetDelete("Lloan-1"));   // already gone
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         dh.loadData(saveDir);
         CHECK(sheetList("L").empty());
         CHECK(dh.getSheet().getLiabilities().empty());
@@ -441,12 +441,12 @@ void testBalanceSheet() {
         CHECK(sheetList("T").empty());
         CHECK(getTransactionsAsStrings().empty());
         CHECK(save(saveDir));
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         dh.loadData(saveDir);
         CHECK(sheetList("L").empty());
 
         // A never-ready manager again.
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         CHECK(!dh.isInitialized());
 
         // The snapshot on that cold core: empty sheet, no priced wallets
@@ -807,7 +807,7 @@ void testNetWorthSnapshot() {
 // the serde round trip, and the C surface with the auto-save latch
 // surviving an incarnation.
 void testAlerts() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("alerts: serde (the AL line) + the GA latch line");
     {
         BalanceSheet sheet;
@@ -1116,7 +1116,7 @@ void testAlerts() {
         std::filesystem::remove_all(saveDir);
         std::filesystem::create_directories(saveDir);
 
-        DataHolder &dh = DataHolder::GetInstance();
+        DataHolder &dh = DataHolder::getInstance();
         std::vector<std::string> data{
                 CDC_HEADER,
                 cdcLine("2026-03-01 09:00:00", "BTC", "1", "100", "crypto_purchase", "buy"),
@@ -1146,7 +1146,7 @@ void testAlerts() {
         // The latch flipped: the core's own auto-save persisted it. A
         // fresh incarnation (the next app process's restore) sees the
         // fired state and does NOT re-fire at the same price.
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         dh.loadData(saveDir);
         CHECK(sheetList("AL").size() == 1);
         CHECK(sheetList("AL")[0].rfind("AL;c1;BTC;ABOVE;500;1;", 0) == 0);

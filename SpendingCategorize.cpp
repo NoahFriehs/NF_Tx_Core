@@ -2,6 +2,7 @@
 
 #include "Spending.h"
 #include <cctype>
+#include <string_view>
 #include "Util/Text.h"
 
 namespace {
@@ -141,9 +142,9 @@ bool isWordChar(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80;
 }
 
-bool containsKeyword(const std::string &key, const std::string &word, bool wholeWord) {
-    if (word.size() > 3 && !wholeWord) return key.find(word) != std::string::npos;
-    for (size_t pos = key.find(word); pos != std::string::npos; pos = key.find(word, pos + 1)) {
+bool containsKeyword(std::string_view key, std::string_view word, bool wholeWord) {
+    if (word.size() > 3 && !wholeWord) return key.find(word) != std::string_view::npos;
+    for (size_t pos = key.find(word); pos != std::string_view::npos; pos = key.find(word, pos + 1)) {
         const bool startOk = pos == 0 || !isWordChar(key[pos - 1]);
         const size_t end = pos + word.size();
         const bool endOk = end == key.size() || !isWordChar(key[end]);

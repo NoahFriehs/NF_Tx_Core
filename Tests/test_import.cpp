@@ -722,13 +722,13 @@ void testBlockPitFixture() {
 // the only reset (every container empty, both active-mode flags down,
 // hence getActiveModes()==0), that a set*Data sequence AFTER clearAll is
 // a REPLACE (no residue from the cleared state), and the load-bearing
-// order: clearAll() goes through DataHolder::GetTransactionManager(),
+// order: clearAll() goes through DataHolder::getTransactionManager(),
 // which throws without a TM, so it is only safe AFTER init() has created
 // the TM (a reversed order would carry the exception across the C
 // boundary = terminate). It starts from a cold (never initialized)
 // DataHolder.
 void testImportStateSemantics() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("import state: init/clearAll/set*Data contract on the C surface");
 
     // Cold core: init creates the TM even when there is no saved data to
@@ -825,7 +825,7 @@ void testImportStateSemantics() {
 // The cloud restore's set*Data state (wallet balances, rows outside the
 // wallets) is saved as the next start's state: a load gives it back whole.
 void testRestoredStateSurvivesLoad() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("import state: a set*Data restore survives save + load");
     const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_restore_load").string() + "/";
     std::filesystem::remove_all(dir);
@@ -842,14 +842,14 @@ void testRestoredStateSurvivesLoad() {
     const auto cardTxs = getCardTransactionsAsStrings();
     CHECK(save(dir));
 
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     CHECK(init("tests.log", dir));
     calculateBalances();
     CHECK(getActiveModes() == 3);
     CHECK(getWalletsAsStrings() == wallets);
     CHECK(getTransactionsAsStrings() == txs);
     CHECK(getCardTransactionsAsStrings() == cardTxs);
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
 }
 
 // The dlsym surface — the C API the CLI tester loads via dlopen. Pins the
@@ -860,7 +860,7 @@ void testRestoredStateSurvivesLoad() {
 // undefined plain symbol — the same failure the tester's plain-name dlsym
 // would hit at runtime.
 void testDlsymSurfaceLinkage() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("dlsym surface: series accessors export plain C names");
     using DailyFn = std::vector<std::string> (*)();
     using SubDailyFn = std::vector<std::string> (*)(int, long long);
@@ -942,11 +942,11 @@ static void checkWalletMapsEqual(const std::map<std::string, Wallet> &live,
 //! The live (DataHolder) manager's append counters - the JNI-level view
 //! of what the Kotlin side accumulates along the sequence.
 static size_t duplicateSkipsNow() {
-    return DataHolder::GetInstance().GetTransactionManager()->getDuplicateSkips();
+    return DataHolder::getInstance().getTransactionManager()->getDuplicateSkips();
 }
 
 static size_t failedLinesNow() {
-    return DataHolder::GetInstance().GetTransactionManager()->getFailedLines();
+    return DataHolder::getInstance().getTransactionManager()->getFailedLines();
 }
 
 static double referenceCardSpent() {
@@ -960,7 +960,7 @@ static double referenceCardSpent() {
 }
 
 void testMultiFileAppend() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("multi-file append: union, exact-tuple dedup, mixed modes, budget, 10k overlap");
     const std::string log = "tests.log";
     const int cdc = static_cast<int>(Mode::CDC);
@@ -976,7 +976,7 @@ void testMultiFileAppend() {
     {
         auto ref = buildReferenceUnion(APPEND_FILE_A, {&APPEND_FILE_B}, Mode::CDC);
         CHECK(ref->getTransactions().size() == 4);
-        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+        checkWalletMapsEqual(DataHolder::getInstance().getTransactionManager()->getWallets(),
                              ref->getWallets());
         CHECK_NEAR(getTotalMoneySpent(), ref->getTotalMoneySpent(), 1e-9);
         CHECK_NEAR(getTotalBonus(), ref->getTotalBonus(), 1e-9);
@@ -992,7 +992,7 @@ void testMultiFileAppend() {
     CHECK(getTransactionsAsStrings().size() == 4);
     {
         auto ref = buildReferenceUnion(APPEND_FILE_A, {&APPEND_FILE_B}, Mode::CDC);
-        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+        checkWalletMapsEqual(DataHolder::getInstance().getTransactionManager()->getWallets(),
                              ref->getWallets());
         CHECK_NEAR(getTotalMoneySpent(), ref->getTotalMoneySpent(), 1e-9);
     }
@@ -1024,7 +1024,7 @@ void testMultiFileAppend() {
     CHECK_NEAR(getTotalMoneySpentCard(), refCardSpent, 1e-9);
     {
         auto refA = buildTmFromCdcLines(APPEND_FILE_A);
-        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+        checkWalletMapsEqual(DataHolder::getInstance().getTransactionManager()->getWallets(),
                              refA->getWallets());
         CHECK_NEAR(getTotalMoneySpent(), refA->getTotalMoneySpent(), 1e-9);
     }
@@ -1042,7 +1042,7 @@ void testMultiFileAppend() {
     CHECK_NEAR(getTotalMoneySpentCard(), refCardSpent, 1e-9);
     {
         auto refA = buildTmFromCdcLines(APPEND_FILE_A);
-        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+        checkWalletMapsEqual(DataHolder::getInstance().getTransactionManager()->getWallets(),
                              refA->getWallets());
     }
 
@@ -1072,7 +1072,7 @@ void testMultiFileAppend() {
         CHECK(appendWithData(full10k, cdc, log, 0));
         CHECK(duplicateSkipsNow() == shared);
         CHECK(getTransactionsAsStrings().size() == 10000);
-        checkWalletMapsEqual(DataHolder::GetInstance().GetTransactionManager()->getWallets(),
+        checkWalletMapsEqual(DataHolder::getInstance().getTransactionManager()->getWallets(),
                              ref->getWallets());
         CHECK_NEAR(getTotalMoneySpent(), ref->getTotalMoneySpent(), 1e-6);
     }
@@ -1094,17 +1094,17 @@ void testMultiFileAppend() {
         parserB.parseFromCsv(Mode::CDC);
         CHECK(parserB.getTransactions().size() == 2);
         const long double spentBefore =
-                DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpent();
+                DataHolder::getInstance().getTransactionManager()->getTotalMoneySpent();
         ParseBudget::setMs(-1);   // expires before the build
-        CHECK(DataHolder::GetInstance().GetTransactionManager()
+        CHECK(DataHolder::getInstance().getTransactionManager()
                       ->appendTransactions(parserB.getTransactions(), Mode::CDC) == 0);
         ParseBudget::setMs(0);
         CHECK(ParseBudget::wasCut());
         CHECK(ParseBudget::unprocessedRows() == 2);
         CHECK(getTransactionsAsStrings().size() == 2);   // the bucket is untouched
-        CHECK_NEAR(DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpent(),
+        CHECK_NEAR(DataHolder::getInstance().getTransactionManager()->getTotalMoneySpent(),
                    spentBefore, 1e-12);
-        CHECK(DataHolder::GetInstance().GetTransactionManager()->isReady());
+        CHECK(DataHolder::getInstance().getTransactionManager()->isReady());
         CHECK(appendWithData(APPEND_FILE_B, cdc, log, 0));
         CHECK(duplicateSkipsNow() == 0);
         CHECK(getTransactionsAsStrings().size() == 4);
@@ -1116,7 +1116,7 @@ void testMultiFileAppend() {
 }
 
 void testInitWithoutRowsAndSaveStaging() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     const std::string log = "tests.log";
     const int cdc = static_cast<int>(Mode::CDC);
 

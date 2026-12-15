@@ -13,7 +13,7 @@
 namespace {
 // The core log's level for this process: every init re-applies it, so a
 // switch made once (the app's debug setting, the tester's --log-level) holds.
-int coreLogLevel = FileLog::LOG_DEBUG;
+int coreLogLevel = FileLog::kDebug;
 } // namespace
 
 bool init(const std::string &logFilePath, const std::string &loadDirPath) {
@@ -22,17 +22,17 @@ bool init(const std::string &logFilePath, const std::string &loadDirPath) {
 
     FileLog::i("library", "Initializing...");
 
-    if (DataHolder::GetInstance().isInitialized()) {
+    if (DataHolder::getInstance().isInitialized()) {
         FileLog::i("library", "Already initialized");
         return true;
     }
 
     auto transactionManager = std::make_unique<TransactionManager>();
 
-    DataHolder::GetInstance().SetTransactionManager(std::move(transactionManager));
-    if (!loadDirPath.empty() && DataHolder::GetInstance().checkSavedData(loadDirPath)) {
+    DataHolder::getInstance().setTransactionManager(std::move(transactionManager));
+    if (!loadDirPath.empty() && DataHolder::getInstance().checkSavedData(loadDirPath)) {
         FileLog::i("library", "Saved data found, loading...");
-        DataHolder::GetInstance().loadData(loadDirPath);
+        DataHolder::getInstance().loadData(loadDirPath);
         FileLog::i("library", "Done");
         return true;
     }
@@ -75,7 +75,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
     FileLog::i("library", "Data size: " + std::to_string(data.size()));
 
     // init DataHolder
-    DataHolder &dataHolder = DataHolder::GetInstance();
+    DataHolder &dataHolder = DataHolder::getInstance();
 
     if (mode == Mode::OwnExport) {
         // A full state, not transactions to book: the rows go straight
@@ -93,7 +93,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
             FileLog::e("library", "initWithData: the export restores nothing, keeping the current model");
             return false;
         }
-        dataHolder.SetTransactionManager(std::move(restoredManager));
+        dataHolder.setTransactionManager(std::move(restoredManager));
         dataHolder.restoreSheetSection(sheetSection);
         dataHolder.syncManual();
         return dataHolder.isInitialized();
@@ -108,7 +108,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
             FileLog::e("library", "initWithData: no readable rows for the mapping profile " + profile.id);
             return false;
         }
-        dataHolder.SetTransactionManager(std::move(mappedManager));
+        dataHolder.setTransactionManager(std::move(mappedManager));
         dataHolder.syncManual();
         return dataHolder.isInitialized();
     }
@@ -119,7 +119,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
             FileLog::e("library", "initWithData: no readable flatex trade confirmation");
             return false;
         }
-        dataHolder.SetTransactionManager(std::move(noteManager));
+        dataHolder.setTransactionManager(std::move(noteManager));
         dataHolder.syncManual();
         return dataHolder.isInitialized();
     }
@@ -131,7 +131,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
             FileLog::e("library", "initWithData: no readable Trade Republic statement rows");
             return false;
         }
-        dataHolder.SetTransactionManager(std::move(statementManager));
+        dataHolder.setTransactionManager(std::move(statementManager));
         dataHolder.syncManual();
         return dataHolder.isInitialized();
     }
@@ -175,7 +175,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
     end = timeSpan.end();
     FileLog::i("library", "Processing took " + std::to_string(end) + " milliseconds");
 
-    dataHolder.SetTransactionManager(std::move(transactionManager));
+    dataHolder.setTransactionManager(std::move(transactionManager));
     dataHolder.syncManual();
 
     // return true if successful
@@ -186,15 +186,15 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
                     const std::string &logFilePath, long long parseBudgetMs) {
 
     // The Kotlin side guarantees the init-then-append sequence on the
-    // single core thread. GetTransactionManager() would throw without an
+    // single core thread. getTransactionManager() would throw without an
     // initialized TM - a throw across this C boundary would terminate the
     // process, so check first and fail clean instead.
-    DataHolder &dataHolder = DataHolder::GetInstance();
+    DataHolder &dataHolder = DataHolder::getInstance();
     if (!dataHolder.isInitialized()) {
         FileLog::e("library", "appendWithData before init: nothing to append to");
         return false;
     }
-    TransactionManager *transactionManager = dataHolder.GetTransactionManager();
+    TransactionManager *transactionManager = dataHolder.getTransactionManager();
 
     FileLog::init(logFilePath, true, coreLogLevel);
 
@@ -284,13 +284,13 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
 }
 
 std::vector<std::string> getCurrencies() {
-    return DataHolder::GetInstance().GetTransactionManager()->getCurrencies();
+    return DataHolder::getInstance().getTransactionManager()->getCurrencies();
 }
 
 void setPrice(const std::vector<double> &prices) {
     FileLog::i("library", "Setting prices and calculating wallet balances...");
-    DataHolder::GetInstance().GetTransactionManager()->setPrices(prices);
-    DataHolder::GetInstance().GetTransactionManager()->calculateWalletBalances();
+    DataHolder::getInstance().getTransactionManager()->setPrices(prices);
+    DataHolder::getInstance().getTransactionManager()->calculateWalletBalances();
     FileLog::i("library", "Done");
 }
 
@@ -308,56 +308,56 @@ double getStaticPrice(const char *symbol) {
 }
 
 double getTotalMoneySpent() {
-    return DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpent();
+    return DataHolder::getInstance().getTransactionManager()->getTotalMoneySpent();
 }
 
 std::vector<std::string> getDailySeries() {
-    return DataHolder::GetInstance().GetTransactionManager()->getDailySeries();
+    return DataHolder::getInstance().getTransactionManager()->getDailySeries();
 }
 
 std::vector<std::string> getDailyWalletSeries() {
-    return DataHolder::GetInstance().GetTransactionManager()->getDailyWalletSeries();
+    return DataHolder::getInstance().getTransactionManager()->getDailyWalletSeries();
 }
 
 std::vector<std::string> getUncostedLegs() {
-    return DataHolder::GetInstance().GetTransactionManager()->getUncostedLegs();
+    return DataHolder::getInstance().getTransactionManager()->getUncostedLegs();
 }
 
 std::vector<std::string> getSubDailySpentSeries(int windowSeconds, long long fromEpoch) {
-    return DataHolder::GetInstance().GetTransactionManager()
+    return DataHolder::getInstance().getTransactionManager()
         ->getSubDailySpentSeries(windowSeconds, fromEpoch);
 }
 
 std::vector<std::string> getSubDailyWalletSeries(int windowSeconds, long long fromEpoch) {
-    return DataHolder::GetInstance().GetTransactionManager()
+    return DataHolder::getInstance().getTransactionManager()
         ->getSubDailyWalletSeries(windowSeconds, fromEpoch);
 }
 
 double getTotalValueOfAssets() {
-    return DataHolder::GetInstance().GetTransactionManager()->getTotalValueOfAssets();
+    return DataHolder::getInstance().getTransactionManager()->getTotalValueOfAssets();
 }
 
 double getTotalBonus() {
-    return DataHolder::GetInstance().GetTransactionManager()->getTotalBonus();
+    return DataHolder::getInstance().getTransactionManager()->getTotalBonus();
 }
 
 double getValueOfAssets(int walletId) {
-    return DataHolder::GetInstance().GetTransactionManager()->getValueOfAssets(walletId);
+    return DataHolder::getInstance().getTransactionManager()->getValueOfAssets(walletId);
 }
 
 double getBonus(int walletId) {
-    return DataHolder::GetInstance().GetTransactionManager()->getTotalBonus(walletId);
+    return DataHolder::getInstance().getTransactionManager()->getTotalBonus(walletId);
 }
 
 double getMoneySpent(int walletId) {
-    return DataHolder::GetInstance().GetTransactionManager()->getMoneySpent(walletId);
+    return DataHolder::getInstance().getTransactionManager()->getMoneySpent(walletId);
 }
 
 std::vector<std::string> getWalletsAsStrings() {
     // Regular + outside wallets: transactions may legally reference an
     // outside wallet's id, and the app resolves every row's wallet id
     // against this list, so the complete set must be exported.
-    auto *tm = DataHolder::GetInstance().GetTransactionManager();
+    auto *tm = DataHolder::getInstance().getTransactionManager();
     const auto &wallets = tm->getWallets();
     const auto &outWallets = tm->getOutWallets();
     std::vector<std::string> vec;
@@ -373,7 +373,7 @@ std::vector<std::string> getWalletsAsStrings() {
 }
 
 std::vector<std::string> getTransactionsAsStrings() {
-    const auto &transactions = DataHolder::GetInstance().GetTransactionManager()->getTransactions();
+    const auto &transactions = DataHolder::getInstance().getTransactionManager()->getTransactions();
     std::vector<std::string> vec;
     vec.reserve(transactions.size());
     for (const auto &tx: transactions) {
@@ -384,7 +384,7 @@ std::vector<std::string> getTransactionsAsStrings() {
 }
 
 std::vector<std::string> getCardWalletsAsStrings() {
-    const auto &wallets = DataHolder::GetInstance().GetTransactionManager()->getCardWallets();
+    const auto &wallets = DataHolder::getInstance().getTransactionManager()->getCardWallets();
     std::vector<std::string> vec;
     vec.reserve(wallets.size());
     for (const auto &wallet: wallets) {
@@ -395,7 +395,7 @@ std::vector<std::string> getCardWalletsAsStrings() {
 }
 
 std::vector<std::string> getCardTransactionsAsStrings() {
-    const auto &transactions = DataHolder::GetInstance().GetTransactionManager()->getCardTransactions();
+    const auto &transactions = DataHolder::getInstance().getTransactionManager()->getCardTransactions();
     std::vector<std::string> vec;
     vec.reserve(transactions.size());
     for (const auto &tx: transactions) {
@@ -406,40 +406,40 @@ std::vector<std::string> getCardTransactionsAsStrings() {
 }
 
 double getTotalMoneySpentCard() {
-    return DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpentCard();
+    return DataHolder::getInstance().getTransactionManager()->getTotalMoneySpentCard();
 }
 
 double getTotalValueOfAssetsCard() {
-    return DataHolder::GetInstance().GetTransactionManager()->getTotalValueOfAssetsCard();
+    return DataHolder::getInstance().getTransactionManager()->getTotalValueOfAssetsCard();
 }
 
 double getTotalBonusCard() {
-    return DataHolder::GetInstance().GetTransactionManager()->getTotalBonusCard();
+    return DataHolder::getInstance().getTransactionManager()->getTotalBonusCard();
 }
 
 std::string getWalletAsString(int walletId) {
-    auto wallet = DataHolder::GetInstance().GetTransactionManager()->getWallet(walletId);
+    auto wallet = DataHolder::getInstance().getTransactionManager()->getWallet(walletId);
     if (wallet == nullptr) {
-        wallet = DataHolder::GetInstance().GetTransactionManager()->getCardWallet(walletId);
+        wallet = DataHolder::getInstance().getTransactionManager()->getCardWallet(walletId);
     }
     if (wallet == nullptr) return "";
     return wallet->getWalletData()->serializeToXml();
 }
 
 bool save(const std::string &filePath) {
-    return DataHolder::GetInstance().saveData(filePath);
+    return DataHolder::getInstance().saveData(filePath);
 }
 
 void loadData(const std::string &dirPath) {
-    DataHolder::GetInstance().loadData(dirPath);
+    DataHolder::getInstance().loadData(dirPath);
 }
 
 void calculateBalances() {
-    DataHolder::GetInstance().GetTransactionManager()->calculateWalletBalances();
+    DataHolder::getInstance().getTransactionManager()->calculateWalletBalances();
     // The restore sequence (set*Data) ends here: re-mirror the manual rows
     // when it replaced them (every post runs this - no renumbering).
-    DataHolder::GetInstance().syncManualIfStale();
-    DataHolder::GetInstance().recordSheetValue();
+    DataHolder::getInstance().syncManualIfStale();
+    DataHolder::getInstance().recordSheetValue();
 }
 
 void setWalletData(const std::vector<std::string> &data) {
@@ -449,7 +449,7 @@ void setWalletData(const std::vector<std::string> &data) {
         WalletData::deserializeFromXml(wallet, walletData);
         vec.emplace_back(walletData);
     }
-    DataHolder::GetInstance().GetTransactionManager()->setWalletData(vec);
+    DataHolder::getInstance().getTransactionManager()->setWalletData(vec);
 }
 
 void setCardWalletData(const std::vector<std::string> &data) {
@@ -459,7 +459,7 @@ void setCardWalletData(const std::vector<std::string> &data) {
         WalletData::deserializeFromXml(wallet, walletData);
         vec.emplace_back(walletData);
     }
-    DataHolder::GetInstance().GetTransactionManager()->setCardWalletData(vec);
+    DataHolder::getInstance().getTransactionManager()->setCardWalletData(vec);
 }
 
 void setTransactionData(const std::vector<std::string> &data) {
@@ -469,7 +469,7 @@ void setTransactionData(const std::vector<std::string> &data) {
         txData.deserializeFromXml(tx);
         vec.emplace_back(txData);
     }
-    DataHolder::GetInstance().GetTransactionManager()->setTransactionData(vec);
+    DataHolder::getInstance().getTransactionManager()->setTransactionData(vec);
 }
 
 void setCardTransactionData(const std::vector<std::string> &data) {
@@ -479,15 +479,15 @@ void setCardTransactionData(const std::vector<std::string> &data) {
         txData.deserializeFromXml(tx);
         vec.emplace_back(txData);
     }
-    DataHolder::GetInstance().GetTransactionManager()->setCardTransactionData(vec);
+    DataHolder::getInstance().getTransactionManager()->setCardTransactionData(vec);
 }
 
 void clearAll() {
-    DataHolder::GetInstance().GetTransactionManager()->clearAll();
+    DataHolder::getInstance().getTransactionManager()->clearAll();
 }
 
 int getActiveModes() {
-    return DataHolder::GetInstance().GetTransactionManager()->getActiveModes();
+    return DataHolder::getInstance().getTransactionManager()->getActiveModes();
 }
 
 // The user-owned balance sheet (see BalanceSheet.h for the line contract;
@@ -498,31 +498,31 @@ int getActiveModes() {
 // throw across this C boundary - are called directly, without the
 // isInitialized() check appendWithData's kind uses.
 bool sheetSet(const std::string &line) {
-    return DataHolder::GetInstance().sheetSet(line);
+    return DataHolder::getInstance().sheetSet(line);
 }
 
 bool sheetDelete(const std::string &kindId) {
-    return DataHolder::GetInstance().sheetDelete(kindId);
+    return DataHolder::getInstance().sheetDelete(kindId);
 }
 
 void sheetClear() {
-    DataHolder::GetInstance().sheetClear();
+    DataHolder::getInstance().sheetClear();
 }
 
 std::vector<std::string> sheetList(const std::string &kind) {
-    return DataHolder::GetInstance().sheetList(kind);
+    return DataHolder::getInstance().sheetList(kind);
 }
 
 std::vector<std::string> sheetSnapshot() {
-    return DataHolder::GetInstance().sheetSnapshot();
+    return DataHolder::getInstance().sheetSnapshot();
 }
 
 std::string exportCsv() {
-    return DataHolder::GetInstance().exportCsv();
+    return DataHolder::getInstance().exportCsv();
 }
 
 std::vector<std::string> alertCheck() {
-    return DataHolder::GetInstance().alertCheck();
+    return DataHolder::getInstance().alertCheck();
 }
 
 // Pure stateless math over the caller's lines - no live core needed, so
@@ -560,14 +560,14 @@ std::vector<std::string> coreQuery(const std::string &query) {
     if (query == "LOGLEVEL" || query.rfind("LOGLEVEL;", 0) == 0) {
         if (query.size() > 9) {
             const std::string arg = query.substr(9);
-            if (arg.size() == 1 && arg[0] >= '0' + FileLog::LOG_VERBOSE && arg[0] <= '0' + FileLog::LOG_ERROR) {
+            if (arg.size() == 1 && arg[0] >= '0' + FileLog::kVerbose && arg[0] <= '0' + FileLog::kError) {
                 coreLogLevel = arg[0] - '0';
                 FileLog::setMaxLogLevel(coreLogLevel);
             }
         }
         return {std::to_string(coreLogLevel)};
     }
-    return DataHolder::GetInstance().query(query);
+    return DataHolder::getInstance().query(query);
 }
 
 int lastParseBudgetCut(void) {

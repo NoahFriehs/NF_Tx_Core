@@ -387,7 +387,7 @@ static void testMappedFlatex() {
     // With its profile line the file books as before.
     lines.insert(lines.begin(), MappedCsv::toLine(flatex));
     CHECK(initWithData(lines, Mode::Custom, "tests.log", 0));
-    TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
+    TransactionManager *tm = DataHolder::getInstance().getTransactionManager();
     tm->calculateWalletBalances();
     const auto &db = tm->getWallets().at("DE0005140008");
     CHECK_NEAR(static_cast<double>(db.getBalance()), 15.0, 1e-12);
@@ -410,7 +410,7 @@ static void testMappedLibraryAndSheet() {
     CHECK(appendWithData(more, Mode::Custom, "tests.log", 0));
     // The same file again appends nothing but is no failure.
     CHECK(appendWithData(more, Mode::Custom, "tests.log", 0));
-    TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
+    TransactionManager *tm = DataHolder::getInstance().getTransactionManager();
     tm->calculateWalletBalances();
     CHECK_NEAR(static_cast<double>(tm->getWallets().at("EUR").getBalance()), 553.51 + 258.25, 1e-9);
     CHECK(tm->getWallets().count("BTC") == 1 && tm->getWallets().count("IE00B4L5Y983") == 1);
@@ -458,7 +458,7 @@ static void testMappedLibraryAndSheet() {
 }
 
 static void testMappedCardRename() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("mapped: renaming a card profile moves its card wallet, a re-import adds nothing");
     const auto bank = loadFixture("mapped_bank.csv");
     if (bank.empty()) return;
@@ -469,7 +469,7 @@ static void testMappedCardRename() {
     MappedCsv::Profile giro = bankProfile();
     giro.name = "Giro";
     CHECK(sheetSet(MappedCsv::toLine(giro)));
-    TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
+    TransactionManager *tm = DataHolder::getInstance().getTransactionManager();
     CHECK(tm->getCardWallets().count("Bank") == 0);
     CHECK(tm->getCardWallets().count("Giro") == 1);
     const size_t rows = tm->getCardTransactions().size();

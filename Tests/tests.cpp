@@ -124,7 +124,7 @@ void testIncome();
 void testLookThrough();
 
 int main() {
-    FileLog::init("tests.log", true, FileLog::LOG_ERROR);   // quiet: only errors go to file
+    FileLog::init("tests.log", true, FileLog::kError);   // quiet: only errors go to file
 
     testSplitString();
     testLeadingNotesCurrency();

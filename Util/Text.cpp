@@ -14,13 +14,13 @@ std::string upper(std::string s) {
     return s;
 }
 
-std::vector<std::string> splitRaw(const std::string &s, char sep) {
+std::vector<std::string> splitRaw(std::string_view s, char sep) {
     std::vector<std::string> fields;
     size_t start = 0;
     while (true) {
         const size_t end = s.find(sep, start);
-        fields.push_back(s.substr(start, end == std::string::npos ? std::string::npos : end - start));
-        if (end == std::string::npos) return fields;
+        fields.emplace_back(s.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
+        if (end == std::string_view::npos) return fields;
         start = end + 1;
     }
 }

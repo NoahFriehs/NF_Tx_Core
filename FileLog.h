@@ -65,17 +65,17 @@ private:
 public:
     //! Log level values. These mirror the `android.util.Log` constants so a
     //! level chosen on the Kotlin side can cross the JNI boundary unchanged
-    //! (see `library.cpp`, which inits the core with LOG_DEBUG).
+    //! (see `library.cpp`, which inits the core with kDebug).
     //!
     //! The level passed to `init`/`setMaxLogLevel` works like the
     //! *min* level of `android.util.Log` (log this level and above), despite
-    //! the legacy "max" name: `LOG_VERBOSE` (2) logs everything,
-    //! `LOG_ERROR` (6) only errors.
-    static constexpr int LOG_VERBOSE = 2;
-    static constexpr int LOG_DEBUG = 3;
-    static constexpr int LOG_INFO = 4;
-    static constexpr int LOG_WARN = 5;
-    static constexpr int LOG_ERROR = 6;
+    //! the legacy "max" name: `kVerbose` (2) logs everything,
+    //! `kError` (6) only errors.
+    static constexpr int kVerbose = 2;
+    static constexpr int kDebug = 3;
+    static constexpr int kInfo = 4;
+    static constexpr int kWarn = 5;
+    static constexpr int kError = 6;
 
     //! Initialize the log
     static void
@@ -90,10 +90,10 @@ public:
         i("FileLog", "Initialized");
     }
 
-    //! Set the min log level (legacy name, see LOG_VERBOSE). The level and
+    //! Set the min log level (legacy name, see kVerbose). The level and
     //! everything more severe is logged; more verbose levels are dropped.
     static void setMaxLogLevel(int maxLogLevel) {
-        if (maxLogLevel < LOG_VERBOSE || maxLogLevel > LOG_ERROR) {
+        if (maxLogLevel < kVerbose || maxLogLevel > kError) {
             std::cerr << "Invalid log level " << maxLogLevel << std::endl;
             return;
         }
@@ -109,11 +109,11 @@ public:
 
     static std::string logLevelToString(int logLevel) {
         switch (logLevel) {
-            case LOG_VERBOSE: return "VERBOSE";
-            case LOG_DEBUG: return "DEBUG";
-            case LOG_INFO: return "INFO";
-            case LOG_WARN: return "WARN";
-            case LOG_ERROR: return "ERROR";
+            case kVerbose: return "VERBOSE";
+            case kDebug: return "DEBUG";
+            case kInfo: return "INFO";
+            case kWarn: return "WARN";
+            case kError: return "ERROR";
             default: return "UNKNOWN";
         }
     }
@@ -133,46 +133,46 @@ public:
     //! Log a message with the given tag in the VERBOSE log level
     static void v(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
-        if (LOG_VERBOSE < maxLogLevel) return;
+        if (kVerbose < maxLogLevel) return;
         std::cout << "VERBOSE " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
-        writeToFile(LOG_VERBOSE, tag, message);
+        writeToFile(kVerbose, tag, message);
     }
 
     //! Log a message with the given tag in the DEBUG log level
     static void d(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
-        if (LOG_DEBUG < maxLogLevel) return;
+        if (kDebug < maxLogLevel) return;
         std::cout << "DEBUG " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
-        writeToFile(LOG_DEBUG, tag, message);
+        writeToFile(kDebug, tag, message);
     }
 
     //! Log a message with the given tag in the INFO log level
     static void i(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
-        if (LOG_INFO < maxLogLevel) return;
+        if (kInfo < maxLogLevel) return;
         std::cout << "INFO " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
-        writeToFile(LOG_INFO, tag, "Info: " + message);
+        writeToFile(kInfo, tag, "Info: " + message);
     }
 
     //! Log a message with the given tag in the WARN log level
     static void w(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
-        if (LOG_WARN < maxLogLevel) return;
+        if (kWarn < maxLogLevel) return;
         std::cerr << "WARNING " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
-        writeToFile(LOG_WARN, tag, "Warning: " + message);
+        writeToFile(kWarn, tag, "Warning: " + message);
     }
 
     //! Log a message with the given tag in the ERROR log level
     static void e(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
-        if (LOG_ERROR < maxLogLevel) return;
+        if (kError < maxLogLevel) return;
         std::cerr << "ERROR " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
-        writeToFile(LOG_ERROR, tag, "Error: " + message);
+        writeToFile(kError, tag, "Error: " + message);
     }
 
 

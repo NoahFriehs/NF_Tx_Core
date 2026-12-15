@@ -456,8 +456,7 @@ void testManagerRoundTrip() {
 // import) and asserts the fresh import's ids continue strictly above the
 // saved ones, monotonic and without duplicates.
 // The guarded setter deliberately refuses backwards moves, so the emulation
-// of the process start writes the global directly.
-extern int txIdCounter;
+// of the process start goes through the test-only reset.
 
 void testTxIdCounterRoundTrip() {
     SECTION("txIdCounter round trip: no id reuse after state restore");
@@ -484,7 +483,7 @@ void testTxIdCounterRoundTrip() {
     for (const auto &tx: tm->getTransactions()) savedIds.insert(tx.getTransactionId());
 
     // Fresh process: the counter starts at 0 (see the comment above).
-    txIdCounter = 0;
+    BaseTransaction::resetTxIdCounterForTests();
     CHECK(BaseTransaction::getTxIdCounter() == 0);
 
     TransactionManager loaded;

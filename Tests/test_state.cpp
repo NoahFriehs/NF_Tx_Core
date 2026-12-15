@@ -283,7 +283,7 @@ void testStateV6() {
 // rate once the app has handed the rates; without them the rows stay in
 // their native currency and FXNEEDS names it.
 void testNativeFx() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("fx: rate lookup reaches a week back, then a week ahead");
     {
         CHECK(TransactionParser::setFxRates({"USD;2024-03-01;0.92", "USD;2024-03-04;0.90",
@@ -338,13 +338,13 @@ void testNativeFx() {
 
     SECTION("fx: without a rate the rows stay native and FXNEEDS names the currency");
     {
-        auto &dh = DataHolder::GetInstance();
+        auto &dh = DataHolder::getInstance();
         CHECK(dh.query("FXSET;").at(0) == "0");
         CHECK(initWithData({CDC_HEADER, cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
                             cdcLine("2024-03-02 10:00:00", "ETH", "1", "300", "crypto_purchase")},
                            Mode::CDC, "tests.log", 0));
         CHECK(dh.query("FXNEEDS") == std::vector<std::string>{"USD;2"});
-        CHECK(dh.GetTransactionManager()->getTransactions()[0].getNativeAmount() == 600.0L);
+        CHECK(dh.getTransactionManager()->getTransactions()[0].getNativeAmount() == 600.0L);
         // the tax overview converts the native rows itself
         bool fxNeeded = false;
         for (const auto &need: dh.query("TAXNEEDS")) fxNeeded |= need.rfind("FX;USD;", 0) == 0;
@@ -356,7 +356,7 @@ void testNativeFx() {
                             cdcLine("2024-03-02 10:00:00", "ETH", "1", "300", "crypto_purchase")},
                            Mode::CDC, "tests.log", 0));
         CHECK(dh.query("FXNEEDS").empty());
-        CHECK(dh.GetTransactionManager()->getTransactions()[0].getNativeAmount() == 300.0L);
+        CHECK(dh.getTransactionManager()->getTransactions()[0].getNativeAmount() == 300.0L);
         // converted rows are EUR to the tax overview (no second conversion)
         for (const auto &need: dh.query("TAXNEEDS")) CHECK(need.rfind("FX;", 0) != 0);
         dh.query("FXSET;");
@@ -364,17 +364,17 @@ void testNativeFx() {
 }
 
 void testOpenPositions() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("query OPEN: a position moved out to 0 keeps its wallet but is not open");
     {
-        auto &dh = DataHolder::GetInstance();
+        auto &dh = DataHolder::getInstance();
         dh.query("FXSET;");
         CHECK(initWithData({CDC_HEADER, cdcLine("2024-03-01 10:00:00", "BTC", "0.01", "600", "crypto_purchase"),
                             cdcLine("2024-03-02 10:00:00", "ETH", "0.3", "300", "crypto_purchase"),
                             cdcLine("2024-03-03 10:00:00", "ETH", "-0.1", "100", "crypto_withdrawal"),
                             cdcLine("2024-03-04 10:00:00", "ETH", "-0.2", "200", "crypto_withdrawal")},
                            Mode::CDC, "tests.log", 0));
-        CHECK(dh.GetTransactionManager()->getWallets().count("ETH") == 1);
+        CHECK(dh.getTransactionManager()->getWallets().count("ETH") == 1);
         CHECK(dh.query("OPEN") == std::vector<std::string>{"BTC"});
     }
 }
@@ -390,7 +390,7 @@ void testCdcSellBalances() {
         ParseBudget::setMs(-1);
         ParseBudget::markCut(7);
         CHECK(ParseBudget::exceeded());
-        DataHolder::GetInstance().resetForTests();
+        DataHolder::getInstance().resetForTests();
         CHECK(TransactionParser::fxRateOn("USD", day) == 0.0);
         CHECK(!ParseBudget::exceeded());
         CHECK(!ParseBudget::wasCut());
@@ -416,7 +416,7 @@ void testCdcSellBalances() {
 }
 
 void testOwnExportRestore() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("own export: a ';' in a card currency does not shift the columns");
     {
         std::vector<std::string> data{
@@ -628,21 +628,21 @@ void testOwnExportRestore() {
 
     SECTION("own export: a file that restores nothing keeps the current model");
     {
-        auto &dh = DataHolder::GetInstance();
+        auto &dh = DataHolder::getInstance();
         CHECK(initWithData(loadFixture("cdc_crypto.csv"), Mode::CDC, "tests.log", 0));
-        const size_t walletsBefore = dh.GetTransactionManager()->getWallets().size();
+        const size_t walletsBefore = dh.getTransactionManager()->getWallets().size();
         CHECK(walletsBefore > 0);
         CHECK(!initWithData({CsvExport::kHeaderLine, CsvExport::kBalanceSheetMarker,
                              "# exported 2026-04-01T12:00:00 by cdcsvparser"},
                             Mode::OwnExport, "tests.log", 0));
-        CHECK(dh.GetTransactionManager()->getWallets().size() == walletsBefore);
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        CHECK(dh.getTransactionManager()->getWallets().size() == walletsBefore);
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
     }
 
     SECTION("own export: the C surface restores, the sheet only into an empty sheet");
     {
-        auto &dh = DataHolder::GetInstance();
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        auto &dh = DataHolder::getInstance();
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         auto clearSheet = [&dh]() {
             for (const std::string kind: {"L", "A", "G", "AL", "T", "CM", "BG", "W", "DD"}) {
                 for (std::string line: dh.sheetList(kind)) {
@@ -662,7 +662,7 @@ void testOwnExportRestore() {
         CHECK(initWithData(file, Mode::OwnExport, "tests.log", 0));
         CHECK(dh.isInitialized());
         CHECK(dh.sheetList("A").size() == 1);
-        CHECK_NEAR(static_cast<double>(dh.GetTransactionManager()->getWallets().at("BTC").getMoneySpent()),
+        CHECK_NEAR(static_cast<double>(dh.getTransactionManager()->getWallets().at("BTC").getMoneySpent()),
                    500.0, 1e-12);
 
         // A re-parse (fast start) keeps what the user changed since.
@@ -675,7 +675,7 @@ void testOwnExportRestore() {
 
         CHECK(!appendWithData(file, Mode::OwnExport, "tests.log", 0));
         clearSheet();
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
     }
 }
 
@@ -927,7 +927,7 @@ void testTaxSecurities() {
 }
 
 void testTaxOverview() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("tax: FIFO across Alt and Neu, moving-average Neu basis, rewards at 0 (hand fixture)");
     {
         // CDC with EUR natives: no prices needed.
@@ -1180,7 +1180,7 @@ void testTaxOverview() {
 
     SECTION("tax: the query surface over the fixture exports");
     {
-        auto &dh = DataHolder::GetInstance();
+        auto &dh = DataHolder::getInstance();
         CHECK(initWithData(loadFixture("cdc_crypto.csv"), Mode::CDC, "tests.log", 0));
         const auto needs = dh.query("TAXNEEDS");
         CHECK(!needs.empty());   // the fixture's natives are USD
@@ -1192,12 +1192,12 @@ void testTaxOverview() {
         CHECK(!noprice);
         CHECK(initWithData(loadFixture("blockpit_export.csv"), Mode::BlockPit, "tests.log", 0));
         CHECK(!dh.query("TAX;").empty());
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
     }
 }
 
 void testTradeRepublicStatement() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("trade republic: statement rows, signs from the running balance (synthetic fixture)");
     {
         const auto lines = loadFixture("tr_statement.txt");
@@ -1389,14 +1389,14 @@ void testTradeRepublicStatement() {
         const auto slots = tm->getSpentSeriesOf({"BTC"}, 3600);
         CHECK(slots.size() == 1 && slots[0].rfind("2025-02-06 ", 0) == 0);
 
-        auto &dh = DataHolder::GetInstance();
-        dh.SetTransactionManager(std::move(tm));
+        auto &dh = DataHolder::getInstance();
+        dh.setTransactionManager(std::move(tm));
         CHECK(dh.query("SPENTBY;BTC") == crypto);
         CHECK(dh.query("SPENTBY;BTC|LU1681043599").size() == 4);
         CHECK(dh.query("SPENTBYSUB;3600;BTC") == slots);
         CHECK(dh.query("SPENTBYSUB;x;BTC").empty());
         CHECK(dh.query("SPENTBYSUB;BTC").empty());
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
     }
 
     SECTION("trade republic: private-market orders become the buy of the asset sold later");
@@ -1450,14 +1450,14 @@ void testTradeRepublicStatement() {
 
     SECTION("trade republic: the C surface starts a model and adds onto one");
     {
-        auto &dh = DataHolder::GetInstance();
+        auto &dh = DataHolder::getInstance();
         CHECK(initWithData(loadFixture("tr_statement.txt"), Mode::TradeRepublic, "tests.log", 0));
-        CHECK(dh.GetTransactionManager()->getWallets().count("LU1681043599") == 1);
+        CHECK(dh.getTransactionManager()->getWallets().count("LU1681043599") == 1);
         CHECK(initWithData(loadFixture("cdc_crypto.csv"), Mode::CDC, "tests.log", 0));
         CHECK(appendWithData(loadFixture("tr_statement.txt"), Mode::TradeRepublic, "tests.log", 0));
-        CHECK(dh.GetTransactionManager()->getWallets().count("EUR") == 1);
-        CHECK(dh.GetTransactionManager()->getWallets().count("LU1681043599") == 1);
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        CHECK(dh.getTransactionManager()->getWallets().count("EUR") == 1);
+        CHECK(dh.getTransactionManager()->getWallets().count("LU1681043599") == 1);
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
     }
 }
 
@@ -1814,16 +1814,16 @@ void testDataHolderInstances() {
         DataHolder b;
         CHECK(!a.isInitialized());
         bool threw = false;
-        try { a.GetTransactionManager(); } catch (const std::runtime_error &) { threw = true; }
+        try { a.getTransactionManager(); } catch (const std::runtime_error &) { threw = true; }
         CHECK(threw);                       // cold: no manager yet
 
-        a.SetTransactionManager(std::make_unique<TransactionManager>());
-        b.SetTransactionManager(std::make_unique<TransactionManager>());
-        CHECK(a.GetTransactionManager() != b.GetTransactionManager());
+        a.setTransactionManager(std::make_unique<TransactionManager>());
+        b.setTransactionManager(std::make_unique<TransactionManager>());
+        CHECK(a.getTransactionManager() != b.getTransactionManager());
         // Independent of the test order: the process instance gets its own manager here.
-        DataHolder::GetInstance().resetForTests();
-        DataHolder::GetInstance().SetTransactionManager(std::make_unique<TransactionManager>());
-        CHECK(a.GetTransactionManager() != DataHolder::GetInstance().GetTransactionManager());
+        DataHolder::getInstance().resetForTests();
+        DataHolder::getInstance().setTransactionManager(std::make_unique<TransactionManager>());
+        CHECK(a.getTransactionManager() != DataHolder::getInstance().getTransactionManager());
 
         CHECK(a.sheetSet("L;loan-a;Car;12000;4.5;2024-01-01;2029-01-01;223.71"));
         CHECK(a.sheetList("L").size() == 1);

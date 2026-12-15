@@ -19,7 +19,7 @@ std::vector<std::string> edited(std::vector<std::string> lines, const std::strin
 } // namespace
 
 void testFlatexNotes() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("flatex: a buy note read by label, footer first (synthetic fixture)");
     {
         const auto lines = loadFixture("flatex_buy.txt");
@@ -144,17 +144,17 @@ void testFlatexNotes() {
 
     SECTION("flatex: the C surface starts a model and adds onto one");
     {
-        auto &dh = DataHolder::GetInstance();
+        auto &dh = DataHolder::getInstance();
         CHECK(initWithData(loadFixture("flatex_buy.txt"), Mode::Flatex, "tests.log", 0));
-        CHECK(dh.GetTransactionManager()->getWallets().count("IE00B4L5Y983") == 1);
+        CHECK(dh.getTransactionManager()->getWallets().count("IE00B4L5Y983") == 1);
         CHECK(appendWithData(loadFixture("flatex_sale.txt"), Mode::Flatex, "tests.log", 0));
         CHECK(appendWithData(loadFixture("flatex_sale.txt"), Mode::Flatex, "tests.log", 0));   // a duplicate is fine
-        CHECK(dh.GetTransactionManager()->getTransactions().size() == 2);
+        CHECK(dh.getTransactionManager()->getTransactions().size() == 2);
         CHECK(initWithData(loadFixture("cdc_crypto.csv"), Mode::CDC, "tests.log", 0));
         CHECK(appendWithData(loadFixture("flatex_buy.txt"), Mode::Flatex, "tests.log", 0));
-        CHECK(dh.GetTransactionManager()->getWallets().count("IE00B4L5Y983") == 1);
+        CHECK(dh.getTransactionManager()->getWallets().count("IE00B4L5Y983") == 1);
         CHECK(!initWithData(edited(loadFixture("flatex_buy.txt"), "Auftragsnummer", "Auftrag"), Mode::Flatex,
                             "tests.log", 0));
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
     }
 }

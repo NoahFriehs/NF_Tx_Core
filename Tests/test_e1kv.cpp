@@ -104,7 +104,7 @@ static void testE1kvDomesticAndSheet() {
     if (lines.empty()) return;
     lines.insert(lines.begin(), MappedCsv::toLine(*flatex));
     CHECK(initWithData(lines, Mode::Custom, "tests.log", 0));
-    TransactionManager *tm = DataHolder::GetInstance().GetTransactionManager();
+    TransactionManager *tm = DataHolder::getInstance().getTransactionManager();
     for (const auto &tx: tm->getTransactions()) CHECK(tx.getTransactionHash().rfind("mpd:flatex-depot:", 0) == 0);
     // 5 sold at 12.00 against an average of 10.50: 7.50.
     auto out = coreQuery("E1KV;");

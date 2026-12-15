@@ -17,7 +17,7 @@
 
 //! One core: the live TransactionManager plus the user-owned sheet.
 //! The app runs exactly one per process - the C surface (JNI, the
-//! tester's dlsym) reaches it through GetInstance(). Further instances
+//! tester's dlsym) reaches it through getInstance(). Further instances
 //! are independent cores (the tests use them for isolation). State that
 //! stays per process and is shared by every instance: the wallet id
 //! counter (Wallet::walletIdCounter), the FX rate table
@@ -25,7 +25,7 @@
 class DataHolder {
 
 public:
-    static DataHolder &GetInstance() {
+    static DataHolder &getInstance() {
         static DataHolder instance;
         return instance;
     }
@@ -44,7 +44,7 @@ public:
     }
 
     //! Set the TransactionManager (the previous instance is freed automatically)
-    void SetTransactionManager(std::unique_ptr<TransactionManager> tm) {
+    void setTransactionManager(std::unique_ptr<TransactionManager> tm) {
         std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
         if (!tm) throw std::invalid_argument("Null pointer to TransactionManager");
         transactionManager = std::move(tm);
@@ -52,7 +52,7 @@ public:
     }
 
     //! Get the TransactionManager (pointer owned by the DataHolder)
-    TransactionManager *GetTransactionManager() {
+    TransactionManager *getTransactionManager() {
         std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
         if (!transactionManager) throw std::runtime_error("TransactionManager not initialized");
         transactionManager->checkTransactionManagerState();

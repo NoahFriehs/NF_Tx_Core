@@ -3,7 +3,7 @@
 #include "test_util.h"
 
 void testCsvExport() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("csv export: the byte-frozen contract (header, rows, sheet, stamp)");
     {
         // The full fixture state: rows in ALL THREE wallet maps (the
@@ -114,7 +114,7 @@ void testCsvExport() {
 
     SECTION("csv export: the C surface rides the live holder state");
     {
-        auto &dh = DataHolder::GetInstance();
+        auto &dh = DataHolder::getInstance();
         // Sanitize the holder's sheet (the earlier tests leave it in
         // their own states): every entry of every active kind goes.
         for (const std::string kind: {"L", "A", "G"}) {
@@ -130,7 +130,7 @@ void testCsvExport() {
         // A live but never-processed manager: no rows, an empty sheet ->
         // exactly the three skeleton lines (the stamp value is the wall
         // clock, so the structure - not the value - is pinned here).
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
         const std::string file = exportCsv();   // the plain C surface
         std::vector<std::string> lines;
         {
@@ -152,7 +152,7 @@ void testCsvExport() {
         CHECK(lines[2].ends_with(" by cdcsvparser"));
 
         // Leave the C surface on a never-ready manager again.
-        dh.SetTransactionManager(std::make_unique<TransactionManager>());
+        dh.setTransactionManager(std::make_unique<TransactionManager>());
     }
 }
 
@@ -441,7 +441,7 @@ void testCurveAmbiguousHeader() {
 }
 
 void testCurveTwelveColumns() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("curve: the current export layout (Export Format .. Fees, header mapped by name)");
     // The header exactly as a 2026 Curve export carries it (14 columns).
     const std::vector<std::string> data = {
@@ -476,7 +476,7 @@ void testCurveTwelveColumns() {
 }
 
 void testSpending() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("spending: merchant keys and the category table");
     CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify");
     // One vendor, one key: web suffixes and trailing legal forms / channel words go.
@@ -838,7 +838,7 @@ void testSpending() {
         CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;GROCERIES;100;105;100"}));
         CHECK(alertCheck().empty());
         // The latch is saved with the sheet and survives a parse round trip.
-        const std::string text = DataHolder::GetInstance().getSheet().serialize(today);
+        const std::string text = DataHolder::getInstance().getSheet().serialize(today);
         CHECK(text.find(std::string("BX;b1;") + month + ";100") != std::string::npos);
         BalanceSheet copy;
         CHECK(copy.parse(text) == 0);
@@ -849,7 +849,7 @@ void testSpending() {
         CHECK(sheetDelete("Ts2"));
         CHECK(sheetDelete("BGb1"));
         CHECK(alertCheck().empty());
-        CHECK(DataHolder::GetInstance().getSheet().serialize(today).find("BX;") == std::string::npos);
+        CHECK(DataHolder::getInstance().getSheet().serialize(today).find("BX;") == std::string::npos);
     }
 }
 
@@ -874,7 +874,7 @@ void testWatchlist() {
 }
 
 void testWrapUpCrypto() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("wrap-up: the crypto side of a month from the wallet ledgers");
     CHECK(initWithData(loadFixture("cdc_crypto.csv"), static_cast<int>(Mode::CDC), "tests.log", 0));
     const auto wrap = coreQuery("WRAPUP;2024-01");
@@ -890,7 +890,7 @@ void testWrapUpCrypto() {
 }
 
 void testWrapUpJanuary() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("wrap-up: January compares against the previous year's December");
     CHECK(initWithData(loadFixture("cdc_crypto.csv"), static_cast<int>(Mode::CDC), "tests.log", 0));
     CHECK(sheetSet("T;d1;2025-12-15T10:00:00;SPEND;Billa;0;40;-"));
@@ -900,11 +900,11 @@ void testWrapUpJanuary() {
     CHECK(!jan.empty() && jan[0] == "WSP;25;1;40");
     const auto dec = coreQuery("WRAPUP;2025-12");
     CHECK(!dec.empty() && dec[0] == "WSP;40;1;0");
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
 }
 
 void testLoadKeepsEachRowOnce() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("load: a row stored in two wallets is listed once, as parsed");
     const std::string dir =
             (std::filesystem::temp_directory_path() / "nf_tx_core_tests_once").string() + "/";
@@ -920,7 +920,7 @@ void testLoadKeepsEachRowOnce() {
     CHECK(parsed == 16);
     CHECK(getTransactionsAsStrings().size() == 16);
     bool withdrawalNative = false;
-    for (const auto &tx: DataHolder::GetInstance().GetTransactionManager()->getTransactions()) {
+    for (const auto &tx: DataHolder::getInstance().getTransactionManager()->getTransactions()) {
         if (tx.getTransactionType() == crypto_withdrawal) {
             withdrawalNative = std::fabs(static_cast<double>(tx.getNativeAmount()) - 14.19) < 1e-9;
         }
@@ -930,11 +930,11 @@ void testLoadKeepsEachRowOnce() {
 }
 
 static const Wallet &liveWallet(const std::string &currency) {
-    return DataHolder::GetInstance().GetTransactionManager()->getWallets().at(currency);
+    return DataHolder::getInstance().getTransactionManager()->getWallets().at(currency);
 }
 
 void testManualEntry() {
-    DataHolder::GetInstance().resetForTests();
+    DataHolder::getInstance().resetForTests();
     SECTION("manual: serde (the T line) + validation");
     {
         BalanceSheet sheet;
@@ -982,7 +982,7 @@ void testManualEntry() {
         const int cdc = static_cast<int>(Mode::CDC);
         CHECK(initWithData(APPEND_FILE_A, cdc, "tests.log", 0));
         calculateBalances();
-        auto *tm = DataHolder::GetInstance().GetTransactionManager();
+        auto *tm = DataHolder::getInstance().getTransactionManager();
         const auto preWallets = getWalletsAsStrings();
         const size_t preTx = getTransactionsAsStrings().size();
         const size_t preOut = tm->getOutWallets().size();
@@ -1078,10 +1078,10 @@ void testManualEntry() {
 
     SECTION("manual: a manual-only user gets a live ledger");
     {
-        DataHolder::GetInstance().SetTransactionManager(std::make_unique<TransactionManager>());
-        CHECK(!DataHolder::GetInstance().isInitialized());
+        DataHolder::getInstance().setTransactionManager(std::make_unique<TransactionManager>());
+        CHECK(!DataHolder::getInstance().isInitialized());
         CHECK(sheetSet("T;o1;2024-01-01T00:00:00;BUY;ADA;100;30;-"));
-        CHECK(DataHolder::GetInstance().isInitialized());
+        CHECK(DataHolder::getInstance().isInitialized());
         CHECK(getTransactionsAsStrings().size() == 1);
         CHECK_NEAR(liveWallet("ADA").getBalance(), 100.0, 1e-12);
         CHECK(sheetDelete("To1"));
@@ -1100,7 +1100,7 @@ void testCoreLogLevel() {
     CHECK(coreQuery("LOGLEVEL;9") == std::vector<std::string>{"2"});
     CHECK(coreQuery("LOGLEVEL;x") == std::vector<std::string>{"2"});
     CHECK(init("tests.log", ""));
-    CHECK(FileLog::getMaxLogLevel() == FileLog::LOG_VERBOSE);
+    CHECK(FileLog::getMaxLogLevel() == FileLog::kVerbose);
     CHECK(coreQuery("LOGLEVEL;3") == std::vector<std::string>{"3"});
-    CHECK(FileLog::getMaxLogLevel() == FileLog::LOG_DEBUG);
+    CHECK(FileLog::getMaxLogLevel() == FileLog::kDebug);
 }

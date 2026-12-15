@@ -2,9 +2,14 @@
 #include "BaseTransaction.h"
 #include "../FileLog.h"
 
+#include <algorithm>
+#include <array>
+
+namespace {
 // Monotonic per process; the v3 state blob restores it via the guarded
 // setter, so a relaunched core never re-issues an id of a saved transaction.
 int txIdCounter;
+} // namespace
 
 BaseTransaction::BaseTransaction() = default;
 
@@ -178,6 +183,10 @@ int BaseTransaction::getTxIdCounter() {
     return txIdCounter;
 }
 
+void BaseTransaction::resetTxIdCounterForTests() {
+    txIdCounter = 0;
+}
+
 int BaseTransaction::nextTransactionId() {
     return txIdCounter++;
 }
@@ -209,12 +218,9 @@ void BaseTransaction::setTransactionData(const TransactionStruct &txStruct) {
 }
 
 //! Check if a currency string represents a fiat currency (EUR, USD, etc.)
-bool BaseTransaction::isFiatCurrency(const std::string &currency) {
-    static const std::vector<std::string> fiatCurrencies = {
+bool BaseTransaction::isFiatCurrency(std::string_view currency) {
+    static constexpr std::array<std::string_view, 9> fiatCurrencies = {
         "EUR", "USD", "GBP", "CHF", "JPY", "CNY", "CAD", "AUD", "NZD"
     };
-    for (const auto &fiat: fiatCurrencies) {
-        if (currency == fiat) return true;
-    }
-    return false;
+    return std::ranges::find(fiatCurrencies, currency) != fiatCurrencies.end();
 }

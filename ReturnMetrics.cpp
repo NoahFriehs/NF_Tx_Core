@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -30,12 +31,6 @@ constexpr int kRootIters = 120;
 constexpr double kMaxUnvaluedShare = 0.25;
 
 const char *kTag = "ReturnMetrics";
-
-//! Strict "YYYY-MM-DD" (calendar-checked, e.g. 2023-02-30 is rejected);
-//! the day number, or -1 for anything malformed.
-long long dayOf(const std::string &key) {
-    return DateUtil::parseIsoDay(key).value_or(-1);
-}
 
 //! Full-token double parse: the whole token must be consumed and the
 //! value finite (no trailing garbage, no inf/nan).
@@ -84,14 +79,16 @@ std::string ReturnMetrics::compute(const std::string &series) {
         if (!raw.empty() && raw.back() == '\r') raw.pop_back(); // CRLF-safe
         if (raw.empty()) continue;
         const std::vector<std::string> f = TextUtil::splitRaw(raw, ';');
+        // The day: strict "YYYY-MM-DD", calendar-checked (2023-02-30 is rejected).
+        const std::optional<long long> day =
+                (f.size() == 4 || f.size() == 5) && f[0] == "R" ? DateUtil::parseIsoDay(f[1]) : std::nullopt;
         DayLine line{-1, 0.0, 0.0, 0.0};
-        if ((f.size() != 4 && f.size() != 5) || f[0] != "R" || dayOf(f[1]) < 0 ||
-            !parseDouble(f[2], &line.value) || !parseDouble(f[3], &line.flow) ||
+        if (!day || !parseDouble(f[2], &line.value) || !parseDouble(f[3], &line.flow) ||
             (f.size() == 5 && f[4] != "-" && !parseDouble(f[4], &line.benchmark))) {
             FileLog::w(kTag, "Ignoring malformed return-series line: " + raw);
             continue;
         }
-        line.day = dayOf(f[1]);
+        line.day = *day;
         lines.push_back(line);
     }
     if (lines.empty()) return {};
