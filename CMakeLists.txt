@@ -37,6 +37,10 @@ set(NF_TX_CORE_SOURCES
         SheetSerde.cpp
         TradeRepublic.cpp
         Transaction/BaseTransaction.cpp
+        Transaction/ParseBlockPit.cpp
+        Transaction/ParseCDC.cpp
+        Transaction/ParseCurve.cpp
+        Transaction/ParseKraken.cpp
         TransactionManager.cpp
         TransactionManagerAppend.cpp
         TransactionManagerBrokers.cpp

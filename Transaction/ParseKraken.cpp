@@ -1,0 +1,134 @@
+// BaseTransaction: the Kraken trades and ledger CSV rows.
+
+#include <algorithm>
+#include "BaseTransaction.h"
+#include "../RowSource.h"
+#include "../Util/Util.h"
+
+void BaseTransaction::parseKraken(const std::string &txString) {
+    source = RowSourceTag::kKraken;
+    //"txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers"
+    //"T67CDX-SB6EI-XIRITS","O3VT22-PENXL-5BRYNG","XXBTZEUR","2023-06-19 13:34:05.4856","buy","limit",24300.00000,49.99992,0.13000,0.00205761,0.00000,"initiated","LUBMNQ-ZAVX6-IGKZMJ,LWLY4J-OZSCV-P4RHND"
+    // Quote-aware split: the ledgers field contains commas.
+    auto tx = splitCsvLine(txString, ',');
+
+    // Guard the unbounded column accesses below (operator[] does not check).
+    // Columns up to vol are required; the split drops empty trailing
+    // fields, so a row with an empty misc and ledgers ends at margin.
+    if (tx.size() < 10) {
+        throw std::invalid_argument(
+                "Kraken line needs at least 10 columns, got " + std::to_string(tx.size()));
+    }
+    const long double cost = std::stold(tx[7]);
+    const long double fee = std::stold(tx[8]);
+    const long double vol = std::stold(tx[9]);
+    transactionId = nextTransactionId();
+    transactionDate = TimestampConverter::stringToTm(tx[3]);
+    description = tx[2] + "   " + (tx.size() > 11 ? tx[11] : std::string());
+    transactionTypeString = tx[4];
+    feeAmount = fee;
+    const bool buy = tx[4] == "buy";
+    // The base coin moves either way; cost and fee are in the quote.
+    const auto [base, quote] = splitKrakenPair(tx[2]);
+    if (!quote.empty() && !isFiatCurrency(quote)) {
+        // A crypto quote ("XETHXXBT", "SOLUSDT") is a swap: one coin in, the
+        // other out, no cash side. The fee is paid in the quote, on top of
+        // the cost of a buy and out of the proceeds of a sale.
+        transactionTypeString = "Swap";
+        transactionType = STRING;
+        if (buy) {
+            currencyType = base;
+            amount = vol;
+            toCurrencyType = quote;
+            toAmount = cost + fee;
+        } else {
+            currencyType = quote;
+            amount = cost - fee;
+            toCurrencyType = base;
+            toAmount = vol;
+        }
+        return;
+    }
+    currencyType = base;
+    // A non-EUR fiat cost is converted to EUR by the parser (the native
+    // currency rides in notes, as on a CDC row).
+    if (quote != "EUR" && !quote.empty()) notes = quote;
+    // The fee is part of what a buy cost and comes out of what a sale
+    // returns (the rule every source follows).
+    nativeAmount = buy ? cost + fee : cost - fee;
+    if (buy) {
+        amount = vol;
+        transactionType = crypto_purchase;
+    } else {
+        // A sale: the coin leaves, the proceeds arrive in cash (as a CDC sale).
+        amount = -vol;
+        transactionType = crypto_viban_exchange;
+        toCurrencyType = quote;
+        toAmount = cost - fee;
+    }
+}
+
+bool BaseTransaction::KrakenLedgerColumns::fromHeader(const std::string &header, KrakenLedgerColumns &out) {
+    const auto f = splitCsvLine(header, ',');
+    auto at = [&](const char *name) {
+        for (size_t i = 0; i < f.size(); ++i)
+            if (f[i] == name) return static_cast<int>(i);
+        return -1;
+    };
+    KrakenLedgerColumns c;
+    c.txid = at("txid");
+    c.time = at("time");
+    c.type = at("type");
+    c.subtype = at("subtype");
+    c.asset = at("asset");
+    c.amount = at("amount");
+    c.fee = at("fee");
+    if (c.txid < 0 || c.time < 0 || c.type < 0 || c.asset < 0 || c.amount < 0 || at("refid") < 0) return false;
+    out = c;
+    return true;
+}
+
+bool BaseTransaction::parseKrakenLedger(const std::string &txString, const KrakenLedgerColumns &c) {
+    source = RowSourceTag::kKraken;
+    auto tx = splitCsvLine(txString, ',');
+    const int need = std::max({c.txid, c.time, c.type, c.subtype, c.asset, c.amount, c.fee});
+    if (static_cast<int>(tx.size()) <= need) {
+        throw std::invalid_argument(
+                "Kraken ledger line needs " + std::to_string(need + 1) + " columns, got " + std::to_string(tx.size()));
+    }
+    auto col = [&](int i) { return i < 0 ? std::string() : tx[static_cast<size_t>(i)]; };
+    const std::string type = col(c.type);
+    const std::string asset = getKrakenCurrencyType(col(c.asset));
+    const long double value = std::stold(col(c.amount));
+    const long double fee = col(c.fee).empty() ? 0.0L : std::stold(col(c.fee));
+    // Trades are booked from the trades history; spot <-> staking moves,
+    // margin and adjustments move nothing the app tracks. Fiat deposits and
+    // withdrawals stay out too: the trades path books no cash side for buys,
+    // so deposited money would count twice (as cash and as the coins).
+    // An "earn" row is income only as a reward: its allocation, deallocation,
+    // autoallocation and migration rows move coins between the Spot and Earn
+    // balances (the positive leg would count the moved coins again).
+    const std::string subtype = col(c.subtype);
+    const bool earnReward = type == "earn" && (subtype.empty() || subtype == "reward");
+    const bool reward = (type == "staking" || earnReward || type == "reward" || type == "dividend") && value > 0;
+    const bool move = (type == "deposit" || type == "withdrawal") && !isFiatCurrency(asset);
+    if (!reward && !move) return false;
+    transactionId = nextTransactionId();
+    transactionDate = TimestampConverter::stringToTm(col(c.time));
+    transactionHash = "krl:" + col(c.txid);
+    description = "Kraken " + type + (subtype.empty() ? "" : " " + subtype);
+    transactionTypeString = type;
+    currencyType = asset;
+    if (reward) {
+        transactionType = crypto_earn_interest_paid;
+        amount = value - fee;
+    } else if (type == "deposit") {
+        transactionType = crypto_deposit;
+        amount = value - fee;
+    } else {
+        // The ledger's withdrawal amount is negative; the fee is on top.
+        transactionType = crypto_withdrawal;
+        amount = value - fee;
+    }
+    return true;
+}
