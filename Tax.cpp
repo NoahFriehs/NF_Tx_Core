@@ -120,24 +120,31 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
     return {out.begin(), out.end()};
 }
 
-std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
-                                 const std::map<std::pair<int, std::string>, double> &deemed,
-                                 const std::set<int> &options,
-                                 const std::vector<Received> &received, int thisYear) {
-    const std::map<std::string, double> price = parsePrices(prices);   // "FX;USD;2024-03-01" -> value
+namespace {
 
-    std::vector<std::string> warnings;
+// Basis carried from a swap's out legs to its in legs. A row that holds
+// both legs (a BlockPit or Kraken swap) is its own group; separate out
+// and in rows (CDC swaps, dust conversions) group by their minute.
+struct SwapGroup {
+    double carried = 0;
+    int ins = 0;
+    bool outSeen = false;
+    // The swap realizes (old regime): the in legs are fresh
+    // acquisitions at market value, Alt or Neu by their own day.
+    bool realizes = false;
+};
+
+// One compute() run: the inputs, the per-year accumulators and the
+// drill-down ids, with the passes that book the events into them.
+struct Computation {
+    const std::map<std::pair<int, std::string>, double> &deemed;
+    const std::vector<Received> &received;
+    const std::map<std::string, double> price;   // "FX;USD;2024-03-01" -> value
+    const std::vector<Event> events;
+    const bool option2022;
+    const int openFrom;
+
     std::set<std::string> missing;
-    auto eur = [&](double amount, const std::string &cur, const std::string &day) {
-        if (cur == "EUR") return amount;
-        auto it = price.find("FX;" + cur + ";" + day);
-        if (it == price.end()) {
-            missing.insert(cur + ";" + day);
-            return 0.0;
-        }
-        return amount * it->second;
-    };
-
     std::map<std::string, Holding> holdings;
     std::map<int, Year> years;
     std::map<std::string, int> skipped;
@@ -145,26 +152,12 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     std::map<int, int> unpairedIn;   // year -> deposits with no matching withdrawal
     std::map<int, double> paidIn;    // year -> coins received as a payment, EUR
     std::set<std::string> giftBasis; // "coin;day" of gifts without the donor's cost
-    auto markOf = [&received](const Event &e) -> const Received * {
-        char minute[64]; // room for any int tm field, not only real dates
-        std::snprintf(minute, sizeof(minute), "%04d-%02d-%02d %02d:%02d", e.date.tm_year + 1900,
-                      e.date.tm_mon + 1, e.date.tm_mday, e.date.tm_hour, e.date.tm_min);
-        for (const auto &r: received)
-            if (r.coin == e.coin && r.minute == minute && std::fabs(r.amount - e.qty) <= 1e-9 * std::max(1.0, r.amount))
-                return &r;
-        return nullptr;
-    };
     std::vector<std::string> disposals;
     std::map<std::string, Position> positions;
     std::map<int, SecYear> secYears;
     std::vector<std::string> secDisposals;
     // Drill-down: the rows behind each figure ("SELL:2024" -> ids).
     std::map<std::string, std::vector<int>> ids;
-    auto note = [&ids](const std::string &ref, int id) {
-        auto &list = ids[ref];
-        if (list.empty() || list.back() != id) list.push_back(id);
-    };
-    const std::vector<Event> events = allEvents(rows);
     // Funds held at a year's end before the broker withholds: their deemed
     // distributions are not in the statement. An entered one is taxed in
     // that year and raises the fund's basis, so a later sale does not tax
@@ -182,12 +175,54 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
     std::set<std::pair<int, std::string>> covered;
     // Per fund: the last broker deemed distribution per share held, and its day.
     std::map<std::string, std::pair<double, std::string>> lastPerShare;
-    for (const auto &e: events)
-        if (e.kind == Kind::TaxPaid && e.deemedTax && IdUtil::isFundIsin(e.coin))
-            covered.insert({e.date.tm_year + 1900 - 1, e.coin});
     int lastYear = 0;
-    const int openFrom = thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900;
-    auto closeYearsBefore = [&](int year) {
+    std::map<int, int> legsOfRow;   // id -> 1 out, 2 in, 3 both
+    std::map<std::string, SwapGroup> swaps;
+
+    Computation(const std::vector<BaseTransaction> &rows, const std::string &prices,
+                const std::map<std::pair<int, std::string>, double> &deemed, const std::set<int> &options,
+                const std::vector<Received> &received, int thisYear)
+        : deemed(deemed), received(received), price(parsePrices(prices)), events(allEvents(rows)),
+          option2022(options.count(kOptionYear) > 0),
+          openFrom(thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900) {
+        for (const auto &e: events)
+            if (e.kind == Kind::TaxPaid && e.deemedTax && IdUtil::isFundIsin(e.coin))
+                covered.insert({e.date.tm_year + 1900 - 1, e.coin});
+        for (const auto &e: events) {
+            if (e.kind == Kind::SwapOut) legsOfRow[e.id] |= 1;
+            if (e.kind == Kind::SwapIn) legsOfRow[e.id] |= 2;
+        }
+        for (const auto &e: events)
+            if (e.kind == Kind::SwapIn) ++swaps[swapKey(e)].ins;
+    }
+
+    double eur(double amount, const std::string &cur, const std::string &day) {
+        if (cur == "EUR") return amount;
+        auto it = price.find("FX;" + cur + ";" + day);
+        if (it == price.end()) {
+            missing.insert(cur + ";" + day);
+            return 0.0;
+        }
+        return amount * it->second;
+    }
+
+    const Received *markOf(const Event &e) const {
+        char minute[64]; // room for any int tm field, not only real dates
+        std::snprintf(minute, sizeof(minute), "%04d-%02d-%02d %02d:%02d", e.date.tm_year + 1900,
+                      e.date.tm_mon + 1, e.date.tm_mday, e.date.tm_hour, e.date.tm_min);
+        for (const auto &r: received)
+            if (r.coin == e.coin && r.minute == minute && std::fabs(r.amount - e.qty) <= 1e-9 * std::max(1.0, r.amount))
+                return &r;
+        return nullptr;
+    }
+
+    void note(const std::string &ref, int id) {
+        auto &list = ids[ref];
+        if (list.empty() || list.back() != id) list.push_back(id);
+    }
+
+    // The deemed pass: closes the years before [year] for the funds held.
+    void closeYearsBefore(int year) {
         if (lastYear == 0) lastYear = year;
         for (; lastYear < year; ++lastYear) {
             if (lastYear >= kWithheldFromYear && lastYear >= openFrom) continue;
@@ -235,12 +270,11 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 deemedFunds.push_back(head + num(it->second));
             }
         }
-    };
+    }
+
     // Books a disposal's consumed portions: Alt held over a year tax-free,
     // the old regime's (held at most a year) as speculation, Neu at 27.5 %.
-    // Returns the proceeds of the portions that were realized.
-    const bool option2022 = options.count(kOptionYear) > 0;
-    auto realize = [&](const Event &e, const std::string &day, double proceeds, const Consumed &c, Year &y) {
+    void realize(const Event &e, const std::string &day, double proceeds, const Consumed &c, Year &y) {
         const bool oldRegime = e.day < kOldRegimeEndDay;
         const bool neuAtRate = !oldRegime || (option2022 && e.day >= kOptionFromDay);
         auto row = [&](double qty, double share, double basis, const char *tag) {
@@ -270,31 +304,13 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
             }
             row(neuQty, share, c.neuBasis, neuAtRate ? "NEU" : "SPEC");
         }
-    };
-    // Basis carried from a swap's out legs to its in legs. A row that holds
-    // both legs (a BlockPit or Kraken swap) is its own group; separate out
-    // and in rows (CDC swaps, dust conversions) group by their minute.
-    struct SwapGroup {
-        double carried = 0;
-        int ins = 0;
-        bool outSeen = false;
-        // The swap realizes (old regime): the in legs are fresh
-        // acquisitions at market value, Alt or Neu by their own day.
-        bool realizes = false;
-    };
-    std::map<int, int> legsOfRow;   // id -> 1 out, 2 in, 3 both
-    for (const auto &e: events) {
-        if (e.kind == Kind::SwapOut) legsOfRow[e.id] |= 1;
-        if (e.kind == Kind::SwapIn) legsOfRow[e.id] |= 2;
     }
-    auto swapKey = [&legsOfRow](const Event &e) {
+
+    std::string swapKey(const Event &e) {
         return legsOfRow[e.id] == 3 ? "r" + std::to_string(e.id) : "m" + std::to_string(e.minute);
-    };
-    std::map<std::string, SwapGroup> swaps;
-    for (const auto &e: events)
-        if (e.kind == Kind::SwapIn) ++swaps[swapKey(e)].ins;
-    for (size_t i = 0; i < events.size(); ++i) {
-        const Event &e = events[i];
+    }
+
+    void book(const Event &e) {
         const std::string day = dayOf(e.date);
         const int year = e.date.tm_year + 1900;
         const std::string y4 = std::to_string(year);
@@ -370,7 +386,7 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 default:
                     break;
             }
-            continue;
+            return;
         }
         Holding &h = holdings[e.coin];
         switch (e.kind) {
@@ -512,69 +528,82 @@ std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const
                 break;
         }
     }
+
+    std::vector<std::string> report() const {
+        std::vector<std::string> out;
+        for (const auto &[year, y]: years) {
+            const double net = y.gains - y.losses;
+            out.push_back("TY;" + std::to_string(year) + ";" + num(y.gains) + ";" + num(y.losses) + ";" +
+                          num(y.taxFreeAlt) + ";" + num(net) + ";" + num(std::max(0.0, net) * kRate) + ";" +
+                          std::to_string(y.disposals) + ";" + std::to_string(y.rewards) + ";" + num(y.specGains) +
+                          ";" + num(y.specLosses));
+            if (y.optionSales > 0)
+                out.push_back(std::string("TW;") + (option2022 ? "OPT2022ON;" : "OPT2022;") + std::to_string(year) +
+                              ";" + std::to_string(y.optionSales));
+            if (y.oldRewards > 0)
+                out.push_back("TW;OLDREWARD;" + std::to_string(year) + ";" + std::to_string(y.oldRewards));
+        }
+        out.insert(out.end(), disposals.begin(), disposals.end());
+        for (const auto &[year, sy]: secYears) {
+            const double net = sy.gains - sy.losses + sy.dividends + sy.interest + sy.deemed;
+            const double taxed = sy.gains - sy.losses + sy.dividends + sy.deemed;
+            const double kest = std::max(0.0, taxed) * kRate + std::max(0.0, sy.interest) * kInterestRate;
+            out.push_back("TS;" + std::to_string(year) + ";" + num(sy.gains) + ";" + num(sy.losses) + ";" +
+                          num(sy.dividends) + ";" + num(sy.interest) + ";" + num(net) + ";" +
+                          num(kest) + ";" + num(sy.withheld) + ";" +
+                          (year >= kWithheldFromYear ? "WITHHELD" : "OWED") + ";" + std::to_string(sy.disposals) + ";" +
+                          num(sy.deemed));
+        }
+        for (const auto &[year, sy]: secYears) {
+            const std::pair<const char *, const Scope *> scopes[] = {{"F", &sy.foreign}, {"D", &sy.domestic}};
+            for (const auto &[tag, s]: scopes) {
+                if (!s->any) continue;
+                out.push_back("TK;" + std::to_string(year) + ";" + tag + ";" + num(s->gains) + ";" + num(s->losses) +
+                              ";" + num(s->dividends) + ";" + num(s->fundDistributions) + ";" + num(s->interest) + ";" +
+                              num(s->deemed) + ";" + num(s->withheld));
+            }
+        }
+        out.insert(out.end(), secDisposals.begin(), secDisposals.end());
+        out.insert(out.end(), deemedFunds.begin(), deemedFunds.end());
+        for (const int year: deemedYears) out.push_back("TW;DEEMED;" + std::to_string(year) + ";0");
+        std::map<int, int> netSales;
+        for (const auto &[year, day]: taxedSales)
+            if (taxRowDays.count(day) == 0) ++netSales[year];
+        for (const auto &[year, count]: netSales)
+            out.push_back("TW;NETSALE;" + std::to_string(year) + ";" + std::to_string(count));
+        for (const auto &[coin, qty]: uncovered) out.push_back("TW;UNCOVERED;" + coin + ";" + num(qty));
+        for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);
+        // The figures of these years count a missing price as 0 €.
+        std::map<std::string, int> incomplete;
+        for (const auto &m: missing) ++incomplete[m.substr(m.rfind(';') + 1, 4)];   // coin;YYYY-MM-DD
+        for (const auto &[year, count]: incomplete)
+            out.push_back("TW;INCOMPLETE;" + year + ";" + std::to_string(count));
+        for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));
+        for (const auto &[year, count]: unpairedIn)
+            out.push_back("TW;UNPAIREDIN;" + std::to_string(year) + ";" + std::to_string(count));
+        for (const auto &[year, value]: paidIn) out.push_back("TOI;" + std::to_string(year) + ";" + num(value));
+        for (const auto &g: giftBasis) out.push_back("TW;GIFTBASIS;" + g);
+        for (const auto &[ref, list]: ids) {
+            std::string line = "TI;" + ref + ";";
+            for (size_t i = 0; i < list.size(); ++i) line += (i ? "," : "") + std::to_string(list[i]);
+            out.push_back(line);
+        }
+        return out;
+    }
+};
+
+} // namespace
+
+std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
+                                 const std::map<std::pair<int, std::string>, double> &deemed,
+                                 const std::set<int> &options,
+                                 const std::vector<Received> &received, int thisYear) {
+    Computation run(rows, prices, deemed, options, received, thisYear);
+    for (const auto &e: run.events) run.book(e);
     // Funds still held run up to the year before the broker withholds, or
     // up to the open year when it is known.
-    if (lastYear != 0) closeYearsBefore(std::max({lastYear + 1, kWithheldFromYear, thisYear}));
-
-    std::vector<std::string> out;
-    for (const auto &[year, y]: years) {
-        const double net = y.gains - y.losses;
-        out.push_back("TY;" + std::to_string(year) + ";" + num(y.gains) + ";" + num(y.losses) + ";" +
-                      num(y.taxFreeAlt) + ";" + num(net) + ";" + num(std::max(0.0, net) * kRate) + ";" +
-                      std::to_string(y.disposals) + ";" + std::to_string(y.rewards) + ";" + num(y.specGains) +
-                      ";" + num(y.specLosses));
-        if (y.optionSales > 0)
-            out.push_back(std::string("TW;") + (option2022 ? "OPT2022ON;" : "OPT2022;") + std::to_string(year) +
-                          ";" + std::to_string(y.optionSales));
-        if (y.oldRewards > 0)
-            out.push_back("TW;OLDREWARD;" + std::to_string(year) + ";" + std::to_string(y.oldRewards));
-    }
-    out.insert(out.end(), disposals.begin(), disposals.end());
-    for (const auto &[year, sy]: secYears) {
-        const double net = sy.gains - sy.losses + sy.dividends + sy.interest + sy.deemed;
-        const double taxed = sy.gains - sy.losses + sy.dividends + sy.deemed;
-        const double kest = std::max(0.0, taxed) * kRate + std::max(0.0, sy.interest) * kInterestRate;
-        out.push_back("TS;" + std::to_string(year) + ";" + num(sy.gains) + ";" + num(sy.losses) + ";" +
-                      num(sy.dividends) + ";" + num(sy.interest) + ";" + num(net) + ";" +
-                      num(kest) + ";" + num(sy.withheld) + ";" +
-                      (year >= kWithheldFromYear ? "WITHHELD" : "OWED") + ";" + std::to_string(sy.disposals) + ";" +
-                      num(sy.deemed));
-    }
-    for (const auto &[year, sy]: secYears) {
-        const std::pair<const char *, const Scope *> scopes[] = {{"F", &sy.foreign}, {"D", &sy.domestic}};
-        for (const auto &[tag, s]: scopes) {
-            if (!s->any) continue;
-            out.push_back("TK;" + std::to_string(year) + ";" + tag + ";" + num(s->gains) + ";" + num(s->losses) +
-                          ";" + num(s->dividends) + ";" + num(s->fundDistributions) + ";" + num(s->interest) + ";" +
-                          num(s->deemed) + ";" + num(s->withheld));
-        }
-    }
-    out.insert(out.end(), secDisposals.begin(), secDisposals.end());
-    out.insert(out.end(), deemedFunds.begin(), deemedFunds.end());
-    for (const int year: deemedYears) out.push_back("TW;DEEMED;" + std::to_string(year) + ";0");
-    std::map<int, int> netSales;
-    for (const auto &[year, day]: taxedSales)
-        if (taxRowDays.count(day) == 0) ++netSales[year];
-    for (const auto &[year, count]: netSales)
-        out.push_back("TW;NETSALE;" + std::to_string(year) + ";" + std::to_string(count));
-    for (const auto &[coin, qty]: uncovered) out.push_back("TW;UNCOVERED;" + coin + ";" + num(qty));
-    for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);
-    // The figures of these years count a missing price as 0 €.
-    std::map<std::string, int> incomplete;
-    for (const auto &m: missing) ++incomplete[m.substr(m.rfind(';') + 1, 4)];   // coin;YYYY-MM-DD
-    for (const auto &[year, count]: incomplete)
-        out.push_back("TW;INCOMPLETE;" + year + ";" + std::to_string(count));
-    for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));
-    for (const auto &[year, count]: unpairedIn)
-        out.push_back("TW;UNPAIREDIN;" + std::to_string(year) + ";" + std::to_string(count));
-    for (const auto &[year, value]: paidIn) out.push_back("TOI;" + std::to_string(year) + ";" + num(value));
-    for (const auto &g: giftBasis) out.push_back("TW;GIFTBASIS;" + g);
-    for (const auto &[ref, list]: ids) {
-        std::string line = "TI;" + ref + ";";
-        for (size_t i = 0; i < list.size(); ++i) line += (i ? "," : "") + std::to_string(list[i]);
-        out.push_back(line);
-    }
-    return out;
+    if (run.lastYear != 0) run.closeYearsBefore(std::max({run.lastYear + 1, kWithheldFromYear, thisYear}));
+    return run.report();
 }
 
 IncomeData income(const std::vector<BaseTransaction> &rows, const std::string &prices) {
