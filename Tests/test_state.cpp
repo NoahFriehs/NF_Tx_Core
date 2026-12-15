@@ -306,6 +306,8 @@ void testNativeFx() {
         any.tm_year = 124;
         any.tm_mday = 1;
         CHECK(TransactionParser::fxRateOn("GBP", any) == 0.0);
+        // A field past the rate rejects the line (no "0.9;x" read as 0.9).
+        CHECK(TransactionParser::setFxRates({"USD;2024-03-01;0.9;x", "USD;2024-03-01;0.9;"}) == 0);
         CHECK(TransactionParser::setFxRates({}) == 0);
         CHECK(on(2024, 3, 1) == 0.0);
     }
@@ -1859,6 +1861,12 @@ void testRowSource() {
     CHECK(guessRowSource("krl:L1", "", "", false) == "kraken");
     CHECK(guessRowSource("", "Source: Kraken", "Trade", false) == "blockpit");
     CHECK(guessRowSource("t3", "EUR (USD 200) | Source: Kraken", "Trade", false) == "blockpit");
+    CHECK(guessRowSource("t4", "USD | Source: Kraken | Comment: x", "Trade", false) == "blockpit");
+    // The mark leads the notes or follows a " | ": a "Source: " inside other
+    // text, or on a hash-prefixed row, is no BlockPit row (the same rule
+    // picks the rows the BlockPit overlap check compares against).
+    CHECK(guessRowSource("", "Open Source: x", "crypto_purchase", false) == "cdc");
+    CHECK(guessRowSource("mp:p:BUY:1", "Source: Kraken", "", false) == "mapped");
     CHECK(guessRowSource("", "", "Swap", false) == "kraken");
     CHECK(guessRowSource("", "EUR", "buy", false) == "kraken");
     CHECK(guessRowSource("", "USD", "crypto_purchase", false) == "cdc");

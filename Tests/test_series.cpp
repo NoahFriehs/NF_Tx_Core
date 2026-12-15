@@ -125,6 +125,8 @@ void testBlockPitStockSplit() {
         CHECK(parseBlockPit("08.06.2022 17:05:55;Bitpanda;Airdrop;;;AMZN;0.0017584;;;Stock Reward;f071;API;Bitpanda")
                       .getTransactionType() == crypto_airdrop_credited);
         CHECK(ttConverter("stock_split") == stock_split);
+        CHECK(ttConverter("Stock_Split") == stock_split);
+        CHECK(ttConverter("STOCK_SPLIT\xC3\x84") == STRING);   // a UTF-8 tail: no kind, no UB
     }
 
     SECTION("A split adds shares: no bonus, nothing spent");

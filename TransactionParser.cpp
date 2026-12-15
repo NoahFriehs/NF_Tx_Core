@@ -61,6 +61,8 @@ bool looksLikeCardRow(const std::string &line) {
     fields.push_back(field);
     if (fields.size() < 10) return false;
     std::string kind = fields[fields.size() - 2];
+    // Blanks and tabs only: the field is never the line's last, so a CR
+    // cannot reach it.
     const auto first = kind.find_first_not_of(" \t");
     const auto last = kind.find_last_not_of(" \t");
     kind = first == std::string::npos ? "" : kind.substr(first, last - first + 1);

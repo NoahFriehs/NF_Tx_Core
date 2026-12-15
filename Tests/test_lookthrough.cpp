@@ -113,7 +113,16 @@ static void testFundSplitSheet() {
     CHECK(sheet.getFundSplits().empty());
 }
 
+static void testLookThroughRawFields() {
+    SECTION("look-through: a fetched line with a stray ';' is skipped, not shifted");
+    const auto fetched = LookThrough::parseFetched(
+            "FC;IE00B4L5Y983;SECTOR;IT;80|FC;IE00B4L5Y983;SECTOR;Real;Estate;20|FC;IE00B4L5Y983;SECTOR;;5");
+    CHECK(fetched.size() == 1 && fetched.at("IE00B4L5Y983").at("SECTOR").size() == 1);
+    CHECK_NEAR(fetched.at("IE00B4L5Y983").at("SECTOR").at("IT"), 80, 1e-9);
+}
+
 void testLookThrough() {
+    testLookThroughRawFields();
     testLookThroughSlices();
     testLookThroughScaling();
     testLookThroughUnpriced();

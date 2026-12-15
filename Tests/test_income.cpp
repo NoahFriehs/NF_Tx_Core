@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "../Income.h"
 #include "../Spending.h"
+#include "../MappedCsv.h"
 
 static bool has(const std::vector<std::string> &lines, const std::string &line) {
     return std::find(lines.begin(), lines.end(), line) != lines.end();
@@ -138,7 +139,43 @@ static void testIncomeTradeRepublicStatement() {
     CHECK_NEAR(data.rows[1].heldQty, 2.0, 1e-9);
 }
 
+static void testIncomeForeignRate() {
+    SECTION("income: a foreign dividend is valued at the day's rate, unpriced without it");
+    auto lines = loadFixture("mapped_broker.csv");
+    if (lines.size() < 4) return;
+    // The distribution paid in USD (needs asks for its rate).
+    const std::string from = "12,50;;3,44;EUR;R3";
+    CHECK(lines[3].find(from) != std::string::npos);
+    lines[3].replace(lines[3].find(from), from.size(), "12,50;;3,44;USD;R3");
+    MappedCsv::Profile p;
+    CHECK(MappedCsv::fromLine(
+            "MP;u-broker;Broker;d=%3B|dc=,|df=%25d.%25m.%25Y|hr=0|c.amount=Betrag|c.currency=W\xC3\xA4hrung|"
+            "c.date=Datum|c.fee=Geb\xC3\xBChr|c.id=Referenz|c.isin=ISIN|c.kind=Typ|c.name=Bezeichnung|"
+            "c.price=Kurs|c.quantity=St\xC3\xBC" "ck|c.tax=Steuer|k.Einzahlung=DEPOSIT|k.Kauf=BUY|k.Verkauf=SELL|"
+            "k.Aussch\xC3\xBCttung=DIVIDEND|k.Zinsen=INTEREST|k.Steuer=TAX|k.Geb\xC3\xBChr=FEE|kd=IGNORE|sg=bykind|"
+            "cu=EUR|t=securities|cl=1",
+            p));
+    TransactionManager tm;
+    tm.importMapped(lines, p);
+    const auto needs = Tax::needs(tm.getTransactions());
+    CHECK(std::find(needs.begin(), needs.end(), "FX;USD;2025-03-15") != needs.end());
+    auto dividend = [](const Tax::IncomeData &data) -> const Tax::IncomeRow * {
+        for (const auto &r: data.rows)
+            if (!r.interest && !r.tax && r.isin == "IE00B4L5Y983") return &r;
+        return nullptr;
+    };
+    const auto none = Tax::income(tm.getTransactions(), "");
+    const Tax::IncomeRow *bare = dividend(none);
+    CHECK(bare != nullptr && !bare->priced && bare->gross == 0.0);
+    // Income::compute counts it as IW;NOPRICE (the flag is the rate signal).
+    const auto rated = Tax::income(tm.getTransactions(), "FX;USD;2025-03-15;0.9");
+    const Tax::IncomeRow *priced = dividend(rated);
+    CHECK(priced != nullptr && priced->priced);
+    if (priced != nullptr) CHECK_NEAR(priced->gross, 12.5 * 0.9, 1e-9);
+}
+
 void testIncome() {
+    testIncomeForeignRate();
     testIncomeFlags();
     testIncomeCadenceAndProjection();
     testIncomeTradeRepublicExport();

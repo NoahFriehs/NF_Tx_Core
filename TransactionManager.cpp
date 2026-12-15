@@ -997,10 +997,11 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
 namespace {
 
 // A BlockPit row: its parser keeps the source in the notes (after a
-// currency code when the row was in another fiat).
+// currency code when the row was in another fiat). The row-source guess
+// owns that rule.
 bool isBlockPitRow(const BaseTransaction &tx) {
-    return tx.getNotes().find("Source: ") != std::string::npos &&
-           !RowHash::isManual(tx.getTransactionHash());
+    return guessRowSource(tx.getTransactionHash(), tx.getNotes(), tx.getTransactionTypeString(), false) ==
+           RowSourceTag::kBlockPit;
 }
 
 struct Leg {

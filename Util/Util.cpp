@@ -1,15 +1,15 @@
 
 #include "Util.h"
 #include "../FileLog.h"
+#include "Text.h"
 #include <iomanip>
 #include <map>
 #include <algorithm>
 #include <cctype>
 
 TransactionType ttConverter(const std::string &s) {
-    std::string lowercase = s;
-    // Convert the input string to lowercase for case-insensitive comparison
-    std::transform(lowercase.begin(), lowercase.end(), lowercase.begin(), ::tolower);
+    // Case-insensitive; bytes >= 0x80 never reach ::tolower as a negative char.
+    const std::string lowercase = TextUtil::lower(s);
 
     if (lowercase == "crypto_purchase") return crypto_purchase;
     if (lowercase == "supercharger_deposit") return supercharger_deposit;

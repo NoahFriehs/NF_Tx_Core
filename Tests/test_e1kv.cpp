@@ -201,7 +201,19 @@ static void testE1kvTradeRepublic() {
     CHECK(has(out, "KN;2025;WITHHELD;-"));
 }
 
+static void testE1kvRawFields() {
+    SECTION("e1kv: only fixed-token lines are read; a ';' in a coin name stays in its own line");
+    // The read lines (TY, TK, TW per year) carry no names, so a plain ';'
+    // split is enough; a named line never feeds a figure.
+    const std::vector<std::string> tax = {"TY;2025;100;0;0;100;27.5;0;0", "TW;UNCOVERED;A;B;0.5",
+                                          "TW;SKIPPED;x;y;1", "TW;NETSALE;2025;x;2"};
+    const auto out = E1kv::compute(tax);
+    CHECK(has(out, "KZ;2025;174;100.00;SELL:2025"));
+    CHECK(countPrefix(out, "KZ;2025;") == 1);
+}
+
 void testE1kv() {
+    testE1kvRawFields();
     testE1kvTable();
     testE1kvMappedForeign();
     testE1kvDomesticAndSheet();
