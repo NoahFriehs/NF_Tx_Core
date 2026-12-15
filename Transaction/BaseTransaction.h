@@ -160,6 +160,9 @@ public:
     //! Set the transaction type String
 
 private:
+    //! The next id of a parsed row (the process-wide counter, post-increment).
+    static int nextTransactionId();
+
     int transactionId{};
     int walletId = -1;
     int fromWalletId{};

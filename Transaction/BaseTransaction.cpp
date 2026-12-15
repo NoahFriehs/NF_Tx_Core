@@ -24,7 +24,7 @@ void BaseTransaction::parseCDC(const std::string &txString) {
         throw std::invalid_argument(
                 "CDC line needs at least 10 columns, got " + std::to_string(tx.size()));
     }
-    transactionId = txIdCounter++;
+    transactionId = nextTransactionId();
     transactionDate = TimestampConverter::stringToTm(tx[0]);
     description = tx[1];
     currencyType = tx[2];
@@ -228,7 +228,7 @@ void BaseTransaction::parseCurve(const std::string &txString, const CurveColumns
     }
     auto field = [&](int i) { return i >= 0 ? tx[static_cast<size_t>(i)] : std::string(); };
 
-    transactionId = txIdCounter++;
+    transactionId = nextTransactionId();
     std::string when = field(cols.date);
     const std::string time = field(cols.time);
     if (!time.empty() && when.find(' ') == std::string::npos) {
@@ -272,7 +272,7 @@ void BaseTransaction::parseCard(const std::string &txString) {
         throw std::invalid_argument(
                 "Card line needs at least 8 columns, got " + std::to_string(tx.size()));
     }
-    transactionId = txIdCounter++;
+    transactionId = nextTransactionId();
     transactionDate = TimestampConverter::stringToTm(tx[0]);
     description = tx[1];
     currencyType = tx[2];
@@ -347,6 +347,10 @@ int BaseTransaction::getTxIdCounter() {
     return txIdCounter;
 }
 
+int BaseTransaction::nextTransactionId() {
+    return txIdCounter++;
+}
+
 int BaseTransaction::getTransactionId() const {
     return transactionId;
 }
@@ -390,7 +394,7 @@ void BaseTransaction::parseKraken(const std::string &txString) {
     const long double cost = std::stold(tx[7]);
     const long double fee = std::stold(tx[8]);
     const long double vol = std::stold(tx[9]);
-    transactionId = txIdCounter++;
+    transactionId = nextTransactionId();
     transactionDate = TimestampConverter::stringToTm(tx[3]);
     description = tx[2] + "   " + (tx.size() > 11 ? tx[11] : std::string());
     transactionTypeString = tx[4];
@@ -481,7 +485,7 @@ bool BaseTransaction::parseKrakenLedger(const std::string &txString, const Krake
     const bool reward = (type == "staking" || earnReward || type == "reward" || type == "dividend") && value > 0;
     const bool move = (type == "deposit" || type == "withdrawal") && !isFiatCurrency(asset);
     if (!reward && !move) return false;
-    transactionId = txIdCounter++;
+    transactionId = nextTransactionId();
     transactionDate = TimestampConverter::stringToTm(col(c.time));
     transactionHash = "krl:" + col(c.txid);
     description = "Kraken " + type + (subtype.empty() ? "" : " " + subtype);
@@ -519,7 +523,7 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
         throw std::invalid_argument(
                 "BlockPit line needs at least 7 columns, got " + std::to_string(tx.size()));
     }
-    transactionId = txIdCounter++;
+    transactionId = nextTransactionId();
     transactionDate = TimestampConverter::stringToTmBlockPit(tx[0]);
     description = tx[1];   // Integration Name
 
