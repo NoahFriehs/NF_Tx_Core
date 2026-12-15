@@ -16,6 +16,7 @@ set(NF_TX_CORE_SOURCES
         BalanceSheet.cpp
         BalanceSheetEval.cpp
         BalanceSheetLines.cpp
+        BinaryStore.cpp
         DataHolder.cpp
         E1kv.cpp
         ExportCsv.cpp
