@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <set>
 #include "Util/Util.h"
+#include "Util/Ids.h"
 #include "Util/Text.h"
 
 namespace MappedCsv {
@@ -57,13 +58,6 @@ double assetDirectionOf(Kind kind) {
         default:
             return 0.0;
     }
-}
-
-bool validIsin(const std::string &s) {
-    if (s.size() != 12) return false;
-    if (!std::isalpha(static_cast<unsigned char>(s[0])) || !std::isalpha(static_cast<unsigned char>(s[1])))
-        return false;
-    return std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)); });
 }
 
 std::vector<std::string> headerCells(const std::string &line, char delimiter) {
@@ -443,7 +437,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
             row.asset = codeOf(cell("asset"));
         } else if (profile.target == Target::Securities) {
             const std::string isin = TextUtil::upper(cell("isin"));
-            row.asset = validIsin(isin) ? isin : codeOf(cell("asset"));
+            row.asset = IdUtil::isIsin(isin) ? isin : codeOf(cell("asset"));
             if (row.asset.empty()) row.asset = nameOf(row.name);
         }
         if (assetLeg && row.asset.empty()) {

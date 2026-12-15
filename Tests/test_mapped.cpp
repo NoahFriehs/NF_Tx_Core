@@ -485,6 +485,19 @@ static void testMappedCardRename() {
     clearAll();
 }
 
+static void testMappedIsinShape() {
+    SECTION("mapped: the ISIN column takes only a real ISIN shape (check digit last)");
+    const MappedCsv::Profile p = brokerProfile();
+    const MappedCsv::Result r = MappedCsv::parse(
+            {"Datum;Typ;ISIN;Bezeichnung;Stück;Kurs;Betrag;Gebühr;Steuer;Währung;Referenz",
+             "03.01.2025;Kauf;ie00b4l5y983;World;1;80,00;80,00;;;EUR;R1",
+             "03.01.2025;Kauf;IE00B4L5Y98X;Odd Fund;1;80,00;80,00;;;EUR;R2"},
+            p);
+    CHECK(r.rows.size() == 2);
+    CHECK(r.rows[0].asset == "IE00B4L5Y983");   // lowercase is uppercased
+    CHECK(r.rows[1].asset == "Odd Fund");       // a letter last: falls back to the name
+}
+
 void testMappedCsv() {
     testMappedSerde();
     testMappedNumbersAndDates();
@@ -496,4 +509,5 @@ void testMappedCsv() {
     testMappedFlatex();
     testMappedLibraryAndSheet();
     testMappedCardRename();
+    testMappedIsinShape();
 }
