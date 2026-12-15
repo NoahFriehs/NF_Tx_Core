@@ -24,7 +24,8 @@ set(NF_TX_CORE_SOURCES
         FlatexNote.cpp
         Income.cpp
         LookThrough.cpp
-        MappedCsv.cpp
+        MappedCsvParse.cpp
+        MappedCsvProfile.cpp
         ParseBudget.cpp
         Price/AssetValue.cpp
         Price/Cache.cpp
