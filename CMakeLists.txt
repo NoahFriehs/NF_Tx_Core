@@ -32,6 +32,8 @@ set(NF_TX_CORE_SOURCES
         Price/PriceCache.cpp
         ReturnMetrics.cpp
         Spending.cpp
+        SpendingCategorize.cpp
+        SpendingRecurring.cpp
         Tax.cpp
         TaxEvents.cpp
         TaxLots.cpp
