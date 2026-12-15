@@ -35,7 +35,10 @@ set(NF_TX_CORE_SOURCES
         TradeRepublic.cpp
         Transaction/BaseTransaction.cpp
         TransactionManager.cpp
-        TransactionManagerImport.cpp
+        TransactionManagerAppend.cpp
+        TransactionManagerBrokers.cpp
+        TransactionManagerLedger.cpp
+        TransactionManagerRestore.cpp
         TransactionManagerSeries.cpp
         TransactionManagerState.cpp
         TransactionParser.cpp
