@@ -2,8 +2,6 @@
 #ifndef NF_TX_CORE_TRANSACTIONMANAGER_H
 #define NF_TX_CORE_TRANSACTIONMANAGER_H
 
-
-#include <chrono>
 #include <functional>
 #include <vector>
 #include <map>
@@ -135,26 +133,6 @@ public:
     size_t importMapped(const std::vector<std::string> &lines, const MappedCsv::Profile &profile);
 
     size_t getFailedLines() const { return failedLines; }
-
-    //!
-    //! Hard wall-clock budget for the parse/processing running on the
-    //! current thread (milliseconds). 0 = no budget, negative = already
-    //! expired (used to test the abort path). A single pathological export
-    //! must never wedge the (single) JNI thread that runs all of this.
-    static void setParseBudgetMs(long long ms);
-
-    static bool parseBudgetExceeded();
-
-    //! Record that the parse running on the current thread was cut by the
-    //! hard budget. unprocessedRows: the input rows the parser never read,
-    //! or 0 when every row was parsed but the wallet build stopped.
-    static void markLastParseCut(int unprocessedRows);
-
-    //! 1 when the last parse on the current thread was cut by the budget.
-    static bool wasLastParseCutByBudget();
-
-    //! Input rows the budget prevented from reading in the last (cut) parse.
-    static int lastParseUnprocessedRows();
 
     //! Return a snapshot of the serializable state
     TransactionManagerState getTransactionManagerState();
@@ -417,15 +395,6 @@ private:
     size_t removeTransactionsWhere(const std::function<bool(const BaseTransaction &)> &matches,
                                    const std::string &what);
 
-    static thread_local long long t_parseBudgetMs;
-    static thread_local std::chrono::steady_clock::time_point t_parseDeadline;
-    //! Per-parse result state (see markLastParseCut): the cut sites set it,
-    //! setParseBudgetMs with a non-zero budget resets it - a parse never
-    //! inherits a previous parse's cut state, and the end-of-parse release
-    //! call (0) keeps it readable until the caller has consumed it.
-    static thread_local bool t_lastParseCutByBudget;
-    static thread_local int t_lastParseUnprocessedRows;
-
     std::set<AppendKey> appendCryptoKeys_;
     std::set<AppendKey> appendCardKeys_;
     size_t appendedDuplicateSkips_ = 0;
@@ -539,6 +508,5 @@ private:
     static bool checkIfFileExists(const std::string &file);
 
 };
-
 
 #endif //NF_TX_CORE_TRANSACTIONMANAGER_H

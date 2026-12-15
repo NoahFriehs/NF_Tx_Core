@@ -25,6 +25,7 @@ set(NF_TX_CORE_SOURCES
         Income.cpp
         LookThrough.cpp
         MappedCsv.cpp
+        ParseBudget.cpp
         Price/AssetValue.cpp
         Price/Cache.cpp
         Price/PriceCache.cpp

@@ -2,6 +2,7 @@
 #include "FileLog.h"
 #include "DataHolder.h"
 #include "MappedCsv.h"
+#include "ParseBudget.h"
 #include "Price/StaticPrices.h"
 #include "ReturnMetrics.h"
 #include "TransactionParser.h"
@@ -61,20 +62,11 @@ static bool mappedInput(const std::vector<std::string> &data, MappedCsv::Profile
     return true;
 }
 
-namespace {
-// Releases the parse budget however the call ends (an early return or a
-// throw), so a later call never runs against this call's deadline. The
-// release keeps the cut flags readable.
-struct ParseBudgetRelease {
-    ~ParseBudgetRelease() { TransactionManager::setParseBudgetMs(0); }
-};
-} // namespace
-
 bool initWithData(const std::vector<std::string> &data, int mode,
                   const std::string &logFilePath, long long parseBudgetMs) {
 
-    TransactionManager::setParseBudgetMs(parseBudgetMs);
-    const ParseBudgetRelease budgetRelease;
+    ParseBudget::setMs(parseBudgetMs);
+    const ParseBudget::Release budgetRelease;
 
     FileLog::init(logFilePath, true, coreLogLevel);
 
@@ -208,8 +200,8 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
 
     // Every route below runs under the caller's budget (the mapped and the
     // statement imports included).
-    TransactionManager::setParseBudgetMs(parseBudgetMs);
-    const ParseBudgetRelease budgetRelease;
+    ParseBudget::setMs(parseBudgetMs);
+    const ParseBudget::Release budgetRelease;
 
     if (mode == Mode::OwnExport) {
         // A restore replaces the whole state; it is never added on top.
@@ -579,9 +571,9 @@ std::vector<std::string> coreQuery(const std::string &query) {
 }
 
 int lastParseBudgetCut(void) {
-    return TransactionManager::wasLastParseCutByBudget() ? 1 : 0;
+    return ParseBudget::wasCut() ? 1 : 0;
 }
 
 int lastParseUnprocessedRows(void) {
-    return TransactionManager::lastParseUnprocessedRows();
+    return ParseBudget::unprocessedRows();
 }

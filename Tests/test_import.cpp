@@ -1089,18 +1089,18 @@ void testMultiFileAppend() {
     // account), the cut reports them, and the same file appends in full
     // on the next try instead of reading as duplicates.
     {
-        TransactionManager::setParseBudgetMs(0);
+        ParseBudget::setMs(0);
         TransactionParser parserB(APPEND_FILE_B);
         parserB.parseFromCsv(Mode::CDC);
         CHECK(parserB.getTransactions().size() == 2);
         const long double spentBefore =
                 DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpent();
-        TransactionManager::setParseBudgetMs(-1);   // expires before the build
+        ParseBudget::setMs(-1);   // expires before the build
         CHECK(DataHolder::GetInstance().GetTransactionManager()
                       ->appendTransactions(parserB.getTransactions(), Mode::CDC) == 0);
-        TransactionManager::setParseBudgetMs(0);
-        CHECK(TransactionManager::wasLastParseCutByBudget());
-        CHECK(TransactionManager::lastParseUnprocessedRows() == 2);
+        ParseBudget::setMs(0);
+        CHECK(ParseBudget::wasCut());
+        CHECK(ParseBudget::unprocessedRows() == 2);
         CHECK(getTransactionsAsStrings().size() == 2);   // the bucket is untouched
         CHECK_NEAR(DataHolder::GetInstance().GetTransactionManager()->getTotalMoneySpent(),
                    spentBefore, 1e-12);
@@ -1126,10 +1126,10 @@ void testInitWithoutRowsAndSaveStaging() {
         const std::vector<std::string> unreadable{CDC_HEADER, "garbage", "2024-01-01 10:00:00,x"};
         CHECK(!initWithData(unreadable, cdc, log, 60000));
         CHECK(getTransactionsAsStrings().size() == 2);
-        CHECK(!TransactionManager::parseBudgetExceeded());
+        CHECK(!ParseBudget::exceeded());
         // A failed parse releases the budget too.
         CHECK(!initWithData({}, cdc, log, -1));
-        CHECK(!TransactionManager::parseBudgetExceeded());
+        CHECK(!ParseBudget::exceeded());
     }
 
     SECTION("save: the three files are staged first; a failed stage keeps the previous set");

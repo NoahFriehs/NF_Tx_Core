@@ -10,6 +10,7 @@
 #include "FlatexNote.h"
 #include "TradeRepublic.h"
 #include "MappedCsv.h"
+#include "ParseBudget.h"
 #include <cmath>
 #include <map>
 
@@ -114,9 +115,9 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
     int openingId = -1;
     size_t seen = 0;
     for (const auto &row: rows) {
-        if (parseBudgetExceeded()) {
+        if (ParseBudget::exceeded()) {
             FileLog::e("TransactionManager", "Parse budget exceeded: Trade Republic import stopped early");
-            markLastParseCut(static_cast<int>(rows.size() - seen));
+            ParseBudget::markCut(static_cast<int>(rows.size() - seen));
             break;
         }
         ++seen;
@@ -402,9 +403,9 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     size_t unconverted = 0;
     size_t seen = 0;
     for (const auto &row: parsed.rows) {
-        if (parseBudgetExceeded()) {
+        if (ParseBudget::exceeded()) {
             FileLog::e("TransactionManager", "Parse budget exceeded: mapped import stopped early");
-            markLastParseCut(static_cast<int>(parsed.rows.size() - seen));
+            ParseBudget::markCut(static_cast<int>(parsed.rows.size() - seen));
             break;
         }
         ++seen;

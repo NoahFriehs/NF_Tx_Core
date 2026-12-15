@@ -23,6 +23,7 @@
 #include "../BinaryUtil.h"
 #include "../FileLog.h"
 #include "../library.h"
+#include "../ParseBudget.h"
 #include "../Price/AssetValue.h"
 #include "../Price/PriceCache.h"
 #include "../Price/StaticPrices.h"

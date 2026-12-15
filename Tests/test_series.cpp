@@ -1307,26 +1307,26 @@ void testParseBudget() {
     };
     // Expired budget: the parse loop must abort before taking any line
     // (the empty result then surfaces as a clean parse failure upstream).
-    TransactionManager::setParseBudgetMs(-1);
-    CHECK(TransactionManager::parseBudgetExceeded());
+    ParseBudget::setMs(-1);
+    CHECK(ParseBudget::exceeded());
     TransactionParser parserAborted(data);
     parserAborted.parseFromCsv(Mode::CDC);
     CHECK(parserAborted.getTransactions().empty());
     // The cut becomes queryable: both data lines were never parsed (the
     // header is stripped from the loop input before the first line).
-    CHECK(TransactionManager::wasLastParseCutByBudget());
-    CHECK(TransactionManager::lastParseUnprocessedRows() == 2);
+    CHECK(ParseBudget::wasCut());
+    CHECK(ParseBudget::unprocessedRows() == 2);
 
     // A fresh parse unit (the positive budget the app always sends) resets
     // the result state: the normal parse of the SAME fixture reports no
     // cut - the flags never leak across parses.
-    TransactionManager::setParseBudgetMs(120000);
-    CHECK(!TransactionManager::parseBudgetExceeded());
+    ParseBudget::setMs(120000);
+    CHECK(!ParseBudget::exceeded());
     auto tmOk = buildTmFromCdcLines(data);
     CHECK(tmOk->getTransactions().size() == 2);
     CHECK(tmOk->getWallets().size() == 2);
-    CHECK(!TransactionManager::wasLastParseCutByBudget());
-    CHECK(TransactionManager::lastParseUnprocessedRows() == 0);
+    CHECK(!ParseBudget::wasCut());
+    CHECK(ParseBudget::unprocessedRows() == 0);
 }
 
 void testXmlRoundTrip() {
@@ -1485,15 +1485,15 @@ void testParseBudgetWalletBuildAbort() {
             cdcLine("2023-04-01 12:34:56", "BTC", "1", "100", "crypto_purchase"),
             cdcLine("2023-04-02 12:34:56", "ETH", "2", "200", "crypto_purchase"),
     };
-    TransactionManager::setParseBudgetMs(0);
+    ParseBudget::setMs(0);
     TransactionParser parser(data);
     parser.parseFromCsv(Mode::CDC);
     CHECK(parser.getTransactions().size() == 2);
-    TransactionManager::setParseBudgetMs(-1);    // expires before the build
+    ParseBudget::setMs(-1);    // expires before the build
     auto tm = std::make_unique<TransactionManager>();
     tm->setTransactions(parser.getTransactions(), Mode::CDC);
     tm->processTransactions();                   // must not throw
-    CHECK(TransactionManager::parseBudgetExceeded());
+    CHECK(ParseBudget::exceeded());
     bool allEmpty = true;
     for (const auto &ws: tm->getWallets())
         if (!ws.second.getTransactions().empty()) allEmpty = false;
@@ -1503,19 +1503,19 @@ void testParseBudgetWalletBuildAbort() {
     // The cut reports the AGGREGATION stop: every row was already parsed,
     // so the unprocessed count stays 0 (that is what separates this
     // wording from a parser cut).
-    CHECK(TransactionManager::wasLastParseCutByBudget());
-    CHECK(TransactionManager::lastParseUnprocessedRows() == 0);
+    CHECK(ParseBudget::wasCut());
+    CHECK(ParseBudget::unprocessedRows() == 0);
     // Same payload with a clean budget yields the full state (the abort
     // changed the outcome, not the data) - and the fresh parse unit
     // resets the result state again.
-    TransactionManager::setParseBudgetMs(120000);
+    ParseBudget::setMs(120000);
     auto tmOk = buildTmFromCdcLines(data);
     int attached = 0;
     for (const auto &ws: tmOk->getWallets())
         attached += static_cast<int>(ws.second.getTransactions().size());
     CHECK(attached == 2);
-    CHECK(!TransactionManager::wasLastParseCutByBudget());
-    CHECK(TransactionManager::lastParseUnprocessedRows() == 0);
+    CHECK(!ParseBudget::wasCut());
+    CHECK(ParseBudget::unprocessedRows() == 0);
 }
 
 void testThreadLocalBudgetIsolation() {
@@ -1529,18 +1529,18 @@ void testThreadLocalBudgetIsolation() {
     std::thread other([&]() {
         // This thread's deadline is expired; if the budget were process-
         // global, the main thread's parse below would abort as well.
-        TransactionManager::setParseBudgetMs(-1);
+        ParseBudget::setMs(-1);
         TransactionParser p(data);
         p.parseFromCsv(Mode::CDC);
         otherAborted = p.getTransactions().empty();
     });
-    TransactionManager::setParseBudgetMs(0);     // main thread: no budget
+    ParseBudget::setMs(0);     // main thread: no budget
     TransactionParser mainParser(data);
     mainParser.parseFromCsv(Mode::CDC);
     CHECK(mainParser.getTransactions().size() == 2);
     other.join();
     CHECK(otherAborted.load());
-    TransactionManager::setParseBudgetMs(0);     // leave the main thread clean
+    ParseBudget::setMs(0);     // leave the main thread clean
 }
 
 void testThreadStress() {

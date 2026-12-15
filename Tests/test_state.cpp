@@ -387,14 +387,14 @@ void testCdcSellBalances() {
         day.tm_mon = 2;
         day.tm_mday = 4;
         CHECK(TransactionParser::setFxRates({"USD;2024-03-04;0.9"}) == 1);
-        TransactionManager::setParseBudgetMs(-1);
-        TransactionManager::markLastParseCut(7);
-        CHECK(TransactionManager::parseBudgetExceeded());
+        ParseBudget::setMs(-1);
+        ParseBudget::markCut(7);
+        CHECK(ParseBudget::exceeded());
         DataHolder::GetInstance().resetForTests();
         CHECK(TransactionParser::fxRateOn("USD", day) == 0.0);
-        CHECK(!TransactionManager::parseBudgetExceeded());
-        CHECK(!TransactionManager::wasLastParseCutByBudget());
-        CHECK(TransactionManager::lastParseUnprocessedRows() == 0);
+        CHECK(!ParseBudget::exceeded());
+        CHECK(!ParseBudget::wasCut());
+        CHECK(ParseBudget::unprocessedRows() == 0);
     }
     SECTION("cdc: a sale lowers the coin, the proceeds reach the cash wallet; a dust debit lowers the coin");
     {

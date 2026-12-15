@@ -334,12 +334,12 @@ static void testMappedBank() {
     CHECK(both.getCardTransactions().size() == tm.getCardTransactions().size());
 
     // The parse budget cuts a mapped import like every other route.
-    TransactionManager::setParseBudgetMs(-1);   // expires before the first row
+    ParseBudget::setMs(-1);   // expires before the first row
     TransactionManager cut;
     CHECK(cut.importMapped(lines, p) == 0);
-    CHECK(TransactionManager::wasLastParseCutByBudget());
-    CHECK(TransactionManager::lastParseUnprocessedRows() == 3);
-    TransactionManager::setParseBudgetMs(0);
+    CHECK(ParseBudget::wasCut());
+    CHECK(ParseBudget::unprocessedRows() == 3);
+    ParseBudget::setMs(0);
 
     // A header that differs is no match for the detection, but an explicit import reads the fixed row.
     std::vector<std::string> other = lines;

@@ -9,6 +9,7 @@
 #include "TransactionManager.h"
 #include "RowSource.h"
 #include "FileLog.h"
+#include "ParseBudget.h"
 #include <cmath>
 #include <regex>
 #include <cstdlib>
@@ -101,9 +102,9 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
     if (mode == Mode::Custom) throw std::invalid_argument("Custom mode not implemented");
     // Checked before the bucket changes: rows added but never booked would
     // still count as duplicates on the next import of the same file.
-    if (parseBudgetExceeded()) {
+    if (ParseBudget::exceeded()) {
         FileLog::e("TransactionManager", "Parse budget exceeded: append not booked");
-        markLastParseCut(lastParseUnprocessedRows() + static_cast<int>(txs.size()));
+        ParseBudget::markCut(ParseBudget::unprocessedRows() + static_cast<int>(txs.size()));
         return 0;
     }
     const bool card = (mode == Mode::Card || mode == Mode::CurveCard);

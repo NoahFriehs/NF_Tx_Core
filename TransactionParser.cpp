@@ -9,6 +9,7 @@
 #include "TransactionParser.h"
 #include "SheetSerde.h"
 #include "ExportCsv.h"
+#include "ParseBudget.h"
 #include "FlatexNote.h"
 #include "TradeRepublic.h"
 #include "TransactionManager.h"
@@ -77,9 +78,9 @@ bool isBlank(const std::string &line) {
 void TransactionParser::parseKrakenLedgerRows(const BaseTransaction::KrakenLedgerColumns &columns) {
     int skipped = 0;
     for (size_t row = 0; row < data.size(); ++row) {
-        if (TransactionManager::parseBudgetExceeded()) {
+        if (ParseBudget::exceeded()) {
             FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
-            TransactionManager::markLastParseCut(static_cast<int>(data.size() - row));
+            ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
         if (isBlank(data[row])) continue;
@@ -168,10 +169,10 @@ void TransactionParser::parseCDC() {
     size_t unconverted = 0;
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
-        if (TransactionManager::parseBudgetExceeded()) {
+        if (ParseBudget::exceeded()) {
             FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
             // The cut row itself was never parsed either.
-            TransactionManager::markLastParseCut(static_cast<int>(data.size() - row));
+            ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
         BaseTransaction transaction;
@@ -208,10 +209,10 @@ void TransactionParser::parseCard() {
 
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
-        if (TransactionManager::parseBudgetExceeded()) {
+        if (ParseBudget::exceeded()) {
             FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
             // The cut row itself was never parsed either.
-            TransactionManager::markLastParseCut(static_cast<int>(data.size() - row));
+            ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
         BaseTransaction transaction;
@@ -247,10 +248,10 @@ void TransactionParser::parseCurveCard() {
 
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
-        if (TransactionManager::parseBudgetExceeded()) {
+        if (ParseBudget::exceeded()) {
             FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
             // The cut row itself was never parsed either.
-            TransactionManager::markLastParseCut(static_cast<int>(data.size() - row));
+            ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
         BaseTransaction transaction;
@@ -289,10 +290,10 @@ void TransactionParser::parseKraken() {
     size_t unconverted = 0;
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
-        if (TransactionManager::parseBudgetExceeded()) {
+        if (ParseBudget::exceeded()) {
             FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
             // The cut row itself was never parsed either.
-            TransactionManager::markLastParseCut(static_cast<int>(data.size() - row));
+            ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
         BaseTransaction transaction;
@@ -399,10 +400,10 @@ void TransactionParser::parseBlockPit() {
     size_t unconverted = 0;
     for (size_t row = 0; row < data.size(); ++row) {
         const auto &item = data[row];
-        if (TransactionManager::parseBudgetExceeded()) {
+        if (ParseBudget::exceeded()) {
             FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
             // The cut row itself was never parsed either.
-            TransactionManager::markLastParseCut(static_cast<int>(data.size() - row));
+            ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
         BaseTransaction transaction;

@@ -9,6 +9,7 @@
 #include <memory>
 #include <functional>
 #include "BalanceSheet.h"
+#include "ParseBudget.h"
 #include "Spending.h"
 #include "TransactionManager.h"
 #include "TransactionParser.h"
@@ -76,8 +77,8 @@ public:
         sheet_ = BalanceSheet();
         initialized_ = false;
         TransactionParser::setFxRates({});
-        TransactionManager::setParseBudgetMs(1);   // a fresh unit clears the cut state
-        TransactionManager::setParseBudgetMs(0);   // and the release disarms the deadline
+        ParseBudget::setMs(1);   // a fresh unit clears the cut state
+        ParseBudget::setMs(0);   // and the release disarms the deadline
     }
 
     //! Save the data to a directory (created if it does not exist yet).

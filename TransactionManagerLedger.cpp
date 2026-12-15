@@ -9,6 +9,7 @@
 #include "TransactionManager.h"
 #include "RowSource.h"
 #include "FileLog.h"
+#include "ParseBudget.h"
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -44,11 +45,11 @@ void TransactionManager::createCardWallets() {
 }
 
 void TransactionManager::addTransactionsToWallets() {
-    if (parseBudgetExceeded()) {
+    if (ParseBudget::exceeded()) {
         FileLog::e("TransactionManager", "Parse budget exceeded: aborting wallet build");
         // Every row was parsed; the AGGREGATION stopped (the report keeps
         // the count at 0 - a row count would be a lie here).
-        markLastParseCut(0);
+        ParseBudget::markCut(0);
         return;
     }
     if (hasTxData) {
