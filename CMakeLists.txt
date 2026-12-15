@@ -15,6 +15,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(NF_TX_CORE_SOURCES
         BalanceSheet.cpp
         BalanceSheetEval.cpp
+        BalanceSheetLines.cpp
         DataHolder.cpp
         E1kv.cpp
         ExportCsv.cpp
