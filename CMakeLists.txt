@@ -32,6 +32,8 @@ set(NF_TX_CORE_SOURCES
         ReturnMetrics.cpp
         Spending.cpp
         Tax.cpp
+        TaxEvents.cpp
+        TaxLots.cpp
         SheetSerde.cpp
         TradeRepublic.cpp
         Transaction/BaseTransaction.cpp

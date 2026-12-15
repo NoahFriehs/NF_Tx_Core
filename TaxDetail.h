@@ -1,0 +1,116 @@
+// The tax computation's internals shared by Tax.cpp, TaxEvents.cpp and
+// TaxLots.cpp: the rule constants, the event model and the lot pool.
+
+#ifndef NF_TX_CORE_TAXDETAIL_H
+#define NF_TX_CORE_TAXDETAIL_H
+
+#include <ctime>
+#include <deque>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include "SheetSerde.h"
+#include "Transaction/BaseTransaction.h"
+#include "Util/Date.h"
+
+namespace Tax::detail {
+
+// Neuvermögen begins on this day (KryptowährungsVO).
+inline constexpr long kNeuFromDay = 18687;   // 2021-03-01
+// Sales and swaps before this day fall under the speculation rule
+// (§ 31 EStG): held at most a year -> speculation income, else tax-free.
+inline constexpr long kOldRegimeEndDay = 19052;   // 2022-03-01
+// Neu sales from this day to the regime end may be taxed at 27.5 % on
+// application (§ 124b Z 384 lit. c EStG): the year's "TO" option.
+inline constexpr long kOptionFromDay = 18993;   // 2022-01-01
+inline constexpr int kOptionYear = 2022;
+inline constexpr double kRate = 0.275;
+// Interest on bank deposits (the broker's cash account) is taxed at 25 %
+// and securities losses do not offset it.
+inline constexpr double kInterestRate = 0.25;
+// Trade Republic withholds the Austrian KESt from this year on.
+inline constexpr int kWithheldFromYear = 2025;
+
+inline std::string dayOf(const std::tm &t) {
+    return DateUtil::isoDay(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+}
+
+inline std::string num(double v) { return SheetSerde::formatDecimalSigned(v); }
+
+enum class Kind {
+    Buy, Sell, Reward, TransferIn, TransferOut, SwapOut, SwapIn, Ignore, Skip,
+    // securities (an ISIN) and the broker's cash income / tax rows
+    SecBuy, SecSell, Dividend, Interest, TaxPaid
+};
+
+//! One tax event of a row. A BlockPit swap row yields two (out + in).
+struct Event {
+    Kind kind = Kind::Skip;
+    int id = 0;   // the row's transaction id (the drill-down lists)
+    std::tm date{};
+    long day = 0;
+    long long minute = 0;
+    std::string coin;
+    double qty = 0;
+    //! The value side: EUR after pricing; [valueCur] empty = none carried.
+    double value = 0;
+    std::string valueCur;
+    std::string skipped;   // the row kind, for Kind::Skip
+    //! One leg of a move between the user's own wallets (paired in allEvents).
+    bool moved = false;
+    //! A stock split's new shares (never one side of a move).
+    bool split = false;
+    //! Coins spent on a fee or lost: out of the lots, never one side of a move.
+    bool cost = false;
+    //! Broker income as the statement shows it: net of the withheld KESt
+    //! (the PDF) or gross with its own tax row (the transaction export).
+    bool net = false;
+    //! A broker tax row of its own ("Steuern"), not a deemed-distribution tax.
+    bool brokerTaxRow = false;
+    //! The KESt withheld on a fund's deemed distribution.
+    bool deemedTax = false;
+    //! A sale booked from the broker's statement (proceeds after its tax).
+    bool statementSale = false;
+    //! An Austrian source (a domestic mapping profile): the KESt is withheld.
+    bool domestic = false;
+    //! A Trade Republic row: it withholds the KESt from kWithheldFromYear on.
+    bool broker = false;
+    //! Income from a fund (an IE/LU ISIN named in the row).
+    bool fund = false;
+    //! The security an income row names ("" = none, e.g. cash interest).
+    std::string named;
+};
+
+struct Lot {
+    long day;
+    double qty;
+    bool alt;
+    double altCost;   // the Alt lot's acquisition cost (carried by a swap)
+};
+
+struct Holding {
+    std::deque<Lot> lots;   // acquisition order = date order
+    double neuQty = 0;
+    double neuCost = 0;     // the moving-average pool of the Neu lots
+};
+
+struct Consumed {
+    double altQty = 0, altCost = 0, neuQty = 0, neuBasis = 0, uncovered = 0;
+    //! Alt lots bought on or after the consume's [specFrom]: held at most a year.
+    double specAltQty = 0, specAltCost = 0;
+    long oldestAltDay = 0;
+};
+
+//! Takes [qty] FIFO; Alt lots bought on or after [specFrom] count as
+//! specAlt (the default: none).
+Consumed consume(Holding &h, double qty, long specFrom = std::numeric_limits<long>::max());
+
+void acquire(Holding &h, long day, double qty, double cost, bool forceNeu);
+
+//! Every tax event of [rows], chronological, own-wallet moves paired.
+std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows);
+
+} // namespace Tax::detail
+
+#endif // NF_TX_CORE_TAXDETAIL_H
