@@ -343,6 +343,9 @@ private:
     //! goalLatchLine for the shape). false on a bad line.
     static bool parseGoalLatchLine(const std::string &line, std::string &outGoalId,
                                    std::string &outFiredIso);
+    //! One stored line into this (fresh) sheet; false = rejected. Kinds the
+    //! next save drops on purpose (a retired or redundant line) count as read.
+    bool loadLine(const std::string &line);
 
     std::vector<Liability> liabilities_;
     std::vector<Asset> assets_;

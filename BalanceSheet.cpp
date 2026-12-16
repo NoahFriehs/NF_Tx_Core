@@ -91,71 +91,64 @@ bool BalanceSheet::pruneBudgetLatches(const std::string &month) {
 }
 
 
+namespace {
+
+//! Replaces the entry with [id] in place (keeping its position) or appends it.
+template<typename T>
+void upsertById(std::vector<T> &items, const std::string &id, T item) {
+    auto it = std::find_if(items.begin(), items.end(), [&](const T &x) { return x.id == id; });
+    if (it != items.end()) {
+        *it = std::move(item);
+    } else {
+        items.push_back(std::move(item));
+    }
+}
+
+//! One user edit of an id-keyed kind: parse, then upsert; [reject] is logged on a bad line.
+template<typename T>
+bool upsertLine(const std::string &line, std::vector<T> &items,
+                bool (*parse)(const std::string &, std::string &, T &), const char *reject) {
+    std::string id;
+    T item;
+    if (!parse(line, id, item)) {
+        FileLog::w("BalanceSheet", reject);
+        return false;
+    }
+    upsertById(items, id, std::move(item));
+    return true;
+}
+
+//! One stored line of an id-keyed kind on load: parse, then append in stored order.
+template<typename T>
+bool appendLine(const std::string &line, std::vector<T> &items,
+                bool (*parse)(const std::string &, std::string &, T &)) {
+    std::string id;
+    T item;
+    if (!parse(line, id, item)) return false;
+    items.push_back(std::move(item));
+    return true;
+}
+
+} // namespace
+
 bool BalanceSheet::setLine(const std::string &line) {
     const std::string kind = line.substr(0, line.find(';'));
     if (kind == "L") {
-        std::string id;
-        Liability liability;
-        if (!parseLiabilityLine(line, id, liability)) {
-            FileLog::w("BalanceSheet", "setLine rejected a line (shape/fields failed validation)");
-            return false;
-        }
-        auto it = std::find_if(liabilities_.begin(), liabilities_.end(),
-                               [&](const Liability &l) { return l.id == id; });
-        if (it != liabilities_.end()) {
-            *it = std::move(liability);   // upsert: replace in place, keep the position
-        } else {
-            liabilities_.push_back(std::move(liability));
-        }
-        return true;
+        return upsertLine(line, liabilities_, &parseLiabilityLine,
+                          "setLine rejected a line (shape/fields failed validation)");
     }
     if (kind == "A") {
-        std::string id;
-        Asset asset;
-        if (!parseAssetLine(line, id, asset)) {
-            FileLog::w("BalanceSheet", "setLine rejected an asset line (shape/fields failed validation)");
-            return false;
-        }
-        auto it = std::find_if(assets_.begin(), assets_.end(),
-                               [&](const Asset &a) { return a.id == id; });
-        if (it != assets_.end()) {
-            *it = std::move(asset);   // upsert: replace in place, keep the position
-        } else {
-            assets_.push_back(std::move(asset));
-        }
-        return true;
+        return upsertLine(line, assets_, &parseAssetLine,
+                          "setLine rejected an asset line (shape/fields failed validation)");
     }
     if (kind == "G") {
-        std::string id;
-        Goal goal;
-        if (!parseGoalLine(line, id, goal)) {
-            FileLog::w("BalanceSheet", "setLine rejected a goal line (shape/fields failed validation)");
-            return false;
-        }
-        auto it = std::find_if(goals_.begin(), goals_.end(),
-                               [&](const Goal &g) { return g.id == id; });
-        if (it != goals_.end()) {
-            *it = std::move(goal);   // upsert: replace in place, keep the position
-        } else {
-            goals_.push_back(std::move(goal));
-        }
-        return true;
+        return upsertLine(line, goals_, &parseGoalLine,
+                          "setLine rejected a goal line (shape/fields failed validation)");
     }
+    // An edited alert re-arms: the UI builds it with fired = false.
     if (kind == "AL") {
-        std::string id;
-        PriceAlert alert;
-        if (!parseAlertLine(line, id, alert)) {
-            FileLog::w("BalanceSheet", "setLine rejected an alert line (shape/fields failed validation)");
-            return false;
-        }
-        auto it = std::find_if(priceAlerts_.begin(), priceAlerts_.end(),
-                               [&](const PriceAlert &a) { return a.id == id; });
-        if (it != priceAlerts_.end()) {
-            *it = std::move(alert);   // upsert: replace in place, keep the position (an edit re-arms: the UI builds fired = false)
-        } else {
-            priceAlerts_.push_back(std::move(alert));
-        }
-        return true;
+        return upsertLine(line, priceAlerts_, &parseAlertLine,
+                          "setLine rejected an alert line (shape/fields failed validation)");
     }
     if (kind == "CM") {
         std::string id;
@@ -172,13 +165,7 @@ bool BalanceSheet::setLine(const std::string &line) {
                                             return x.id != id && Spending::merchantKey(x.merchant) == key;
                                         }),
                          overrides_.end());
-        auto it = std::find_if(overrides_.begin(), overrides_.end(),
-                               [&](const CategoryOverride &x) { return x.id == id; });
-        if (it != overrides_.end()) {
-            *it = std::move(o);
-        } else {
-            overrides_.push_back(std::move(o));
-        }
+        upsertById(overrides_, id, std::move(o));
         return true;
     }
     if (kind == "MA") {
@@ -207,102 +194,16 @@ bool BalanceSheet::setLine(const std::string &line) {
         aliases_ = std::move(next);
         return true;
     }
-    if (kind == "BG") {
-        std::string id;
-        Budget b;
-        if (!parseBudgetLine(line, id, b)) {
-            FileLog::w("BalanceSheet", "setLine rejected a budget line");
-            return false;
-        }
-        auto it = std::find_if(budgets_.begin(), budgets_.end(),
-                               [&](const Budget &x) { return x.id == id; });
-        if (it != budgets_.end()) {
-            *it = b;
-        } else {
-            budgets_.push_back(b);
-        }
-        return true;
-    }
-    if (kind == "FS") {
-        std::string id;
-        FundSplit s;
-        if (!parseFundSplitLine(line, id, s)) {
-            FileLog::w("BalanceSheet", "setLine rejected a fund split line");
-            return false;
-        }
-        auto it = std::find_if(fundSplits_.begin(), fundSplits_.end(),
-                               [&](const FundSplit &x) { return x.id == id; });
-        if (it != fundSplits_.end()) *it = s;
-        else fundSplits_.push_back(s);
-        return true;
-    }
+    if (kind == "BG") return upsertLine(line, budgets_, &parseBudgetLine, "setLine rejected a budget line");
+    if (kind == "FS") return upsertLine(line, fundSplits_, &parseFundSplitLine, "setLine rejected a fund split line");
     if (kind == "GI") {
-        std::string id;
-        ReceivedMark r;
-        if (!parseReceivedLine(line, id, r)) {
-            FileLog::w("BalanceSheet", "setLine rejected a received-transfer line");
-            return false;
-        }
-        auto it = std::find_if(receivedMarks_.begin(), receivedMarks_.end(),
-                               [&](const ReceivedMark &x) { return x.id == id; });
-        if (it != receivedMarks_.end()) *it = r;
-        else receivedMarks_.push_back(r);
-        return true;
+        return upsertLine(line, receivedMarks_, &parseReceivedLine, "setLine rejected a received-transfer line");
     }
-    if (kind == "TP") {
-        std::string id;
-        TaxPrice t;
-        if (!parseTaxPriceLine(line, id, t)) {
-            FileLog::w("BalanceSheet", "setLine rejected a tax price line");
-            return false;
-        }
-        auto it = std::find_if(taxPrices_.begin(), taxPrices_.end(),
-                               [&](const TaxPrice &x) { return x.id == id; });
-        if (it != taxPrices_.end()) *it = t;
-        else taxPrices_.push_back(t);
-        return true;
-    }
-    if (kind == "QW") {
-        std::string id;
-        ForeignTax t;
-        if (!parseForeignTaxLine(line, id, t)) {
-            FileLog::w("BalanceSheet", "setLine rejected a foreign tax line");
-            return false;
-        }
-        auto it = std::find_if(foreignTax_.begin(), foreignTax_.end(),
-                               [&](const ForeignTax &x) { return x.id == id; });
-        if (it != foreignTax_.end()) *it = t;
-        else foreignTax_.push_back(t);
-        return true;
-    }
-    if (kind == "TO") {
-        std::string id;
-        TaxOption t;
-        if (!parseTaxOptionLine(line, id, t)) {
-            FileLog::w("BalanceSheet", "setLine rejected a tax option line");
-            return false;
-        }
-        auto it = std::find_if(taxOptions_.begin(), taxOptions_.end(),
-                               [&](const TaxOption &x) { return x.id == id; });
-        if (it != taxOptions_.end()) *it = t;
-        else taxOptions_.push_back(t);
-        return true;
-    }
+    if (kind == "TP") return upsertLine(line, taxPrices_, &parseTaxPriceLine, "setLine rejected a tax price line");
+    if (kind == "QW") return upsertLine(line, foreignTax_, &parseForeignTaxLine, "setLine rejected a foreign tax line");
+    if (kind == "TO") return upsertLine(line, taxOptions_, &parseTaxOptionLine, "setLine rejected a tax option line");
     if (kind == "DD") {
-        std::string id;
-        DeemedDistribution d;
-        if (!parseDeemedLine(line, id, d)) {
-            FileLog::w("BalanceSheet", "setLine rejected a deemed distribution line");
-            return false;
-        }
-        auto it = std::find_if(deemed_.begin(), deemed_.end(),
-                               [&](const DeemedDistribution &x) { return x.id == id; });
-        if (it != deemed_.end()) {
-            *it = d;
-        } else {
-            deemed_.push_back(d);
-        }
-        return true;
+        return upsertLine(line, deemed_, &parseDeemedLine, "setLine rejected a deemed distribution line");
     }
     if (kind == "MP") {
         MappedCsv::Profile profile;
@@ -320,37 +221,10 @@ bool BalanceSheet::setLine(const std::string &line) {
         }
         return true;
     }
-    if (kind == "W") {
-        std::string id;
-        WatchItem w;
-        if (!parseWatchLine(line, id, w)) {
-            FileLog::w("BalanceSheet", "setLine rejected a watchlist line");
-            return false;
-        }
-        auto it = std::find_if(watchlist_.begin(), watchlist_.end(),
-                               [&](const WatchItem &x) { return x.id == id; });
-        if (it != watchlist_.end()) {
-            *it = w;
-        } else {
-            watchlist_.push_back(w);
-        }
-        return true;
-    }
+    if (kind == "W") return upsertLine(line, watchlist_, &parseWatchLine, "setLine rejected a watchlist line");
     if (kind == "T") {
-        std::string id;
-        ManualTx tx;
-        if (!parseManualLine(line, id, tx)) {
-            FileLog::w("BalanceSheet", "setLine rejected a manual line (shape/fields failed validation)");
-            return false;
-        }
-        auto it = std::find_if(manualTxs_.begin(), manualTxs_.end(),
-                               [&](const ManualTx &t) { return t.id == id; });
-        if (it != manualTxs_.end()) {
-            *it = std::move(tx);
-        } else {
-            manualTxs_.push_back(std::move(tx));
-        }
-        return true;
+        return upsertLine(line, manualTxs_, &parseManualLine,
+                          "setLine rejected a manual line (shape/fields failed validation)");
     }
     if (kind == "FI") {
         FireSettings settings;
@@ -656,274 +530,101 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
     return text;
 }
 
-namespace {
-
-//! Upsert [line] into [out] by [id] (the alert collection is a vector;
-//! the load path keeps the first-seen order and replaces in place).
-void upsertAlertById(std::vector<PriceAlert> *out, const std::string &id,
-                      const PriceAlert &alert) {
-    for (auto &a: *out) {
-        if (a.id == id) {
-            a = alert;
-            return;
-        }
+size_t BalanceSheet::parse(const std::string &text) {
+    // Loaded into a fresh sheet and swapped in whole: the stored text
+    // replaces every section, including the ones it no longer holds.
+    BalanceSheet next;
+    size_t rejected = 0;
+    std::size_t start = 0;
+    while (!text.empty() && start <= text.size()) {
+        const std::size_t nl = text.find('\n', start);
+        const std::string line = text.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        start = (nl == std::string::npos) ? text.size() + 1 : nl + 1;
+        if (line.empty() || next.loadLine(line)) continue;
+        ++rejected;
+        FileLog::e("BalanceSheet", "Sheet section line rejected on load (skipped): " + line);
     }
-    out->push_back(alert);
+    *this = std::move(next);
+    return rejected;
 }
 
-} // namespace
-
-size_t BalanceSheet::parse(const std::string &text) {
-    size_t rejected = 0;
-    std::vector<Liability> nextLiabilities;
-    std::vector<Asset> nextAssets;
-    std::vector<Goal> nextGoals;
-    std::vector<PriceAlert> nextAlerts;
-    std::map<std::string, GoalLatch> nextLatches;
-    std::vector<ManualTx> nextManual;
-    std::vector<CategoryOverride> nextOverrides;
-    std::vector<MerchantAlias> nextAliases;
-    std::vector<Budget> nextBudgets;
-    std::map<std::string, int> nextBudgetLatches;
-    std::vector<WatchItem> nextWatchlist;
-    std::vector<DeemedDistribution> nextDeemed;
-    std::vector<ForeignTax> nextForeignTax;
-    std::vector<TaxPrice> nextTaxPrices;
-    std::vector<ReceivedMark> nextReceived;
-    std::vector<TaxOption> nextTaxOptions;
-    std::vector<FundSplit> nextFundSplits;
-    std::vector<std::pair<std::string, std::string>> nextProfiles;
-    FireSettings nextFire;
-    bool nextFireSet = false;
-    std::map<std::string, double> nextSheetValues;
-    if (!text.empty()) {
-        std::size_t start = 0;
-        while (start <= text.size()) {
-            std::size_t nl = text.find('\n', start);
-            std::string line = text.substr(
-                    start, nl == std::string::npos ? std::string::npos : nl - start);
-            start = (nl == std::string::npos) ? text.size() + 1 : nl + 1;
-            if (line.empty()) continue;
-            const std::string kind = line.substr(0, line.find(';'));
-            if (kind == "L") {
-                std::string id;
-                Liability liability;
-                if (parseLiabilityLine(line, id, liability)) {
-                    nextLiabilities.push_back(std::move(liability));
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "A") {
-                std::string id;
-                Asset asset;
-                if (parseAssetLine(line, id, asset)) {
-                    nextAssets.push_back(std::move(asset));
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "G") {
-                std::string id;
-                Goal goal;
-                if (parseGoalLine(line, id, goal)) {
-                    nextGoals.push_back(std::move(goal));
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "AL") {
-                std::string id;
-                PriceAlert alert;
-                if (parseAlertLine(line, id, alert)) {
-                    upsertAlertById(&nextAlerts, id, alert);
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "S") {
-                // The retired stock holdings: positions are ISIN wallets
-                // now. The line is logged whole, the next save drops it.
-                FileLog::w("BalanceSheet", "Retired stock line dropped on load: " + line);
-            } else if (kind == "CM" || kind == "MA" || kind == "BG" || kind == "BX") {
-                std::string id;
-                CategoryOverride o;
-                MerchantAlias a;
-                Budget b;
-                int level = 0;
-                if (kind == "CM" && parseOverrideLine(line, id, o)) {
-                    nextOverrides.push_back(std::move(o));
-                } else if (kind == "MA" && parseAliasLine(line, id, a)) {
-                    nextAliases.push_back(std::move(a));
-                } else if (kind == "MA" && aliasOfOneKey(line)) {
-                    // The two spellings share one key by now: the merge is
-                    // built in, the next save drops the line.
-                    FileLog::i("BalanceSheet", "Merchant merge of one key dropped on load: " + line);
-                } else if (kind == "BG" && parseBudgetLine(line, id, b)) {
-                    nextBudgets.push_back(b);
-                } else if (kind == "BX" && parseBudgetLatchLine(line, id, level)) {
-                    nextBudgetLatches[id] = level;
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "SV") {
-                const std::vector<std::string> f = SheetSerde::splitLine(line);
-                int y, m, d;
-                double eur = 0.0;
-                if (f.size() == 3 && SheetSerde::parseDate(f[1], y, m, d) &&
-                    SheetSerde::parseDecimal(f[2], eur)) {
-                    nextSheetValues[f[1]] = eur;
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "DD") {
-                std::string id;
-                DeemedDistribution d;
-                if (parseDeemedLine(line, id, d)) {
-                    nextDeemed.push_back(d);
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "FS") {
-                std::string id;
-                FundSplit s;
-                if (parseFundSplitLine(line, id, s)) {
-                    nextFundSplits.push_back(s);
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "QW") {
-                std::string id;
-                ForeignTax t;
-                if (parseForeignTaxLine(line, id, t)) {
-                    nextForeignTax.push_back(t);
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "GI") {
-                std::string id;
-                ReceivedMark r;
-                if (parseReceivedLine(line, id, r)) {
-                    nextReceived.push_back(r);
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "TP") {
-                std::string id;
-                TaxPrice t;
-                if (parseTaxPriceLine(line, id, t)) {
-                    nextTaxPrices.push_back(t);
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "TO") {
-                std::string id;
-                TaxOption t;
-                if (parseTaxOptionLine(line, id, t)) {
-                    nextTaxOptions.push_back(t);
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "MP") {
-                MappedCsv::Profile profile;
-                if (MappedCsv::fromLine(line, profile)) {
-                    nextProfiles.emplace_back(profile.id, MappedCsv::toLine(profile));
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "W") {
-                std::string id;
-                WatchItem w;
-                if (parseWatchLine(line, id, w)) {
-                    nextWatchlist.push_back(w);
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "T") {
-                std::string id;
-                ManualTx tx;
-                if (parseManualLine(line, id, tx)) {
-                    nextManual.push_back(std::move(tx));
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "FI") {
-                FireSettings settings;
-                if (Fire::parseLine(line, SheetSerde::todayWallClock().tm_year + 1900, settings)) {
-                    nextFire = settings;
-                    nextFireSet = true;
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else if (kind == "GA") {
-                std::string goalId;
-                std::string firedIso;
-                if (parseGoalLatchLine(line, goalId, firedIso)) {
-                    GoalLatch latch;
-                    latch.fired = true;
-                    latch.firedIso = firedIso;
-                    nextLatches[goalId] = latch;
-                } else {
-                    ++rejected;
-                    FileLog::e("BalanceSheet",
-                               "Sheet section line rejected on load (skipped): " + line);
-                }
-            } else {
-                ++rejected;
-                FileLog::e("BalanceSheet",
-                           "Sheet section line rejected on load (skipped): " + line);
-            }
-        }
+bool BalanceSheet::loadLine(const std::string &line) {
+    const std::string kind = line.substr(0, line.find(';'));
+    if (kind == "L") return appendLine(line, liabilities_, &parseLiabilityLine);
+    if (kind == "A") return appendLine(line, assets_, &parseAssetLine);
+    if (kind == "G") return appendLine(line, goals_, &parseGoalLine);
+    if (kind == "AL") {
+        // A repeated alert id replaces the earlier line in place.
+        std::string id;
+        PriceAlert alert;
+        if (!parseAlertLine(line, id, alert)) return false;
+        upsertById(priceAlerts_, id, std::move(alert));
+        return true;
     }
-    liabilities_ = std::move(nextLiabilities);
-    assets_ = std::move(nextAssets);
-    goals_ = std::move(nextGoals);
-    priceAlerts_ = std::move(nextAlerts);
-    goalLatches_ = std::move(nextLatches);
-    manualTxs_ = std::move(nextManual);
-    overrides_ = std::move(nextOverrides);
-    aliases_ = std::move(nextAliases);
-    budgets_ = std::move(nextBudgets);
-    budgetLatches_ = std::move(nextBudgetLatches);
-    sheetValues_ = std::move(nextSheetValues);
-    watchlist_ = std::move(nextWatchlist);
-    deemed_ = std::move(nextDeemed);
-    foreignTax_ = std::move(nextForeignTax);
-    taxPrices_ = std::move(nextTaxPrices);
-    receivedMarks_ = std::move(nextReceived);
-    taxOptions_ = std::move(nextTaxOptions);
-    fundSplits_ = std::move(nextFundSplits);
-    mappedProfiles_ = std::move(nextProfiles);
-    fire_ = nextFire;
-    fireSet_ = nextFireSet;
-    return rejected;
+    if (kind == "S") {
+        // The retired stock holdings: positions are ISIN wallets
+        // now. The line is logged whole, the next save drops it.
+        FileLog::w("BalanceSheet", "Retired stock line dropped on load: " + line);
+        return true;
+    }
+    if (kind == "CM") return appendLine(line, overrides_, &parseOverrideLine);
+    if (kind == "MA") {
+        if (appendLine(line, aliases_, &parseAliasLine)) return true;
+        if (!aliasOfOneKey(line)) return false;
+        // The two spellings share one key by now: the merge is
+        // built in, the next save drops the line.
+        FileLog::i("BalanceSheet", "Merchant merge of one key dropped on load: " + line);
+        return true;
+    }
+    if (kind == "BG") return appendLine(line, budgets_, &parseBudgetLine);
+    if (kind == "BX") {
+        std::string id;
+        int level = 0;
+        if (!parseBudgetLatchLine(line, id, level)) return false;
+        budgetLatches_[id] = level;
+        return true;
+    }
+    if (kind == "SV") {
+        const std::vector<std::string> f = SheetSerde::splitLine(line);
+        int y, m, d;
+        double eur = 0.0;
+        if (f.size() != 3 || !SheetSerde::parseDate(f[1], y, m, d) || !SheetSerde::parseDecimal(f[2], eur)) {
+            return false;
+        }
+        sheetValues_[f[1]] = eur;
+        return true;
+    }
+    if (kind == "DD") return appendLine(line, deemed_, &parseDeemedLine);
+    if (kind == "FS") return appendLine(line, fundSplits_, &parseFundSplitLine);
+    if (kind == "QW") return appendLine(line, foreignTax_, &parseForeignTaxLine);
+    if (kind == "GI") return appendLine(line, receivedMarks_, &parseReceivedLine);
+    if (kind == "TP") return appendLine(line, taxPrices_, &parseTaxPriceLine);
+    if (kind == "TO") return appendLine(line, taxOptions_, &parseTaxOptionLine);
+    if (kind == "MP") {
+        MappedCsv::Profile profile;
+        if (!MappedCsv::fromLine(line, profile)) return false;
+        mappedProfiles_.emplace_back(profile.id, MappedCsv::toLine(profile));
+        return true;
+    }
+    if (kind == "W") return appendLine(line, watchlist_, &parseWatchLine);
+    if (kind == "T") return appendLine(line, manualTxs_, &parseManualLine);
+    if (kind == "FI") {
+        FireSettings settings;
+        if (!Fire::parseLine(line, SheetSerde::todayWallClock().tm_year + 1900, settings)) return false;
+        fire_ = settings;
+        fireSet_ = true;
+        return true;
+    }
+    if (kind == "GA") {
+        std::string goalId;
+        std::string firedIso;
+        if (!parseGoalLatchLine(line, goalId, firedIso)) return false;
+        GoalLatch latch;
+        latch.fired = true;
+        latch.firedIso = firedIso;
+        goalLatches_[goalId] = latch;
+        return true;
+    }
+    return false;
 }
 
