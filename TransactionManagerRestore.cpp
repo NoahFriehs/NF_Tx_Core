@@ -8,14 +8,83 @@
 #include <cmath>
 #include <map>
 
+namespace {
+
+//! The header line without a BOM and line ends.
+std::string headerOf(std::string header) {
+    if (header.rfind("\xEF\xBB\xBF", 0) == 0) header.erase(0, 3);
+    while (!header.empty() && (header.back() == '\r' || header.back() == '\n')) header.pop_back();
+    return header;
+}
+
+bool close(long double a, long double b) {
+    return std::fabs(a - b) <= 1e-9L * std::max({1.0L, std::fabs(a), std::fabs(b)});
+}
+
+//! A minute count that orders and matches row times (not a calendar value).
+long long minuteOf(const std::tm &date) {
+    return ((((static_cast<long long>(date.tm_year) * 12 + date.tm_mon) * 31 + date.tm_mday) * 24 + date.tm_hour) *
+            60) + date.tm_min;
+}
+
+//! A v3 row as exported whole: no inference from its delta.
+TransactionStruct v3Struct(const CsvExport::Row &row, int id, bool card) {
+    TransactionStruct s;
+    s.transactionId = id;
+    s.transactionDate = row.date;
+    s.description = row.description;
+    s.currencyType = row.currency;
+    s.toCurrencyType = row.toCurrency;
+    s.amount = row.amount;
+    s.toAmount = row.toAmount;
+    s.nativeAmount = row.nativeAmount;
+    s.amountBonus = row.amountBonus;
+    s.transactionTypeString = row.txKind;
+    s.transactionType = row.typeOrdinal >= 0 && row.typeOrdinal <= kLastTransactionType
+                                ? static_cast<TransactionType>(row.typeOrdinal)
+                                : ttConverter(row.txKind);
+    s.transactionHash = row.hash;
+    s.notes = row.notes;
+    // The export has no source column: the row's own marks tell it.
+    s.source = guessRowSource(row.hash, row.notes, row.txKind, card);
+    s.excludedFromTotals = (row.flags & 1) != 0;
+    s.isOutsideTransaction = (row.flags & 2) != 0;
+    return s;
+}
+
+//! A v2 row without its id: the apply path the row went through, read back
+//! from its delta - added (+amount), withdrawn (-amount) or credited with
+//! the to-side amount; a row that booked nothing was excluded from the totals.
+TransactionStruct v2Struct(const CsvExport::Row &row) {
+    TransactionStruct s;
+    s.transactionDate = row.date;
+    s.description = row.description;
+    s.currencyType = row.currency;
+    s.amount = row.amount;
+    s.transactionTypeString = row.txKind;
+    s.transactionType = ttConverter(row.txKind);
+    s.amountBonus = row.bonusDelta;
+    const bool booked = row.balanceDelta != 0.0L || row.bonusDelta != 0.0L || row.spent != 0.0L;
+    if (!booked && row.amount != 0.0L) {
+        s.excludedFromTotals = true;
+    } else if (row.amount != 0.0L && close(row.balanceDelta, -row.amount) && !close(row.balanceDelta, row.amount)) {
+        s.nativeAmount = -row.spent;
+    } else {
+        s.nativeAmount = row.spent;
+        if (!close(row.balanceDelta, row.amount)) s.toAmount = row.balanceDelta;
+    }
+    s.isOutsideTransaction = row.walletKind == "outside";
+    return s;
+}
+
+} // namespace
+
 size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &lines,
                                             std::string &sheetSection) {
     std::lock_guard<std::mutex> lock(mutex);
     sheetSection.clear();
     if (lines.empty()) return 0;
-    std::string header = lines[0];
-    if (header.rfind("\xEF\xBB\xBF", 0) == 0) header.erase(0, 3);
-    while (!header.empty() && (header.back() == '\r' || header.back() == '\n')) header.pop_back();
+    const std::string header = headerOf(lines[0]);
     const bool v3 = header == CsvExport::kHeaderLine;
     const bool v2 = v3 || header == CsvExport::kHeaderLineV2;
     if (!v2 && header != CsvExport::kHeaderLineV1) return 0;
@@ -38,10 +107,6 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
         size_t index;         // in `transactions`
     };
     std::multimap<PairKey, Unpaired> unpaired;
-
-    auto close = [](long double a, long double b) {
-        return std::fabs(a - b) <= 1e-9L * std::max({1.0L, std::fabs(a), std::fabs(b)});
-    };
 
     // v3: the exported row id -> the restored one, and whether the group's
     // row is in the bucket yet (a group without a primary copy falls back
@@ -93,28 +158,8 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
                 group.inBucket = false;
                 group.card = card;
             }
-            TransactionStruct s;
-            s.transactionId = group.id;
-            s.transactionDate = row.date;
-            s.description = row.description;
-            s.currencyType = row.currency;
-            s.toCurrencyType = row.toCurrency;
-            s.amount = row.amount;
-            s.toAmount = row.toAmount;
-            s.nativeAmount = row.nativeAmount;
-            s.amountBonus = row.amountBonus;
-            s.transactionTypeString = row.txKind;
-            s.transactionType = row.typeOrdinal >= 0 && row.typeOrdinal <= kLastTransactionType
-                                        ? static_cast<TransactionType>(row.typeOrdinal)
-                                        : ttConverter(row.txKind);
-            s.transactionHash = row.hash;
-            s.notes = row.notes;
-            // The export has no source column: the row's own marks tell it.
-            s.source = guessRowSource(row.hash, row.notes, row.txKind, card);
-            s.excludedFromTotals = (row.flags & 1) != 0;
-            s.isOutsideTransaction = (row.flags & 2) != 0;
             BaseTransaction tx;
-            tx.fromTransactionStruct(s);
+            tx.fromTransactionStruct(v3Struct(row, group.id, card));
 
             if (row.walletKind != "unbooked" && row.walletKind != "unbooked-card") {
                 const bool outside = row.walletKind == "outside";
@@ -132,33 +177,8 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
             continue;
         }
 
-        // The apply path the row went through, read back from its delta:
-        // added (+amount), withdrawn (-amount) or credited with the to-side
-        // amount; a row that booked nothing was excluded from the totals.
-        TransactionStruct s;
-        s.transactionDate = row.date;
-        s.description = row.description;
-        s.currencyType = row.currency;
-        s.amount = row.amount;
-        s.transactionTypeString = row.txKind;
-        s.transactionType = ttConverter(row.txKind);
-        s.amountBonus = row.bonusDelta;
-        const bool booked = row.balanceDelta != 0.0L || row.bonusDelta != 0.0L || row.spent != 0.0L;
-        if (!booked && row.amount != 0.0L) {
-            s.excludedFromTotals = true;
-        } else if (row.amount != 0.0L && close(row.balanceDelta, -row.amount) &&
-                   !close(row.balanceDelta, row.amount)) {
-            s.nativeAmount = -row.spent;
-        } else {
-            s.nativeAmount = row.spent;
-            if (!close(row.balanceDelta, row.amount)) s.toAmount = row.balanceDelta;
-        }
-        s.isOutsideTransaction = row.walletKind == "outside";
-
-        const long long minute =
-                ((((static_cast<long long>(row.date.tm_year) * 12 + row.date.tm_mon) * 31 +
-                   row.date.tm_mday) * 24 + row.date.tm_hour) * 60) + row.date.tm_min;
-        const PairKey key{row.txKind, row.description, row.currency, minute, row.amount};
+        TransactionStruct s = v2Struct(row);
+        const PairKey key{row.txKind, row.description, row.currency, minuteOf(row.date), row.amount};
         const std::string walletId = row.walletKind + ";" + row.wallet;
 
         const bool card = row.walletKind == "card";
