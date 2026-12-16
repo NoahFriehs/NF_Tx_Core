@@ -66,6 +66,7 @@ void testSubDailyWalletSeriesEurScope();
 void testParseBudget();
 void testXmlRoundTrip();
 void testAssetValue();
+void testStaticPricesNoPlaceholders();
 void testParseBudgetWalletBuildAbort();
 void testThreadLocalBudgetIsolation();
 void testThreadStress();
@@ -178,6 +179,7 @@ int main() {
     testParseBudget();
     testXmlRoundTrip();
     testAssetValue();
+    testStaticPricesNoPlaceholders();
     testParseBudgetWalletBuildAbort();
     testThreadLocalBudgetIsolation();
     testThreadStress();

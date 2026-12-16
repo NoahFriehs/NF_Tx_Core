@@ -3,6 +3,7 @@
 #include "test_util.h"
 #include "../Tax.h"
 #include <algorithm>
+#include <map>
 
 void testBlockPitParser() {
     SECTION("BlockPit header detection");
@@ -1425,6 +1426,25 @@ void testAssetValue() {
     CHECK(av.getPrice("AAA1") == 1.5);
     CHECK(av.getPrice("AAA2") == 2.5);
     CHECK(av.getPrice("AAA3") == 0.0);
+}
+
+void testStaticPricesNoPlaceholders() {
+    SECTION("StaticPrices: no guessed placeholder values");
+    // A row values a holding until a live price lands and is the reference
+    // the namesake guard judges a searched coin against, so a guess shows a
+    // wrong value. Guessed rows copy a round value across unrelated coins;
+    // real prices almost never repeat.
+    StaticPrices table;
+    std::map<double, int> uses;
+    for (const auto &[symbol, price] : table.prices) {
+        CHECK(price >= 0.0);
+        if (price > 0.0) ++uses[price];   // 0.0 = deliberately unpriced
+    }
+    for (const auto &[price, count] : uses)
+        CHECK(count <= 2);
+    // EV (Everything) was 100x its coin; LKI has no coin to take a price from.
+    CHECK(table.prices.at("EV") < 0.001);
+    CHECK(table.prices.count("LKI") == 0);
 }
 
 void testPriceHierarchyReorder() {
