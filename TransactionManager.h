@@ -14,6 +14,8 @@
 #include "Enums.h"
 #include "MappedCsv.h"
 
+namespace TrStatement { struct Row; }
+
 class TransactionManager {
 public:
     //! Exact-tuple identity of a ledger row (the multi-file append
@@ -394,6 +396,15 @@ private:
     //! caller holds the mutex.
     size_t removeTransactionsWhere(const std::function<bool(const BaseTransaction &)> &matches,
                                    const std::string &what);
+
+    //! The day span (YYYYMMDD keys) a Trade Republic export covers. An export
+    //! ([csv]) spans its own rows and drops the statement rows it covers; a
+    //! statement reads the span of the exports booked before it.
+    std::pair<long, long> trExportDays(bool csv, const std::vector<TrStatement::Row> &rows);
+
+    //! Drops every Trade Republic opening balance but the earliest; true when
+    //! [ownOpeningId] (this import's) was dropped.
+    bool dropRepeatedTrOpenings(int ownOpeningId);
 
     std::set<AppendKey> appendCryptoKeys_;
     std::set<AppendKey> appendCardKeys_;
