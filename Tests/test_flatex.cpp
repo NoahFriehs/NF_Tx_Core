@@ -130,11 +130,11 @@ void testFlatexNotes() {
         CHECK_NEAR(static_cast<double>(etf.getBalance()), 1006.5, 1e-9);
         CHECK_NEAR(static_cast<double>(etf.getMoneySpent()), 86321.29 - 347.53, 1e-6);
         checkLedgersSurviveLoad(tm, "flatex-sale");
-        // The gain is read before the KESt (360 - 6.40 fees), the KESt
-        // counts as withheld.
+        // The gain is read from the 360 before fees and KESt (the fees are no
+        // deduction), the KESt counts as withheld.
         std::string sold, scope;
         for (const auto &l: Tax::compute(tm.getTransactions(), "")) {
-            if (l.rfind("TSD;", 0) == 0 && l.find(";IE00B4L5Y983;4;353.6;") != std::string::npos) sold = l;
+            if (l.rfind("TSD;", 0) == 0 && l.find(";IE00B4L5Y983;4;360;") != std::string::npos) sold = l;
             if (l.rfind("TK;2026;", 0) == 0) scope = l;
         }
         CHECK(!sold.empty());

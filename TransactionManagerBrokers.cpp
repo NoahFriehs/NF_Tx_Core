@@ -290,10 +290,13 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
             appendCryptoKeys_.insert(appendKeyOf(tx, restoredBase_));
             ++booked;
         }
-        if (!trade.buy) {
+        if (!trade.buy || row.fee > 0) {
             TransactionStruct s = tx.getTransactionStruct();
-            s.toCurrencyType = "EUR";
-            s.toAmount = value;
+            if (!trade.buy) {
+                s.toCurrencyType = "EUR";
+                s.toAmount = value;
+            }
+            s.notes = withNotesFee(s.notes, row.fee);
             tx.fromTransactionStruct(s);
         }
         getOrCreateWallet(wallets, asset).addTransaction(tx);
@@ -353,7 +356,7 @@ size_t TransactionManager::importFlatex(const std::vector<std::string> &lines) {
     s.transactionType = note->buy ? crypto_purchase : crypto_viban_exchange;
     s.description = std::string("flatex ") + (note->buy ? "Kauf " : "Verkauf ") + note->name + " " + note->isin;
     s.transactionHash = hash;
-    s.notes = "EUR";
+    s.notes = withNotesFee("EUR", note->fees);
     s.source = RowSourceTag::kFlatex;
     if (!note->buy) {
         s.toCurrencyType = "EUR";

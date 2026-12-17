@@ -192,11 +192,11 @@ static void testE1kvTradeRepublic() {
     tm.importTradeRepublic(lines);
     const auto tax = Tax::compute(tm.getTransactions(), "");
     // Every TR figure of 2025 is in the withheld scope; TS is unchanged.
-    CHECK(has(tax, "TS;2025;101.5;0;4;2;117.5;32.2625;34.05;WITHHELD;2;10"));
+    CHECK(has(tax, "TS;2025;105;0;4;2;121;33.225;34.05;WITHHELD;2;10"));
     CHECK(countPrefix(tax, "TK;2025;F;") == 0);
-    CHECK(countPrefix(tax, "TK;2025;D;101.5;0;") == 1);
+    CHECK(countPrefix(tax, "TK;2025;D;105;0;") == 1);
     const auto out = E1kv::compute(tax);
-    CHECK(has(out, "KZ;2025;981;101.50;SSELL:2025"));
+    CHECK(has(out, "KZ;2025;981;105.00;SSELL:2025"));
     CHECK(has(out, "KZ;2025;899;34.05;TAXPAID:2025"));
     CHECK(has(out, "KN;2025;WITHHELD;-"));
 }

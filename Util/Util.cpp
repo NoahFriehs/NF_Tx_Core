@@ -2,6 +2,7 @@
 #include "Util.h"
 #include "../FileLog.h"
 #include "Text.h"
+#include "../SheetSerde.h"
 #include <iomanip>
 #include <map>
 #include <algorithm>
@@ -279,4 +280,24 @@ std::string leadingNotesCurrency(const std::string &notes) {
     const bool isCode = code.size() == 3 &&
                         std::all_of(code.begin(), code.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
     return isCode ? code : std::string();
+}
+
+namespace {
+const std::string kFeeTag = " | Fee: ";
+}
+
+double notesFee(const std::string &notes) {
+    const size_t at = notes.find(kFeeTag);
+    if (at == std::string::npos) return 0.0;
+    const size_t from = at + kFeeTag.size();
+    const size_t end = notes.find(" | ", from);
+    double fee = 0;
+    return SheetSerde::parseDecimal(notes.substr(from, end == std::string::npos ? std::string::npos : end - from), fee)
+                   ? std::max(0.0, fee)
+                   : 0.0;
+}
+
+std::string withNotesFee(const std::string &notes, double fee) {
+    if (!(fee > 0.0005)) return notes;
+    return notes + kFeeTag + SheetSerde::formatDecimal(fee);
 }

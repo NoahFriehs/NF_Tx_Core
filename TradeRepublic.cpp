@@ -171,9 +171,11 @@ Statement parseCsv(const std::vector<std::string> &lines) {
                 // A private-market buy: paid by the earlier pre-payments.
                 r->cashLeg = false;
                 r->value = trade.quantity * price + orderFees[isin];
+                r->fee = orderFees[isin];
                 orderFees.erase(isin);
             } else {
                 r->value = std::fabs(amount + fee);
+                r->fee = std::fabs(fee);
             }
             pushTax();
         } else {

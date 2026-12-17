@@ -51,6 +51,8 @@ struct Row {
     Trade trade;
     //! The trade's EUR value; < 0 = the cash amount's.
     double value = -1;
+    //! The export's order fee in EUR, inside [value] (0 = none shown).
+    double fee = 0;
 };
 
 struct Statement {

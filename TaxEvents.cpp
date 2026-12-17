@@ -107,14 +107,17 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
 
     if (IdUtil::isIsin(coin)) {
         // A security: bought (a positive purchase), sold (a negative manual
-        // purchase or the broker's sale with its EUR proceeds).
+        // purchase or the broker's sale with its EUR proceeds). The order
+        // fee is neither cost nor a deduction from the proceeds (§ 27a Abs 4
+        // Z 2, § 20 Abs 2 EStG): the broker's amounts are taken without it.
+        const double fee = notesFee(d.notes);
         switch (tx.getTransactionType()) {
             case crypto_purchase:
-                if (amount > 0) return {make(Kind::SecBuy, coin, amount, native, nativeCur)};
-                if (amount < 0) return {make(Kind::SecSell, coin, -amount, native, nativeCur)};
+                if (amount > 0) return {make(Kind::SecBuy, coin, amount, std::max(0.0, native - fee), nativeCur)};
+                if (amount < 0) return {make(Kind::SecSell, coin, -amount, native + fee, nativeCur)};
                 return {};
             case crypto_viban_exchange: {
-                Event x = make(Kind::SecSell, coin, std::fabs(amount), to == "EUR" ? toAmount : native,
+                Event x = make(Kind::SecSell, coin, std::fabs(amount), (to == "EUR" ? toAmount : native) + fee,
                                to == "EUR" ? "EUR" : nativeCur);
                 x.statementSale = d.transactionHash.rfind(TrStatement::kStatementTag, 0) == 0;
                 // A flatex sale: its proceeds before the KESt (to-side), the cash after it (native).

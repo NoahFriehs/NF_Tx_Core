@@ -1682,13 +1682,26 @@ void testTradeRepublicExport() {
         auto has = [&out](const std::string &line) {
             return std::find(out.begin(), out.end(), line) != out.end();
         };
-        // gains 93.5 + 8, dividend 4, interest 2, deemed 2.75 / 27.5 % = 10;
-        // kest 27.5 % of 115.5 + 25 % of 2; withheld = the five tax rows.
-        CHECK(has("TS;2025;101.5;0;4;2;117.5;32.2625;34.05;WITHHELD;2;10"));
-        // The fee: in the cost, out of the proceeds; the deemed income
-        // raised the basis.
-        CHECK(has("TSD;2025-04-01;IE00B4L5Y983;2;299;205.5;93.5"));
-        CHECK(has("TSD;2025-04-02;LU3176111881;1;109;101;8"));
+        // gains 95 + 10, dividend 4, interest 2, deemed 2.75 / 27.5 % = 10;
+        // kest 27.5 % of 119 + 25 % of 2; withheld = the five tax rows.
+        CHECK(has("TS;2025;105;0;4;2;121;33.225;34.05;WITHHELD;2;10"));
+        // The order fee is neither cost nor a deduction from the proceeds;
+        // the deemed income raised the basis.
+        CHECK(has("TSD;2025-04-01;IE00B4L5Y983;2;300;205;95"));
+        CHECK(has("TSD;2025-04-02;LU3176111881;1;110;100;10"));
+        // The fee rides in the notes after the currency (save, export, cloud).
+        size_t feeRows = 0;
+        for (const auto &tx: tm.getTransactions()) {
+            if (tx.getCurrencyType() != "IE00B4L5Y983" || tx.getAmount() <= 0) continue;
+            CHECK(tx.getNotes() == "EUR | Fee: 1");
+            ++feeRows;
+        }
+        CHECK(feeRows == 1);
+        CHECK(leadingNotesCurrency("EUR | Fee: 1") == "EUR");
+        CHECK(notesFee("EUR | Fee: 1.5") == 1.5);
+        CHECK(notesFee("USD | Source: Kraken") == 0.0);
+        CHECK(notesFee("EUR | Fee: x") == 0.0);
+        CHECK(withNotesFee("EUR", 0) == "EUR");
         for (const auto &l: out) CHECK(l.rfind("TW;", 0) != 0);
 
         // Imported again: every row already booked.
