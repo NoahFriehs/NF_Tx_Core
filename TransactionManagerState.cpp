@@ -301,9 +301,15 @@ void TransactionManager::setWalletData(const std::vector<WalletData> &_wallets) 
         Wallet wallet;
         wallet.setWalletData(walletData.getWalletStruct());
         reserveIds(wallet);
-        if (!wallet.getIsOutWallet())
+        if (!wallet.getIsOutWallet()) {
             wallets.insert(std::pair<std::string, Wallet>(walletData.currencyType, wallet));
-        else outWallets.insert(std::pair<std::string, Wallet>(walletData.currencyType, wallet));
+            // Listed now, not at the next calculateWalletBalances: setPrices
+            // pairs its prices with this list.
+            if (std::find(currencies.begin(), currencies.end(), walletData.currencyType) == currencies.end())
+                currencies.push_back(walletData.currencyType);
+        } else {
+            outWallets.insert(std::pair<std::string, Wallet>(walletData.currencyType, wallet));
+        }
 
         auto txs = wallet.getTransactions();
         transactions.insert(transactions.end(), txs.begin(), txs.end());

@@ -852,6 +852,26 @@ void testRestoredStateSurvivesLoad() {
     DataHolder::getInstance().resetForTests();
 }
 
+// A set*Data restore lists its currencies at once: setPrice pairs its
+// prices with getCurrencies(), so prices pushed before the next
+// calculateBalances must not be dropped.
+void testRestoredCurrenciesTakePrices() {
+    DataHolder::getInstance().resetForTests();
+    SECTION("import state: prices right after a set*Data restore");
+    CHECK(!init("tests.log", ""));
+    clearAll();
+    setTransactionData({txDataXml(50, "BTC", 0.5), txDataXml(51, "ETH", 2.0)});
+    setWalletData({walletDataXml(5, "BTC", 0.5), walletDataXml(6, "ETH", 2.0)});
+    const auto curs = getCurrencies();
+    CHECK(curs.size() == 2);
+    std::vector<double> prices(curs.size(), 0.0);
+    for (size_t i = 0; i < curs.size(); i++) prices[i] = curs[i] == "BTC" ? 80000.0 : 3000.0;
+    setPrice(prices);
+    calculateBalances();
+    CHECK(std::fabs(getTotalValueOfAssets() - 46000.0) < 1e-6);   // 0.5 x 80000 + 2 x 3000
+    DataHolder::getInstance().resetForTests();
+}
+
 // The dlsym surface — the C API the CLI tester loads via dlopen. Pins the
 // C linkage of the three series accessors: taking the addresses below only
 // LINKS if the definitions in library.cpp (compiled into this target)

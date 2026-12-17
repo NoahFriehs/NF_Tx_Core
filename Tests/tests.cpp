@@ -90,6 +90,7 @@ void testOnchainProfile();
 void testBlockPitFixture();
 void testImportStateSemantics();
 void testRestoredStateSurvivesLoad();
+void testRestoredCurrenciesTakePrices();
 void testMultiFileAppend();
 void testInitWithoutRowsAndSaveStaging();
 void testCsvExport();
@@ -203,6 +204,7 @@ int main() {
     testBlockPitFixture();
     testImportStateSemantics();
     testRestoredStateSurvivesLoad();
+    testRestoredCurrenciesTakePrices();
     testMultiFileAppend();
     testInitWithoutRowsAndSaveStaging();
     testCsvExport();
