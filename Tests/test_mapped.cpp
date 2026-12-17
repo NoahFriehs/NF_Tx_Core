@@ -498,6 +498,78 @@ static void testMappedIsinShape() {
     CHECK(r.rows[1].asset == "Odd Fund");       // a letter last: falls back to the name
 }
 
+static void testMappedStmkUmsaetze() {
+    SECTION("mapped: the Sparkasse Girokonto statement is a built-in, detected and booked as its own card wallet");
+    const auto lines = loadFixture("stmk_umsaetze.csv");
+    if (lines.empty()) return;
+    const MappedCsv::Profile *p = MappedCsv::matchBuiltin(lines);
+    CHECK(p != nullptr && p->id == "stmk-umsaetze" && p->verified);
+    if (p == nullptr) return;
+    // No parser family claims it; the content alone routes it to the mapped import,
+    // also from the header + first row the app hands over.
+    CHECK(TransactionParser::detectMode(lines) == -1);
+    CHECK(detectMode(lines) == Mode::Custom);
+    CHECK(detectMode({lines[0], lines[1]}) == Mode::Custom);
+    // The UTF-16 pick keeps its BOM on the first line.
+    CHECK(detectMode({"\xEF\xBB\xBF" + lines[0], lines[1]}) == Mode::Custom);
+    // One renamed column is another export: back to the mapping editor.
+    std::vector<std::string> other = {lines[0], lines[1]};
+    other[0].replace(other[0].find("Partnername"), 11, "Empfaenger");
+    CHECK(detectMode(other) == -1);
+
+    const MappedCsv::Result r = MappedCsv::parse(lines, *p);
+    CHECK(r.header == 0);
+    CHECK(r.rows.size() == 1004);
+    CHECK(r.errors.empty());
+    if (r.rows.size() != 1004) return;
+    size_t in = 0, out = 0;
+    for (const auto &row: r.rows) {
+        if (row.kind == Kind::Deposit && row.cash > 0.0) ++in;
+        if (row.kind == Kind::Withdrawal && row.cash < 0.0) ++out;
+    }
+    CHECK(in == 397 && out == 607);
+    // An empty booking text falls back to the partner.
+    CHECK(r.rows[0].description == "Nova Smith" && r.rows[0].currency == "EUR");
+    CHECK(r.rows[0].id == "61750849-5517");
+    CHECK_NEAR(r.rows[0].cash, 3.45, 1e-9);
+    // Dot thousands; an escaped quote inside a cell.
+    CHECK_NEAR(r.rows[682].cash, 9915.63, 1e-9);
+    CHECK(r.rows[682].line == 684);
+    CHECK(r.rows[21].description == "Test \"Zitat\" GmbH");
+    // The bank party: counterparty IBAN, SEPA mandate + creditor, the own account.
+    CHECK(MappedCsv::partyValue(r.rows[0].party, "iban") == "AT099999900077979860");
+    CHECK(MappedCsv::partyValue(r.rows[0].party, "account") == "AT989999900000004711");
+    CHECK(MappedCsv::partyValue(r.rows[0].party, "mandate").empty());
+    CHECK(MappedCsv::partyValue(r.rows[5].party, "mandate") == "MD1247736461");
+    CHECK(MappedCsv::partyValue(r.rows[5].party, "creditor") == "CR3633392609");
+
+    TransactionManager tm;
+    CHECK(tm.importMapped(lines, *p) == 1004);
+    CHECK(tm.getFailedLines() == 0);
+    // The account is its own wallet: the shared EUR cash wallet stays untouched.
+    CHECK(tm.getTransactions().empty());
+    tm.calculateWalletBalances();
+    CHECK(tm.getWallets().empty());
+    CHECK(tm.getCardWallets().count("Sparkasse Stmk") == 1);
+    CHECK_NEAR(static_cast<double>(tm.getCardWallets().at("Sparkasse Stmk").getBalance()), 260493.29 - 200305.01,
+               1e-6);
+    CHECK(tm.getCardTransactions()[5].getParty() == r.rows[5].party);
+    // Spending: the payments, not the credits.
+    const auto spend = Spending::rowsFrom(tm.getCardTransactions());
+    CHECK(spend.size() == 607);
+    double spent = 0.0;
+    for (const auto &s: spend) spent += s.eur;
+    CHECK_NEAR(spent, 200305.01, 1e-6);
+    checkLedgersSurviveLoad(tm, "mapped-stmk");
+
+    // Through the library without a profile line; the same file again books nothing.
+    CHECK(initWithData(lines, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(lines, Mode::Custom, "tests.log", 0));
+    TransactionManager *live = DataHolder::getInstance().getTransactionManager();
+    CHECK(live->getCardTransactions().size() == 1004);
+    clearAll();
+}
+
 void testMappedCsv() {
     testMappedSerde();
     testMappedNumbersAndDates();
@@ -510,4 +582,5 @@ void testMappedCsv() {
     testMappedLibraryAndSheet();
     testMappedCardRename();
     testMappedIsinShape();
+    testMappedStmkUmsaetze();
 }

@@ -72,6 +72,7 @@ struct Row {
     std::string currency;
     std::string description;
     std::string id;            // the export's own row id
+    std::string party;         // iban=…|mandate=…|creditor=…|account=… (partyValue)
     double quantity = 0.0;     // signed by kind (+ in, - out)
     double cash = 0.0;         // the signed cash movement before fee and tax
     double fee = 0.0;          // magnitude
@@ -126,6 +127,9 @@ const Profile *matchBuiltin(const std::vector<std::string> &lines);
 //! SUM;<rows>;<failed>;<ignored>;<assets>;<first date>;<last date>.
 //! Fields are percent-encoded like the profile line.
 std::vector<std::string> preview(const std::vector<std::string> &lines, const Profile &profile, size_t maxRows);
+
+//! One value of a row's party ("iban", "mandate", "creditor", "account"); "" = none.
+std::string partyValue(const std::string &party, const std::string &key);
 
 std::string encode(const std::string &s);
 std::string decode(const std::string &s);

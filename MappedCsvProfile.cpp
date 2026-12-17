@@ -11,7 +11,8 @@
 namespace MappedCsv {
 
 const std::vector<std::string> kFields = {"date", "amount", "currency", "asset", "isin", "name", "quantity",
-                                          "price", "fee", "tax", "kind", "description", "id"};
+                                          "price", "fee", "tax", "kind", "description", "id",
+                                          "iban", "mandate", "creditor", "account"};
 
 namespace {
 
@@ -69,6 +70,13 @@ std::string decode(const std::string &s) {
         }
     }
     return out;
+}
+
+std::string partyValue(const std::string &party, const std::string &key) {
+    const std::string prefix = key + "=";
+    for (const auto &part: TextUtil::splitRaw(party, '|'))
+        if (part.rfind(prefix, 0) == 0) return decode(part.substr(prefix.size()));
+    return "";
 }
 
 std::string normalizeHeaderCell(const std::string &s) {
@@ -250,6 +258,38 @@ const std::vector<Profile> &builtins() {
         onchain.target = Target::Crypto;
         onchain.bookCash = false;
         list.push_back(onchain);
+
+        // Steiermärkische Bank und Sparkassen, the Girokonto statement
+        // CSV: signed amounts, no kind column. Its own
+        // card wallet: the shared EUR cash wallet would take the
+        // statement's net flow as cash held.
+        static const char *const kStmkHeader[] = {
+                "Buchungsdatum", "Partnername", "Partner IBAN", "BIC/SWIFT", "Partner Kontonummer", "Bankleitzahl",
+                "Betrag", "Währung", "Buchungs-Details", "Buchungsreferenz", "Notiz", "Valutadatum",
+                "Virtuelle Kartennummer", "Bezahlt mit", "App", "Zahlungsreferenz", "Mandats ID", "Creditor ID",
+                "Eigener Kontoname", "Eigene IBAN", "Empfänger-Überprüfung", "Diese IBAN ist registriert auf"};
+        Profile stmk;
+        stmk.id = "stmk-umsaetze";
+        stmk.name = "Sparkasse Stmk";
+        stmk.delimiter = ';';
+        stmk.decimal = 0;
+        stmk.dateFormat = "auto";
+        // Built through the same normalization the detection applies (it
+        // lowercases ASCII only).
+        for (const char *cell: kStmkHeader) {
+            if (!stmk.signature.empty()) stmk.signature += ';';
+            stmk.signature += normalizeHeaderCell(cell);
+        }
+        stmk.columns = {{"date", "Buchungsdatum"}, {"amount", "Betrag"}, {"currency", "Währung"},
+                        {"description", "Buchungs-Details"}, {"name", "Partnername"}, {"id", "Buchungsreferenz"},
+                        {"iban", "Partner IBAN"}, {"mandate", "Mandats ID"}, {"creditor", "Creditor ID"},
+                        {"account", "Eigene IBAN"}};
+        stmk.defaultKind = Kind::Deposit;
+        stmk.sign = Sign::AsIs;
+        stmk.currency = "EUR";
+        stmk.target = Target::Card;
+        stmk.bookCash = true;
+        list.push_back(stmk);
         return list;
     }();
     return kBuiltins;

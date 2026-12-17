@@ -402,7 +402,7 @@ BaseTransaction mappedRow(const std::tm &date, const std::string &currency, long
 }
 
 //! The stored mapped rows of [bucket] by key: a re-import refreshes a
-//! matched row's tag (a profile's domestic switch) and text in place.
+//! matched row's tag (a profile's domestic switch), text and party in place.
 std::map<TransactionManager::AppendKey, size_t> mappedIndexOf(const std::vector<BaseTransaction> &bucket,
                                                               bool exportPrecision) {
     std::map<TransactionManager::AppendKey, size_t> index;
@@ -450,6 +450,7 @@ std::optional<BaseTransaction> mappedAssetLeg(const MappedCsv::Row &row, const s
         default:
             return std::nullopt;
     }
+    tx.setParty(row.party);
     return tx;
 }
 
@@ -470,7 +471,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     const auto beforeCrypto = appendCryptoKeys_;
     const auto beforeCard = appendCardKeys_;
     // The stored mapped rows by key: a re-import refreshes a matched row's
-    // tag (a profile's domestic switch) and text in place.
+    // tag (a profile's domestic switch), text and party in place.
     const auto cryptoIndex = mappedIndexOf(transactions, restoredBase_);
     const auto cardIndex = mappedIndexOf(cardTransactions, restoredBase_);
     size_t updated = 0;
@@ -482,11 +483,12 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         BaseTransaction &stored = (card ? cardTransactions : transactions)[at->second];
         const TransactionData now = fresh.getTransactionData();
         if (stored.getTransactionHash() == fresh.getTransactionHash() &&
-            stored.getTransactionData().description == now.description) {
+            stored.getTransactionData().description == now.description && stored.getParty() == fresh.getParty()) {
             return false;
         }
         stored.setTransactionHash(fresh.getTransactionHash());
         stored.setDescription(now.description);
+        stored.setParty(fresh.getParty());
         auto &walletMap = card ? cardWallets : wallets;
         const std::string walletName = card ? stored.getTransactionData().transactionTypeString : stored.getCurrencyType();
         if (const auto w = walletMap.find(walletName); w != walletMap.end()) w->second.updateTransaction(stored);
@@ -523,8 +525,11 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         const bool withheldTax = (row.kind == Kind::Dividend || row.kind == Kind::Interest) && row.tax > 0.0;
         auto taxRow = [&] {
             const std::string taxKind = profile.name + " TAX";
-            return mappedRow(row.date, row.currency, -row.tax, 0.0L, 0.0L, taxKind, ttConverter(taxKind), description,
-                             tag + profile.id + ":TAX" + (row.id.empty() ? "" : ":" + row.id), row.currency);
+            BaseTransaction tax = mappedRow(row.date, row.currency, -row.tax, 0.0L, 0.0L, taxKind, ttConverter(taxKind),
+                                            description, tag + profile.id + ":TAX" + (row.id.empty() ? "" : ":" + row.id),
+                                            row.currency);
+            tax.setParty(row.party);
+            return tax;
         };
 
         // The cash leg: the gross amount less what the row's fee and tax took.
@@ -537,6 +542,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             if (row.kind == Kind::Sell) cash -= row.fee + row.tax;
             BaseTransaction tx = mappedRow(row.date, row.currency, cash, earning ? 0.0L : cash, 0.0L, kindText,
                                            ttConverter(kindText), description, hash, row.currency);
+            tx.setParty(row.party);
             if (beforeCrypto.count(appendKeyOf(tx, restoredBase_)) > 0) {
                 bool changed = refresh(false, tx);
                 if (withheldTax) changed = refresh(false, taxRow()) || changed;
@@ -544,6 +550,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
                     // The position leg of the same row (no key of its own): its stored twin by text, amount, day.
                     BaseTransaction asset = mappedRow(row.date, row.asset, row.quantity, 0.0L, 0.0L, "", NONE,
                                                       row.description, hash, row.currency);
+                    asset.setParty(row.party);
                     changed = refresh(false, asset) || changed;
                 }
                 if (changed) ++updated;
@@ -566,6 +573,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         if (row.kind == Kind::Card || profile.target == MappedCsv::Target::Card) {
             BaseTransaction card = mappedRow(row.date, row.currency, row.cash, row.cash, 0.0L, profile.name, STRING,
                                              row.description, hash, row.currency);
+            card.setParty(row.party);
             if (beforeCard.count(appendKeyOf(card, restoredBase_)) > 0) {
                 if (rowBooked) ++booked;
                 else if (refresh(true, card)) ++updated;

@@ -115,6 +115,7 @@ TransactionData BaseTransaction::getTransactionData() const {
     txData.excludedFromTotals = excludedFromTotals;
     txData.notes = notes;
     txData.source = source;
+    txData.party = party;
 
     return txData;
 }
@@ -140,6 +141,7 @@ TransactionStruct BaseTransaction::getTransactionStruct() {
     data.excludedFromTotals = excludedFromTotals;
     data.notes = notes;
     data.source = source;
+    data.party = party;
     return data;
 }
 
@@ -163,6 +165,7 @@ void BaseTransaction::fromTransactionStruct(const TransactionStruct &data) {
     excludedFromTotals = data.excludedFromTotals;
     notes = data.notes;
     source = data.source;
+    party = data.party;
 }
 
 void BaseTransaction::setTxIdCounter(int txIdCounter_) {
@@ -215,6 +218,7 @@ void BaseTransaction::setTransactionData(const TransactionStruct &txStruct) {
     excludedFromTotals = txStruct.excludedFromTotals;
     notes = txStruct.notes;
     source = txStruct.source;
+    party = txStruct.party;
 }
 
 //! Check if a currency string represents a fiat currency (EUR, USD, etc.)

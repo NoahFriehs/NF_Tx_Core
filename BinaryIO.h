@@ -28,15 +28,20 @@ inline constexpr uint8_t kVersionV6 = 6;
 // Current: the transaction record gained a trailing string - the row's
 // source (RowSource.h). Older rows read with "" and get it guessed on load.
 inline constexpr uint8_t kVersionV7 = 7;
-inline constexpr uint8_t kVersionCurrent = kVersionV7;
+// Current: the transaction record gained a second trailing string - a bank
+// row's party (MappedCsv::partyValue). Older rows read with "".
+inline constexpr uint8_t kVersionV8 = 8;
+inline constexpr uint8_t kVersionCurrent = kVersionV8;
 
 // The transaction record layout of a readable file version (v2 is
 // converted struct-by-struct and never reaches the record reader).
-enum class TxRecordLayout { V3, V4, V7 };
+enum class TxRecordLayout { V3, V4, V7, V8 };
 
 // The v4, v5 and v6 records are byte-identical (v5 and v6 only touch the
-// STATE file), so all ride the V4 record layout; v7 appends the source.
+// STATE file), so all ride the V4 record layout; v7 appends the source,
+// v8 the party.
 inline TxRecordLayout txLayoutOf(int version) {
+    if (version >= kVersionV8) return TxRecordLayout::V8;
     if (version >= kVersionV7) return TxRecordLayout::V7;
     return version >= kVersionV4 ? TxRecordLayout::V4 : TxRecordLayout::V3;
 }

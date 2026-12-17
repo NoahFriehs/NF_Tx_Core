@@ -2,6 +2,8 @@
 
 #include "test_util.h"
 #include "../E1kv.h"
+#include "../BinaryCodec.h"
+#include "../MappedCsv.h"
 
 
 void testLedgerRebuildOnLoad() {
@@ -2101,6 +2103,72 @@ void testRowSource() {
     TransactionManager fresh;
     fresh.setTransactionData({blockPitRow});
     CHECK(fresh.getTransactions().size() == 1 && fresh.getTransactions()[0].getSource() == "blockpit");
+}
+
+void testRowParty() {
+    SECTION("row party: kept by the XML and the v8 save; a v7 record reads without it");
+    TransactionData d;
+    d.party = "iban=AT099999900077979860|account=AT989999900000004711";
+    TransactionData back;
+    back.deserializeFromXml(TransactionData::serializeToXml(d));
+    CHECK(back.party == d.party);
+
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_row_party").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    TransactionData row;
+    row.transactionDate.tm_year = 124;
+    row.transactionDate.tm_mday = 2;
+    row.currencyType = "EUR";
+    row.source = "mapped";
+    row.party = "iban=AT099999900077979860";
+    {
+        std::ofstream f(dir + "v8", std::ios::binary);
+        BinaryUtil::Writer w(f);
+        BinaryUtil::writeTransaction(w, row);
+    }
+    BinaryUtil::Reader r8;
+    CHECK(r8.open(dir + "v8"));
+    TransactionData read8;
+    CHECK(BinaryUtil::readTransaction(r8, read8, BinaryUtil::TxRecordLayout::V8));
+    CHECK(read8.party == row.party && read8.source == "mapped" && r8.remaining() == 0);
+    CHECK(BinaryUtil::txLayoutOf(BinaryUtil::kVersionCurrent) == BinaryUtil::TxRecordLayout::V8);
+    CHECK(BinaryUtil::txLayoutOf(7) == BinaryUtil::TxRecordLayout::V7);
+
+    // A v7 record is the v8 one without the trailing party string.
+    row.party.clear();
+    {
+        std::ofstream f(dir + "v7", std::ios::binary);
+        BinaryUtil::Writer w(f);
+        BinaryUtil::writeTransaction(w, row);
+    }
+    std::filesystem::resize_file(dir + "v7", std::filesystem::file_size(dir + "v7") - 4);
+    BinaryUtil::Reader r7;
+    CHECK(r7.open(dir + "v7"));
+    TransactionData read7;
+    read7.party = "stale";
+    CHECK(BinaryUtil::readTransaction(r7, read7, BinaryUtil::TxRecordLayout::V7));
+    CHECK(read7.source == "mapped" && read7.party.empty() && r7.remaining() == 0);
+    CHECK(BinaryUtil::minTransactionSize(BinaryUtil::TxRecordLayout::V8) ==
+          BinaryUtil::minTransactionSize(BinaryUtil::TxRecordLayout::V7) + 4);
+
+    // A save + load keeps the card rows' party.
+    const auto lines = loadFixture("stmk_umsaetze.csv");
+    const MappedCsv::Profile *p = MappedCsv::matchBuiltin(lines);
+    CHECK(p != nullptr);
+    if (p == nullptr) return;
+    TransactionManager tm;
+    CHECK(tm.importMapped(lines, *p) == 1004);
+    CHECK(tm.saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+    CHECK(loaded.getCardTransactions().size() == 1004);
+    size_t same = 0, filled = 0;
+    for (size_t i = 0; i < loaded.getCardTransactions().size() && i < tm.getCardTransactions().size(); ++i) {
+        if (loaded.getCardTransactions()[i].getParty() == tm.getCardTransactions()[i].getParty()) ++same;
+        if (!loaded.getCardTransactions()[i].getParty().empty()) ++filled;
+    }
+    CHECK(same == 1004 && filled == 1004);
 }
 
 void testThirdTokenFeeSurvivesLoad() {

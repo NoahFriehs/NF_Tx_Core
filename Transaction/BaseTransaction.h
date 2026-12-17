@@ -146,6 +146,12 @@ public:
 
     void setSource(const std::string &source_) { source = source_; }
 
+    //! A bank row's counterparty and account (MappedCsv::partyValue reads
+    //! it); "" = none.
+    const std::string &getParty() const { return party; }
+
+    void setParty(const std::string &party_) { party = party_; }
+
     //! Set the to amount
     void setToAmount(long double toAmount_);
 
@@ -189,6 +195,7 @@ private:
     bool excludedFromTotals = false;   // wallet totals skip this row
     std::string notes = {};
     std::string source = {};
+    std::string party = {};
 
 public:
     //! Check if a currency string represents a fiat currency

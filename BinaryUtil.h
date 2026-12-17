@@ -38,12 +38,16 @@
 //        v4 record layout). Without them a store load lost those rows
 //        from the lists until a re-parse. v5 and older read with no
 //        unbooked rows and the flag off.
-//   v7 - current: the transaction record gained a trailing string, the
-//        row's source (RowSource.h). Older rows read with an empty source
-//        and TransactionManager::fillMissingSources guesses it on load.
+//   v7 - the transaction record gained a trailing string, the row's
+//        source (RowSource.h). Older rows read with an empty source and
+//        TransactionManager::fillMissingSources guesses it on load.
+//   v8 - current: a second trailing string, a bank row's party (the
+//        counterparty IBAN, SEPA mandate + creditor, the own account;
+//        MappedCsv::partyValue). Older rows read with an empty party; only
+//        a re-import of the bank file fills it.
 //
-// Legacy v2 to v6 files are READ (so user data survives an app update) and
-// re-saved in v7 on the next store. A wallet store that fails MID-RECORD
+// Legacy v2 to v7 files are READ (so user data survives an app update) and
+// re-saved in v8 on the next store. A wallet store that fails MID-RECORD
 // reads as UNREADABLE (0 + an error log; the loader treats the store as
 // absent) - never as a silent half-state. The app's guarded re-import is
 // the recovery (the fast-start re-parse).

@@ -17,6 +17,7 @@ int g_failures = 0;
 void testSplitString();
 void testLeadingNotesCurrency();
 void testRowSource();
+void testRowParty();
 void testSplitCsvLine();
 void testJoinQuotedRecords();
 void testStringToCharArray();
@@ -132,6 +133,7 @@ int main() {
     testSplitString();
     testLeadingNotesCurrency();
     testRowSource();
+    testRowParty();
     testSplitCsvLine();
     testJoinQuotedRecords();
     testStringToCharArray();

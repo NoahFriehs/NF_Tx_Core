@@ -433,6 +433,12 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         if (row.currency.empty()) row.currency = profile.currency;
         row.name = cell("name");
         row.id = cell("id");
+        for (const char *key: {"iban", "mandate", "creditor", "account"}) {
+            const std::string value = cell(key);
+            if (value.empty()) continue;
+            if (!row.party.empty()) row.party += '|';
+            row.party += std::string(key) + "=" + encode(value);
+        }
         if (profile.target == Target::Crypto) {
             row.asset = codeOf(cell("asset"));
         } else if (profile.target == Target::Securities) {

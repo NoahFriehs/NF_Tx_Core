@@ -61,6 +61,7 @@ inline void writeTransaction(Writer &w, const TransactionData &t) {
     w.string(t.transactionHash);
     w.string(t.notes);
     w.string(t.source);
+    w.string(t.party);
 }
 
 // [layout] selects the record shape of the FILE (the v3 record has no
@@ -96,7 +97,10 @@ inline bool readTransaction(Reader &r, TransactionData &t, TxRecordLayout layout
     if (!r.string(t.transactionTypeString)) return false;
     if (!r.string(t.transactionHash)) return false;
     if (!r.string(t.notes)) return false;
-    return layout != TxRecordLayout::V7 || r.string(t.source);
+    t.party.clear();
+    if (layout == TxRecordLayout::V3 || layout == TxRecordLayout::V4) return true;
+    if (!r.string(t.source)) return false;
+    return layout == TxRecordLayout::V7 || r.string(t.party);
 }
 
 inline TransactionData toTransactionData(const TransactionStruct &s) {
@@ -119,6 +123,7 @@ inline TransactionData toTransactionData(const TransactionStruct &s) {
     d.excludedFromTotals = s.excludedFromTotals;
     d.notes = s.notes;
     d.source = s.source;
+    d.party = s.party;
     return d;
 }
 
@@ -146,8 +151,10 @@ inline constexpr size_t kMinTransactionSizeV3 =
 inline constexpr size_t kMinTransactionSizeV4 =
         16 /*i32x4*/ + 9 /*date*/ + 32 /*f64x4*/ + 2 /*flags*/ + 24 /*string lens*/;
 inline constexpr size_t kMinTransactionSizeV7 = kMinTransactionSizeV4 + 4 /*source len*/;
+inline constexpr size_t kMinTransactionSizeV8 = kMinTransactionSizeV7 + 4 /*party len*/;
 
 inline size_t minTransactionSize(TxRecordLayout layout) {
+    if (layout == TxRecordLayout::V8) return kMinTransactionSizeV8;
     if (layout == TxRecordLayout::V7) return kMinTransactionSizeV7;
     return layout == TxRecordLayout::V4 ? kMinTransactionSizeV4 : kMinTransactionSizeV3;
 }
