@@ -7,6 +7,7 @@
 #include "TransactionManager.h"
 #include "FileLog.h"
 #include "Util/Util.h"
+#include "RowSource.h"
 #include <cmath>
 #include <map>
 
@@ -255,6 +256,13 @@ double TransactionManager::getTotalBonusCard() const {
 
 double TransactionManager::getTotalMoneySpentCard() const {
     return cardWalletsBalance.moneySpent;
+}
+
+bool TransactionManager::isBankWallet(const std::string &cardWalletName) const {
+    const auto it = cardWallets.find(cardWalletName);
+    if (it == cardWallets.end()) return false;
+    const auto &rows = it->second.getTransactions();
+    return !rows.empty() && rows.front().getSource() == RowSourceTag::kBank;
 }
 
 Wallet *TransactionManager::getWallet(int walletId) {

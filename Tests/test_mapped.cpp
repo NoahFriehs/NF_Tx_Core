@@ -570,6 +570,71 @@ static void testMappedStmkUmsaetze() {
     clearAll();
 }
 
+static void testBankAccount() {
+    SECTION("bank account: own target, out of the card figures, net flow or a known balance in net worth");
+    const auto lines = loadFixture("stmk_umsaetze.csv");
+    const auto cdcCard = loadFixture("cdc_card.csv");
+    if (lines.empty() || cdcCard.empty()) return;
+    const MappedCsv::Profile *p = MappedCsv::matchBuiltin(lines);
+    CHECK(p != nullptr && p->target == MappedCsv::Target::Bank);
+    if (p == nullptr) return;
+    MappedCsv::Profile back;
+    CHECK(MappedCsv::fromLine(MappedCsv::toLine(*p), back) && back.target == MappedCsv::Target::Bank);
+
+    // A bank-only model: the rows are tagged, the card hero holds no bank row.
+    CHECK(initWithData(lines, Mode::Custom, "tests.log", 0));
+    TransactionManager *tm = DataHolder::getInstance().getTransactionManager();
+    CHECK(tm->getCardTransactions().size() == 1004);
+    size_t tagged = 0;
+    for (const auto &tx: tm->getCardTransactions()) tagged += tx.getSource() == RowSourceTag::kBank ? 1 : 0;
+    CHECK(tagged == 1004);
+    tm->calculateWalletBalances();
+    CHECK_NEAR(tm->getTotalMoneySpentCard(), 0.0, 1e-9);
+    // Balance = the net flow without a known balance; spent = the Spending rule.
+    CHECK((coreQuery("BANK") == std::vector<std::string>{
+            "BANK;Sparkasse Stmk;60188.28;200305.01;260493.29;200305.01;0;2023-01-02", "CARDROWS;0"}));
+    CHECK(sheetSnapshot().front() == "NW;60188.28;0;0;60188.28");
+    auto series = coreQuery("BANKSERIES");
+    CHECK(series.size() == 563);
+    CHECK(!series.empty() && series.front() == "BD;2023-01-02;-84.52");
+    CHECK(!series.empty() && series.back() == "BD;2026-12-16;60188.28");
+
+    // A known balance on a day anchors the account: before and after it.
+    CHECK(sheetSet("BK;bk-1;Sparkasse Stmk;2024-12-31;10000"));
+    CHECK((coreQuery("BANK") == std::vector<std::string>{
+            "BANK;Sparkasse Stmk;41475.23;200305.01;260493.29;200305.01;1;2023-01-02", "CARDROWS;0"}));
+    CHECK(sheetSnapshot().front() == "NW;41475.23;0;0;41475.23");
+    series = coreQuery("BANKSERIES");
+    std::string lastOf2024;
+    for (const auto &l: series)
+        if (l.compare(3, 10, "2024-12-31") <= 0) lastOf2024 = l;
+    CHECK(lastOf2024.size() > 14 && lastOf2024.substr(14) == "10000");
+    CHECK(!series.empty() && series.back() == "BD;2026-12-16;41475.23");
+    CHECK(sheetList("BK") == std::vector<std::string>{"BK;bk-1;Sparkasse Stmk;2024-12-31;10000"});
+    CHECK(!sheetSet("BK;bk-2;Sparkasse Stmk;2024-02-30;1"));
+    CHECK(!sheetSet("BK;bk-2;;2024-01-01;1"));
+    CHECK(sheetSet("BK;bk-3;Overdrawn;2024-01-01;-250.5"));   // no rows: listed, counted nowhere
+    CHECK(sheetSnapshot().front() == "NW;41475.23;0;0;41475.23");
+    CHECK(sheetDelete("BKbk-3"));
+    CHECK(sheetDelete("BKbk-1"));
+    CHECK(sheetSnapshot().front() == "NW;60188.28;0;0;60188.28");
+    clearAll();
+
+    // Next to a CDC card: the card hero keeps exactly its own figure.
+    CHECK(initWithData(cdcCard, Mode::Card, "tests.log", 0));
+    tm = DataHolder::getInstance().getTransactionManager();
+    tm->calculateWalletBalances();
+    const double cardOnly = tm->getTotalMoneySpentCard();
+    CHECK(std::fabs(cardOnly) > 1.0);
+    CHECK(appendWithData(lines, Mode::Custom, "tests.log", 0));
+    tm = DataHolder::getInstance().getTransactionManager();
+    tm->calculateWalletBalances();
+    CHECK_NEAR(tm->getTotalMoneySpentCard(), cardOnly, 1e-9);
+    const auto mixed = coreQuery("BANK");
+    CHECK(mixed.size() == 2 && mixed.back() != "CARDROWS;0" && mixed.back().rfind("CARDROWS;", 0) == 0);
+    clearAll();
+}
+
 void testMappedCsv() {
     testMappedSerde();
     testMappedNumbersAndDates();
@@ -583,4 +648,5 @@ void testMappedCsv() {
     testMappedCardRename();
     testMappedIsinShape();
     testMappedStmkUmsaetze();
+    testBankAccount();
 }

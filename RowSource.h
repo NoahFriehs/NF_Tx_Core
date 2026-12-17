@@ -17,6 +17,9 @@ namespace RowSourceTag {
     inline const char *const kFlatex = "flatex";
     inline const char *const kMapped = "mapped";
     inline const char *const kManual = "manual";
+    //! A bank account statement (a mapped profile with target Bank): card
+    //! ledger rows that card figures leave out.
+    inline const char *const kBank = "bank";
 }
 
 //! The hash prefixes the import builders write: a manual row, a mapped

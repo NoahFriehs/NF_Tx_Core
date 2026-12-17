@@ -21,8 +21,8 @@ enum class Kind {
 enum class Sign { AsIs, Negate, ByKind };
 
 //! Where an asset row books: a coin wallet, a wallet per ISIN, or no asset
-//! wallet at all (card / cash files).
-enum class Target { Crypto, Securities, Card, Cash };
+//! wallet at all (card / cash files; a bank account's statement).
+enum class Target { Crypto, Securities, Card, Cash, Bank };
 
 struct Profile {
     std::string id;

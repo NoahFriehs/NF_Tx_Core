@@ -62,6 +62,7 @@ public:
     const std::vector<ForeignTax> &getForeignTax() const { return foreignTax_; }
     const std::vector<TaxOption> &getTaxOptions() const { return taxOptions_; }
     const std::vector<TaxPrice> &getTaxPrices() const { return taxPrices_; }
+    const std::vector<BankBalance> &getBankBalances() const { return bankBalances_; }
     const std::vector<ReceivedMark> &getReceivedMarks() const { return receivedMarks_; }
     const std::vector<FundSplit> &getFundSplits() const { return fundSplits_; }
 
@@ -219,7 +220,7 @@ public:
     //! The watchlist line (kind "W"):
     //!   W;<id>;<symbol>;<added YYYY-MM-DD>
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S", "T", "CM", "MA", "BG", "W", "DD", "QW", "TO", "TP", "GI", "FS" and "MP" (a mapping
+    //! "L", "A", "G", "AL", "S", "T", "CM", "MA", "BG", "W", "DD", "QW", "TO", "TP", "GI", "FS", "BK" and "MP" (a mapping
     //! profile, MappedCsv::toLine) ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
@@ -321,6 +322,9 @@ private:
     //! "TP;<id>;<PX|FX>;<symbol>;<YYYY-MM-DD>;<eur>" - a ticker symbol, eur > 0.
     static bool parseTaxPriceLine(const std::string &line, std::string &outId, TaxPrice &out);
     static std::string taxPriceLine(const TaxPrice &t);
+    //! "BK;<id>;<account>;<YYYY-MM-DD>;<eur>" - a label, a signed finite eur.
+    static bool parseBankBalanceLine(const std::string &line, std::string &outId, BankBalance &out);
+    static std::string bankBalanceLine(const BankBalance &b);
     //! "GI;<id>;<coin>;<YYYY-MM-DD HH:MM>;<amount>;<GIFT|INCOME>;<basisEur|->;<YYYY-MM-DD|->" -
     //! amount > 0; basis >= 0 and the day only on a GIFT, both or neither.
     static bool parseReceivedLine(const std::string &line, std::string &outId, ReceivedMark &out);
@@ -362,6 +366,7 @@ private:
     std::vector<ForeignTax> foreignTax_;
     std::vector<TaxOption> taxOptions_;
     std::vector<TaxPrice> taxPrices_;
+    std::vector<BankBalance> bankBalances_;
     std::vector<ReceivedMark> receivedMarks_;
     std::vector<FundSplit> fundSplits_;
     //! The user's mapping profiles (kind "MP"), stored as their normalized

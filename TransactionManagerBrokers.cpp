@@ -535,7 +535,9 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         // The cash leg: the gross amount less what the row's fee and tax took.
         // A card file's payments are its card wallet's alone (no cash account
         // behind it here): a cash leg too would count each one twice.
-        if (profile.bookCash && profile.target != MappedCsv::Target::Card && row.kind != Kind::Reward &&
+        const bool cardLedger =
+                profile.target == MappedCsv::Target::Card || profile.target == MappedCsv::Target::Bank;
+        if (profile.bookCash && !cardLedger && row.kind != Kind::Reward &&
             row.kind != Kind::TransferIn && row.kind != Kind::TransferOut) {
             long double cash = row.cash;
             if (row.kind == Kind::Buy) cash -= row.fee;
@@ -570,10 +572,11 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             }
         }
 
-        if (row.kind == Kind::Card || profile.target == MappedCsv::Target::Card) {
+        if (row.kind == Kind::Card || cardLedger) {
             BaseTransaction card = mappedRow(row.date, row.currency, row.cash, row.cash, 0.0L, profile.name, STRING,
                                              row.description, hash, row.currency);
             card.setParty(row.party);
+            if (profile.target == MappedCsv::Target::Bank) card.setSource(RowSourceTag::kBank);
             if (beforeCard.count(appendKeyOf(card, restoredBase_)) > 0) {
                 if (rowBooked) ++booked;
                 else if (refresh(true, card)) ++updated;

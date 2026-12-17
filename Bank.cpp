@@ -1,0 +1,130 @@
+// See Bank.h for the contract.
+
+#include "Bank.h"
+
+#include <cstdio>
+#include <map>
+
+#include "FileLog.h"
+#include "RowSource.h"
+#include "SheetSerde.h"
+#include "Spending.h"
+
+namespace Bank {
+namespace {
+
+std::string dayOf(const std::tm &t) {
+    return SheetSerde::formatDate(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+}
+
+struct Flows {
+    //! day -> the day's net flow
+    std::map<std::string, long double> byDay;
+    std::vector<BaseTransaction> rows;
+};
+
+//! The EUR bank rows per account; other currencies are left out (named in the log).
+std::map<std::string, Flows> flowsOf(const std::vector<BaseTransaction> &cardTransactions) {
+    std::map<std::string, Flows> out;
+    size_t foreign = 0;
+    for (const auto &tx: cardTransactions) {
+        if (tx.getSource() != RowSourceTag::kBank) continue;
+        const TransactionData d = tx.getTransactionData();
+        if (d.currencyType != "EUR") {
+            ++foreign;
+            continue;
+        }
+        Flows &f = out[d.transactionTypeString];
+        f.byDay[dayOf(d.transactionDate)] += d.amount;
+        f.rows.push_back(tx);
+    }
+    if (foreign > 0)
+        FileLog::w("Bank", std::to_string(foreign) + " non-EUR bank row(s) left out of the balances");
+    return out;
+}
+
+//! The account's balance before its first row: 0, or from its anchor.
+long double openingOf(const Flows &f, const Anchor *anchor) {
+    if (anchor == nullptr) return 0.0L;
+    long double upTo = 0.0L;
+    for (const auto &[day, flow]: f.byDay)
+        if (day <= anchor->day) upTo += flow;
+    return static_cast<long double>(anchor->eur) - upTo;
+}
+
+//! The last anchor per account (the sheet upserts by id; a later one wins).
+std::map<std::string, const Anchor *> anchorsByAccount(const std::vector<Anchor> &anchors) {
+    std::map<std::string, const Anchor *> out;
+    for (const auto &a: anchors) out[a.account] = &a;
+    return out;
+}
+
+} // namespace
+
+std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactions,
+                              const std::vector<Anchor> &anchors) {
+    const auto flows = flowsOf(cardTransactions);
+    const auto anchorOf = anchorsByAccount(anchors);
+    std::vector<Account> out;
+    for (const auto &[name, f]: flows) {
+        Account a;
+        a.name = name;
+        const auto it = anchorOf.find(name);
+        const Anchor *anchor = it == anchorOf.end() ? nullptr : it->second;
+        a.anchored = anchor != nullptr;
+        long double balance = openingOf(f, anchor);
+        for (const auto &[day, flow]: f.byDay) balance += flow;
+        a.balance = static_cast<double>(balance);
+        long double in = 0.0L, out_ = 0.0L;
+        for (const auto &tx: f.rows) {
+            const long double v = tx.getAmount();
+            if (v > 0) in += v;
+            else out_ -= v;
+        }
+        a.in = static_cast<double>(in);
+        a.out = static_cast<double>(out_);
+        long double spent = 0.0L;
+        for (const auto &r: Spending::rowsFrom(f.rows)) spent += r.eur;
+        a.spent = static_cast<double>(spent);
+        a.firstDay = f.byDay.empty() ? "" : f.byDay.begin()->first;
+        out.push_back(a);
+    }
+    return out;
+}
+
+double total(const std::vector<Account> &accounts) {
+    long double sum = 0.0L;
+    for (const auto &a: accounts) sum += a.balance;
+    return static_cast<double>(sum);
+}
+
+std::vector<std::string> lines(const std::vector<Account> &accounts) {
+    std::vector<std::string> out;
+    for (const auto &a: accounts) {
+        out.push_back("BANK;" + SheetSerde::escapeField(a.name) + ";" + SheetSerde::formatCents(a.balance) + ";" +
+                      SheetSerde::formatCents(a.spent) + ";" + SheetSerde::formatCents(a.in) + ";" +
+                      SheetSerde::formatCents(a.out) + ";" + (a.anchored ? "1" : "0") + ";" + a.firstDay);
+    }
+    return out;
+}
+
+std::vector<std::string> series(const std::vector<BaseTransaction> &cardTransactions,
+                                const std::vector<Anchor> &anchors) {
+    const auto flows = flowsOf(cardTransactions);
+    const auto anchorOf = anchorsByAccount(anchors);
+    long double running = 0.0L;
+    std::map<std::string, long double> byDay;
+    for (const auto &[name, f]: flows) {
+        const auto it = anchorOf.find(name);
+        running += openingOf(f, it == anchorOf.end() ? nullptr : it->second);
+        for (const auto &[day, flow]: f.byDay) byDay[day] += flow;
+    }
+    std::vector<std::string> out;
+    for (const auto &[day, flow]: byDay) {
+        running += flow;
+        out.push_back("BD;" + day + ";" + SheetSerde::formatCents(static_cast<double>(running)));
+    }
+    return out;
+}
+
+} // namespace Bank

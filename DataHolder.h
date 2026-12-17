@@ -8,6 +8,7 @@
 #include <utility>
 #include <memory>
 #include <functional>
+#include "Bank.h"
 #include "BalanceSheet.h"
 #include "ParseBudget.h"
 #include "Spending.h"
@@ -218,6 +219,11 @@ public:
     std::vector<std::string> query(const std::string &q);
 
 private:
+    //! The bank anchors of the sheet in the Bank module's shape.
+    std::vector<Bank::Anchor> bankAnchorsLocked() const;
+    //! The net-worth "tracked assets": the wallets incl. the EUR buffer +
+    //! the bank accounts' balances. Caller holds mutexData.
+    double trackedAssetsLocked();
     std::vector<std::string> wrapUpLocked(
             const std::vector<SpendRow> &rows, const std::map<std::string, SpendCategory> &overrides,
             int year, int month, const std::function<void(std::vector<std::string> &)> &budgetLines);

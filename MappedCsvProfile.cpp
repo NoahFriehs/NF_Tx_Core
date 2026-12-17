@@ -100,7 +100,8 @@ std::string toLine(const Profile &p) {
     kv.emplace_back("cu", p.currency);
     kv.emplace_back("t", p.target == Target::Crypto ? "crypto"
                          : p.target == Target::Securities ? "securities"
-                         : p.target == Target::Card ? "card" : "cash");
+                         : p.target == Target::Card ? "card"
+                         : p.target == Target::Bank ? "bank" : "cash");
     kv.emplace_back("cl", p.bookCash ? "1" : "0");
     if (!p.verified) kv.emplace_back("v", "0");
     if (p.domestic) kv.emplace_back("dm", "1");
@@ -187,6 +188,7 @@ bool fromLine(const std::string &line, Profile &out) {
             else if (value == "securities") p.target = Target::Securities;
             else if (value == "card") p.target = Target::Card;
             else if (value == "cash") p.target = Target::Cash;
+            else if (value == "bank") p.target = Target::Bank;
             else return false;
         } else if (key == "cl") {
             p.bookCash = value != "0";
@@ -260,9 +262,9 @@ const std::vector<Profile> &builtins() {
         list.push_back(onchain);
 
         // Steiermärkische Bank und Sparkassen, the Girokonto statement
-        // CSV: signed amounts, no kind column. Its own
-        // card wallet: the shared EUR cash wallet would take the
-        // statement's net flow as cash held.
+        // CSV: signed amounts, no kind column. A bank account: its own
+        // wallet in the card ledger (Spending reads it), out of the card
+        // figures.
         static const char *const kStmkHeader[] = {
                 "Buchungsdatum", "Partnername", "Partner IBAN", "BIC/SWIFT", "Partner Kontonummer", "Bankleitzahl",
                 "Betrag", "Währung", "Buchungs-Details", "Buchungsreferenz", "Notiz", "Valutadatum",
@@ -287,7 +289,7 @@ const std::vector<Profile> &builtins() {
         stmk.defaultKind = Kind::Deposit;
         stmk.sign = Sign::AsIs;
         stmk.currency = "EUR";
-        stmk.target = Target::Card;
+        stmk.target = Target::Bank;
         stmk.bookCash = true;
         list.push_back(stmk);
         return list;

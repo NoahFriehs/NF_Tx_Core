@@ -200,6 +200,9 @@ bool BalanceSheet::setLine(const std::string &line) {
         return upsertLine(line, receivedMarks_, &parseReceivedLine, "setLine rejected a received-transfer line");
     }
     if (kind == "TP") return upsertLine(line, taxPrices_, &parseTaxPriceLine, "setLine rejected a tax price line");
+    if (kind == "BK") {
+        return upsertLine(line, bankBalances_, &parseBankBalanceLine, "setLine rejected a bank balance line");
+    }
     if (kind == "QW") return upsertLine(line, foreignTax_, &parseForeignTaxLine, "setLine rejected a foreign tax line");
     if (kind == "TO") return upsertLine(line, taxOptions_, &parseTaxOptionLine, "setLine rejected a tax option line");
     if (kind == "DD") {
@@ -277,6 +280,14 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const ReceivedMark &x) { return x.id == rid; });
         if (it == receivedMarks_.end()) return false;
         receivedMarks_.erase(it);
+        return true;
+    }
+    if (kindId.size() > 2 && kindId.compare(0, 2, "BK") == 0) {
+        const std::string bid = kindId.substr(2);
+        auto it = std::find_if(bankBalances_.begin(), bankBalances_.end(),
+                               [&](const BankBalance &x) { return x.id == bid; });
+        if (it == bankBalances_.end()) return false;
+        bankBalances_.erase(it);
         return true;
     }
     if (kindId.size() > 2 && kindId.compare(0, 2, "TP") == 0) {
@@ -421,6 +432,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &t: foreignTax_) lines.push_back(foreignTaxLine(t));
     } else if (kind == "TP") {
         for (const auto &t: taxPrices_) lines.push_back(taxPriceLine(t));
+    } else if (kind == "BK") {
+        for (const auto &b: bankBalances_) lines.push_back(bankBalanceLine(b));
     } else if (kind == "GI") {
         for (const auto &r: receivedMarks_) lines.push_back(receivedLine(r));
     } else if (kind == "TO") {
@@ -490,6 +503,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
     for (const auto &t: taxPrices_) {
         if (!text.empty()) text += '\n';
         text += taxPriceLine(t);
+    }
+    for (const auto &b: bankBalances_) {
+        if (!text.empty()) text += '\n';
+        text += bankBalanceLine(b);
     }
     for (const auto &r: receivedMarks_) {
         if (!text.empty()) text += '\n';
@@ -599,6 +616,7 @@ bool BalanceSheet::loadLine(const std::string &line) {
     if (kind == "QW") return appendLine(line, foreignTax_, &parseForeignTaxLine);
     if (kind == "GI") return appendLine(line, receivedMarks_, &parseReceivedLine);
     if (kind == "TP") return appendLine(line, taxPrices_, &parseTaxPriceLine);
+    if (kind == "BK") return appendLine(line, bankBalances_, &parseBankBalanceLine);
     if (kind == "TO") return appendLine(line, taxOptions_, &parseTaxOptionLine);
     if (kind == "MP") {
         MappedCsv::Profile profile;

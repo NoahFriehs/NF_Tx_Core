@@ -395,6 +395,29 @@ std::string BalanceSheet::taxPriceLine(const TaxPrice &t) {
     return "TP;" + t.id + ";" + t.kind + ";" + t.symbol + ";" + t.day + ";" + SheetSerde::formatDecimal(t.eur);
 }
 
+bool BalanceSheet::parseBankBalanceLine(const std::string &line, std::string &outId, BankBalance &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 5 || f[0] != "BK") return false;
+    outId = f[1];
+    if (!IdUtil::isValidId(outId)) return false;
+    if (!validLabel(f[2])) return false;
+    int y, m, d;
+    if (!SheetSerde::parseDate(f[3], y, m, d)) return false;
+    double eur = 0.0;
+    if (!SheetSerde::parseDecimal(f[4], eur)) return false;
+    out = BankBalance();
+    out.id = outId;
+    out.account = f[2];
+    out.day = f[3];
+    out.eur = eur;
+    return true;
+}
+
+std::string BalanceSheet::bankBalanceLine(const BankBalance &b) {
+    return "BK;" + b.id + ";" + SheetSerde::escapeField(b.account) + ";" + b.day + ";" +
+           SheetSerde::formatDecimalSigned(b.eur);
+}
+
 bool BalanceSheet::parseReceivedLine(const std::string &line, std::string &outId, ReceivedMark &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 8 || f[0] != "GI") return false;

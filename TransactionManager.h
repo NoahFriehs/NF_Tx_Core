@@ -288,8 +288,12 @@ public:
     std::vector<std::string> getSubDailyWalletSeries(
             int windowSeconds, long long fromEpoch = 0) const;
 
-    //! Return the total money spent on card
+    //! Return the total money spent on card (bank account wallets left out)
     double getTotalMoneySpentCard() const;
+
+    //! A card-ledger wallet holding a bank account's statement rows
+    //! (RowSourceTag::kBank).
+    bool isBankWallet(const std::string &cardWalletName) const;
 
     //! Return the transactions (internal storage, do not keep the reference
     //! across calls that modify the manager)

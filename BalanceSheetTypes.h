@@ -156,6 +156,16 @@ struct TaxPrice {
     double eur = 0;
 };
 
+//! A bank account's balance the user knows on one day (kind "BK"): the
+//! account (the bank wallet's name) is anchored to it instead of counting
+//! its statement's net flow from 0.
+struct BankBalance {
+    std::string id;
+    std::string account;
+    std::string day;      // YYYY-MM-DD, the balance at the end of that day
+    double eur = 0;       // signed: an overdrawn account is negative
+};
+
 //! The user's mark on an incoming transfer someone else sent (kind "GI"):
 //! a gift (the donor's cost and day carry over) or a payment (income at the
 //! arrival value). The row is found by coin + minute + amount, which survive

@@ -643,6 +643,11 @@ void TransactionManager::calculateWalletBalances() {
             cardWalletBalanceMap.insert(
                     std::pair<std::string, WalletBalance>(txType, *walletBalance));
         }
-    cardWalletsBalance.fillFromWalletBalanceMap(cardWalletBalanceMap);
+    // A bank account's wallet keeps its per-wallet balance but stays out
+    // of the card figures: its credits (salary) are no card refunds.
+    std::map<std::string, WalletBalance> cardOnly;
+    for (const auto &[name, balance]: cardWalletBalanceMap)
+        if (!isBankWallet(name)) cardOnly.emplace(name, balance);
+    cardWalletsBalance.fillFromWalletBalanceMap(cardOnly);
 
 }

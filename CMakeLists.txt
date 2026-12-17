@@ -13,6 +13,7 @@ endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(NF_TX_CORE_SOURCES
+        Bank.cpp
         BalanceSheet.cpp
         BalanceSheetEval.cpp
         BalanceSheetLines.cpp

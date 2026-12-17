@@ -1,0 +1,53 @@
+#ifndef NF_TX_CORE_BANK_H
+#define NF_TX_CORE_BANK_H
+
+#include <string>
+#include <vector>
+
+#include "Transaction/BaseTransaction.h"
+
+//! Bank accounts: the card-ledger wallets of rows tagged
+//! RowSourceTag::kBank (a mapped statement). Pure: no TransactionManager
+//! access.
+namespace Bank {
+
+//! A balance the user knows for an account on one day (sheet kind "BK").
+struct Anchor {
+    std::string account;
+    std::string day;   // YYYY-MM-DD, the balance at the end of that day
+    double eur = 0;
+};
+
+struct Account {
+    std::string name;
+    //! Without an anchor the statement's net flow (as if it opened at 0),
+    //! else anchored: anchor - the flows up to its day + all flows.
+    double balance = 0;
+    //! Payments less refunds, the Spending rule.
+    double spent = 0;
+    double in = 0;
+    double out = 0;
+    bool anchored = false;
+    std::string firstDay;
+};
+
+//! One entry per bank account (by name), EUR rows only.
+std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactions,
+                              const std::vector<Anchor> &anchors);
+
+//! The sum of the accounts' balances (the net-worth part).
+double total(const std::vector<Account> &accounts);
+
+//! BANK;<account>;<balance>;<spent>;<in>;<out>;<anchored 0|1>;<first day>
+//! (the query appends CARDROWS;<card rows that are no bank rows>)
+std::vector<std::string> lines(const std::vector<Account> &accounts);
+
+//! BD;<YYYY-MM-DD>;<eur>: the end-of-day balance over all bank accounts,
+//! one line per day with a movement (a stock series), anchored like
+//! accounts().
+std::vector<std::string> series(const std::vector<BaseTransaction> &cardTransactions,
+                                const std::vector<Anchor> &anchors);
+
+} // namespace Bank
+
+#endif //NF_TX_CORE_BANK_H

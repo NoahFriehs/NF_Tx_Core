@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 
+#include "Bank.h"
 #include "ExportCsv.h"
 #include "Fire.h"
 #include "Tax.h"
@@ -273,7 +274,7 @@ std::vector<std::string> DataHolder::sheetSnapshot() {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     if (!transactionManager) return {};
     return sheet_.snapshot(
-            transactionManager->getTotalValueOfAssetsIncludingBuffer(),
+            trackedAssetsLocked(),
             SheetSerde::todayWallClock());
 }
 
@@ -290,6 +291,17 @@ std::string DataHolder::exportCsv() {
 namespace {
 
 } // namespace
+
+std::vector<Bank::Anchor> DataHolder::bankAnchorsLocked() const {
+    std::vector<Bank::Anchor> out;
+    for (const auto &b: sheet_.getBankBalances()) out.push_back({b.account, b.day, b.eur});
+    return out;
+}
+
+double DataHolder::trackedAssetsLocked() {
+    return transactionManager->getTotalValueOfAssetsIncludingBuffer() +
+           Bank::total(Bank::accounts(transactionManager->getCardTransactions(), bankAnchorsLocked()));
+}
 
 std::vector<std::string> DataHolder::query(const std::string &q) {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
@@ -390,10 +402,21 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
     Spending::applyAliases(rows, aliases);
     const auto overrides = sheet_.overrideMap();
+    if (head == "BANK") {
+        const auto &card = transactionManager->getCardTransactions();
+        auto lines = Bank::lines(Bank::accounts(card, bankAnchorsLocked()));
+        // The card rows that are no bank rows: whether a card scope exists.
+        const auto cardRows = std::count_if(card.begin(), card.end(), [](const BaseTransaction &tx) {
+            return tx.getSource() != RowSourceTag::kBank;
+        });
+        lines.push_back("CARDROWS;" + std::to_string(cardRows));
+        return lines;
+    }
+    if (head == "BANKSERIES") return Bank::series(transactionManager->getCardTransactions(), bankAnchorsLocked());
     if (head == "FIRE") {
         const std::tm today = SheetSerde::todayWallClock();
         return Fire::compute(sheet_.fireSettings(),
-                             sheet_.investableNetWorth(transactionManager->getTotalValueOfAssetsIncludingBuffer(), today),
+                             sheet_.investableNetWorth(trackedAssetsLocked(), today),
                              rows, arg, today);
     }
     if (head == "MERGES") {
@@ -556,7 +579,7 @@ std::vector<std::string> DataHolder::alertCheck() {
     if (!transactionManager) return {};
     bool stateChanged = false;
     std::vector<std::string> firedLines = sheet_.alertCheck(
-            transactionManager->getTotalValueOfAssetsIncludingBuffer(),
+            trackedAssetsLocked(),
             // The current-price lookup the automaton consumes: same
             // hierarchy as the valuation, held-scope only (a symbol the
             // core no longer holds has no price; the check must not
