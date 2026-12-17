@@ -115,6 +115,7 @@ void testOwnExportRestore();
 void testStateV6();
 void testNativeFx();
 void testTaxOverview();
+void testTaxAustrianRules();
 void testTaxSecurities();
 void testTradeRepublicStatement();
 void testTradeRepublicExport();
@@ -229,6 +230,7 @@ int main() {
     testStateV6();
     testNativeFx();
     testTaxOverview();
+    testTaxAustrianRules();
     testTaxSecurities();
     testTradeRepublicStatement();
     testTradeRepublicExport();

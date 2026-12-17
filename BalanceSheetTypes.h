@@ -176,6 +176,9 @@ struct ReceivedMark {
 struct TaxOption {
     std::string id;
     int year = 0;
+    //! "" = the 2022 option (§ 124b Z 384 lit. c); "NEUFIRST" = the year's
+    //! sales take Neu lots before Alt ones.
+    std::string kind;
 };
 
 //! A fund's manual split in one look-through dimension (kind "FS"): wins

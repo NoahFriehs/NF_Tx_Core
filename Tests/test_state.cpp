@@ -1,6 +1,7 @@
 // Core unit tests: ledgers on load, state v6, FX, own-export restore, tax, Trade Republic, FIRE, DataHolder.
 
 #include "test_util.h"
+#include "../E1kv.h"
 
 
 void testLedgerRebuildOnLoad() {
@@ -918,7 +919,7 @@ void testTaxSecurities() {
         const auto out = Tax::compute(tm->getTransactions(), "");
         size_t refs = 0;
         for (const auto &l: out) {
-            if (l.rfind("TI;SELL:2023;", 0) == 0 || l.rfind("TI;REWARD:2023;", 0) == 0 ||
+            if (l.rfind("TI;SELL:2023;", 0) == 0 || l.rfind("TI;INCOME:2023;", 0) == 0 ||
                 l.rfind("TI;SKIPPED:mystery_kind;", 0) == 0)
                 ++refs;
         }
@@ -944,15 +945,19 @@ void testTaxOverview() {
         CHECK(Tax::needs(tm->getTransactions()).empty());
         const auto out = Tax::compute(tm->getTransactions(), "");
         // 2023: 1 Alt (tax-free, 20000 of the proceeds) + 0.5 Neu at the
-        // 35000 average (basis 17500, proceeds 10000 -> loss 7500).
-        CHECK(hasLine(out, "TY;2023;0;7500;20000;-7500;0;1;1;0;0"));
+        // 35000 average (basis 17500, proceeds 10000 -> loss 7500). The Earn
+        // interest is income on receipt (150), not a reward at cost 0.
+        CHECK(hasLine(out, "TY;2023;0;7500;20000;-7350;0;1;0;0;0;150"));
         CHECK(hasLine(out, "TD;2023-03-01;BTC;1;20000;8000;12000;ALT"));
         CHECK(hasLine(out, "TD;2023-03-01;BTC;0.5;10000;17500;-7500;NEU"));
         // 2024: the 1.5 Neu left (basis 52500) for 60000 -> +7500; the
-        // reward ETH (basis 0) for 300 -> +300; 27.5 % of 7800 = 2145.
-        CHECK(hasLine(out, "TY;2024;7800;0;0;7800;2145;2;0;0;0"));
+        // interest ETH (cost 150, its value on receipt) for 300 -> +150;
+        // 27.5 % of 7650 = 2103.75.
+        CHECK(hasLine(out, "TY;2024;7650;0;0;7650;2103.75;2;0;0;0;0"));
         CHECK(hasLine(out, "TD;2024-02-01;BTC;1.5;60000;52500;7500;NEU"));
-        CHECK(hasLine(out, "TD;2024-03-01;ETH;0.1;300;0;300;NEU"));
+        CHECK(hasLine(out, "TD;2024-03-01;ETH;0.1;300;150;150;NEU"));
+        CHECK(hasLine(out, "TC;2023;-7350;0;0;0"));
+        CHECK(hasLine(out, "TC;2024;7650;0;2103.75;0"));
     }
 
     SECTION("tax: USD natives convert at the day's rate; a sale beyond the lots is flagged");
@@ -1033,7 +1038,7 @@ void testTaxOverview() {
         CHECK(!hasLine(Tax::compute(tm->getTransactions(), px, {}, {}, other), "TW;GIFTBASIS;BTC;2024-03-01"));
     }
 
-    SECTION("tax: transfer in at market value, a swap turns Alt into Neu with its cost (BlockPit)");
+    SECTION("tax: transfer in at market value, an Alt swap is a tax-free sale at market value (BlockPit)");
     {
         auto tm = tmFromLines({
                 blockPitHeader(),
@@ -1043,11 +1048,19 @@ void testTaxOverview() {
         }, Mode::BlockPit);
         const auto needs = Tax::needs(tm->getTransactions());
         CHECK(hasLine(needs, "PX;BTC;2020-01-01"));
-        const auto out = Tax::compute(tm->getTransactions(), "PX;BTC;2020-01-01;6000");
-        // The Alt BTC (cost 6000 at arrival) became Neu ETH carrying 6000;
-        // sold for 30000 -> a taxable 24000 (no tax-free Alt left).
-        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;6000;24000;NEU"));
-        CHECK(hasLine(out, "TY;2024;24000;0;0;24000;6600;1;0;0;0"));
+        // The Alt swap realizes at the BTC's market value on the swap day.
+        CHECK(hasLine(needs, "PX;BTC;2023-01-01"));
+        const auto out = Tax::compute(tm->getTransactions(), "PX;BTC;2020-01-01;6000|PX;BTC;2023-01-01;15000");
+        // The Alt BTC (cost 6000) swapped at 15000: tax-free; the ETH is
+        // Neu at 15000; sold for 30000 -> a taxable 15000.
+        CHECK(hasLine(out, "TD;2023-01-01;BTC;1;15000;6000;9000;ALT"));
+        CHECK(hasLine(out, "TY;2023;0;0;15000;0;0;1;0;0;0;0"));
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;15000;15000;NEU"));
+        CHECK(hasLine(out, "TY;2024;15000;0;0;15000;4125;1;0;0;0;0"));
+        // Without the swap day's price: flagged, the ETH at cost 0.
+        const auto noPx = Tax::compute(tm->getTransactions(), "PX;BTC;2020-01-01;6000");
+        CHECK(hasLine(noPx, "TW;NOPRICE;BTC;2023-01-01"));
+        CHECK(hasLine(noPx, "TD;2024-01-01;ETH;20;30000;0;30000;NEU"));
     }
 
     SECTION("tax: two swap rows in one minute each carry their own basis (BlockPit)");
@@ -1102,7 +1115,7 @@ void testTaxOverview() {
         CHECK(hasLine(out, "TD;2021-12-15;BTC;1;40000;15000;25000;ALT"));
         // 2021-12-20: Neu (10.5 ETH, pool 20000): 2 at 3809.52 -> 2190.48.
         CHECK(hasLine(out, "TD;2021-12-20;ETH;2;6000;3809.52381;2190.47619;SPEC"));
-        CHECK(hasLine(out, "TY;2021;0;0;40000;0;0;3;1;24190.47619;0"));
+        CHECK(hasLine(out, "TY;2021;0;0;40000;0;0;3;1;24190.47619;0;0"));
         CHECK(hasLine(out, "TW;OLDREWARD;2021;1"));
         // 2022-02-10 without the option: 3 of 8.5 (pool 16190.48) -> a
         // speculation loss of 1714.29; flagged as the option's subject.
@@ -1110,15 +1123,15 @@ void testTaxOverview() {
         CHECK(hasLine(out, "TW;OPT2022;2022;1"));
         // 2022-05-01, the new regime: 5.5 (basis 10476.19) -> 4523.81 at 27.5 %.
         CHECK(hasLine(out, "TD;2022-05-01;ETH;5.5;15000;10476.19048;4523.809524;NEU"));
-        CHECK(hasLine(out, "TY;2022;4523.809524;0;0;4523.809524;1244.047619;2;0;0;1714.285714"));
+        CHECK(hasLine(out, "TY;2022;4523.809524;0;0;4523.809524;1244.047619;2;0;0;1714.285714;0"));
 
         // With the 2022 option the Feb sale is a 27.5 % loss instead.
         const auto opt = Tax::compute(tm->getTransactions(), "", {}, {2022});
         CHECK(hasLine(opt, "TD;2022-02-10;ETH;3;4000;5714.285714;-1714.285714;NEU"));
         CHECK(hasLine(opt, "TW;OPT2022ON;2022;1"));
-        CHECK(hasLine(opt, "TY;2022;4523.809524;1714.285714;0;2809.52381;772.6190476;2;0;0;0"));
+        CHECK(hasLine(opt, "TY;2022;4523.809524;1714.285714;0;2809.52381;772.6190476;2;0;0;0;0"));
         // The option does not reach 2021.
-        CHECK(hasLine(opt, "TY;2021;0;0;40000;0;0;3;1;24190.47619;0"));
+        CHECK(hasLine(opt, "TY;2021;0;0;40000;0;0;3;1;24190.47619;0;0"));
     }
 
     SECTION("tax: an old-regime swap is a sale at market value, its in coin a fresh acquisition (BlockPit)");
@@ -1146,7 +1159,7 @@ void testTaxOverview() {
         // its 2024 sale a 27.5 % loss of 500.
         CHECK(hasLine(out, "TD;2021-09-01;SOL;10;1000;300;700;SPEC"));
         CHECK(hasLine(out, "TD;2024-02-01;ADA;1000;500;1000;-500;NEU"));
-        CHECK(hasLine(out, "TY;2024;0;500;30000;-500;0;2;0;0;0"));
+        CHECK(hasLine(out, "TY;2024;0;500;30000;-500;0;2;0;0;0;0"));
         // Without the swap day's price the realization is valued 0, flagged.
         const auto noPx = Tax::compute(tm->getTransactions(), "PX;BTC;2020-01-01;6000|PX;SOL;2021-06-01;30");
         CHECK(hasLine(noPx, "TW;NOPRICE;BTC;2020-06-01"));
@@ -1174,7 +1187,7 @@ void testTaxOverview() {
         CHECK(Tax::needs(rows).empty());
         const auto out = Tax::compute(rows, "");
         CHECK(hasLine(out, "TD;2024-06-10;BTC;0.5;30000;15000;15000;NEU"));
-        CHECK(hasLine(out, "TY;2024;15000;0;0;15000;4125;1;0;0;0"));
+        CHECK(hasLine(out, "TY;2024;15000;0;0;15000;4125;1;0;0;0;0"));
         for (const auto &l: out) CHECK(l.rfind("TW;", 0) != 0);
     }
 
@@ -1193,6 +1206,179 @@ void testTaxOverview() {
         CHECK(initWithData(loadFixture("blockpit_export.csv"), Mode::BlockPit, "tests.log", 0));
         CHECK(!dh.query("TAX;").empty());
         dh.setTransactionManager(std::make_unique<TransactionManager>());
+    }
+}
+
+void testTaxAustrianRules() {
+    DataHolder::getInstance().resetForTests();
+    SECTION("tax: lending interest is income on receipt, staking a reward at cost 0 (BlockPit)");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.06.2023 10:00:00", "Kraken", "Interest", "", "", "ETH", "0.5"),
+                bpLine("01.06.2023 11:00:00", "Kraken", "Staking", "", "", "ETH", "0.5"),
+                bpLine("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "3000"),
+        }, Mode::BlockPit);
+        CHECK(hasLine(Tax::needs(tm->getTransactions()), "PX;ETH;2023-06-01"));
+        const auto out = Tax::compute(tm->getTransactions(), "PX;ETH;2023-06-01;2000");
+        // 0.5 ETH interest at 2000 = 1000 income; the staked 0.5 at cost 0.
+        CHECK(hasLine(out, "TY;2023;0;0;0;1000;275;0;1;0;0;1000"));
+        // 1 ETH, cost 1000, sold for 3000.
+        CHECK(hasLine(out, "TD;2024-06-01;ETH;1;3000;1000;2000;NEU"));
+        CHECK(hasLine(out, "TY;2024;2000;0;0;2000;550;1;0;0;0;0"));
+        const auto e1kv = E1kv::compute(out, {});
+        CHECK(hasLine(e1kv, "KZ;2023;172;1000.00;INCOME:2023"));
+        // Without its price the income counts 0 and the year is flagged.
+        CHECK(hasLine(Tax::compute(tm->getTransactions(), ""), "TW;INCOMPLETE;2023;1"));
+    }
+
+    SECTION("tax: Earn interest before 1.3.2022 stays a reward; a Kraken staking reward too");
+    {
+        auto tm = tmFromLines({
+                CDC_HEADER,
+                "2022-02-01 10:00:00,Earn,ETH,0.1,,,EUR,250,260,crypto_earn_interest_paid,",
+                "2022-03-01 10:00:00,Earn,ETH,0.1,,,EUR,240,250,crypto_earn_interest_paid,",
+        }, Mode::CDC);
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        CHECK(hasLine(out, "TY;2022;0;0;0;240;66;0;1;0;0;240"));
+    }
+
+    SECTION("tax: an Alt + Neu swap after the old regime - Alt at market value, Neu basis carried (CDC)");
+    {
+        auto tm = tmFromLines({
+                CDC_HEADER,
+                "2020-06-01 10:00:00,Buy,BTC,1,,,EUR,8000,8800,crypto_purchase,",
+                "2022-06-01 10:00:00,Buy,BTC,1,,,EUR,20000,22000,crypto_purchase,",
+                "2023-01-01 10:00:00,BTC -> ETH,BTC,-2,,,EUR,30000,30000,crypto_wallet_swap_debited,",
+                "2023-01-01 10:00:00,BTC -> ETH,ETH,40,,,EUR,30000,30000,crypto_wallet_swap_credited,",
+                "2024-01-01 10:00:00,ETH -> EUR,ETH,-40,EUR,50000,EUR,50000,50000,crypto_viban_exchange,",
+        }, Mode::CDC);
+        CHECK(hasLine(Tax::needs(tm->getTransactions()), "PX;BTC;2023-01-01"));
+        const auto out = Tax::compute(tm->getTransactions(), "PX;BTC;2023-01-01;15000");
+        CHECK(hasLine(out, "TD;2023-01-01;BTC;1;15000;8000;7000;ALT"));
+        // ETH cost = 15000 (the Alt part's value) + 20000 (the Neu basis).
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;40;50000;35000;15000;NEU"));
+    }
+
+    SECTION("tax: the Neu-first choice of a year sells Neu before Alt (CDC)");
+    {
+        auto tm = tmFromLines({
+                CDC_HEADER,
+                "2020-06-01 10:00:00,Buy,BTC,1,,,EUR,8000,8800,crypto_purchase,",
+                "2022-06-01 10:00:00,Buy,BTC,1,,,EUR,30000,33000,crypto_purchase,",
+                "2023-06-01 10:00:00,BTC -> EUR,BTC,-1,EUR,20000,EUR,20000,21000,crypto_viban_exchange,",
+        }, Mode::CDC);
+        const auto fifo = Tax::compute(tm->getTransactions(), "");
+        CHECK(hasLine(fifo, "TD;2023-06-01;BTC;1;20000;8000;12000;ALT"));
+        const auto neu = Tax::compute(tm->getTransactions(), "", {}, {}, {}, 0, {2023});
+        CHECK(hasLine(neu, "TD;2023-06-01;BTC;1;20000;30000;-10000;NEU"));
+        CHECK(hasLine(neu, "TY;2023;0;10000;0;-10000;0;1;0;0;0;0"));
+        // Another year's choice does not reach 2023.
+        CHECK(hasLine(Tax::compute(tm->getTransactions(), "", {}, {}, {}, 0, {2024}),
+                      "TD;2023-06-01;BTC;1;20000;8000;12000;ALT"));
+        BalanceSheet sheet;
+        CHECK(sheet.setLine("TO;n2023;2023;NEUFIRST"));
+        CHECK(!sheet.setLine("TO;n2023;2023;OTHER"));
+        BalanceSheet copy;
+        CHECK(copy.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0);
+        CHECK(copy.getTaxOptions().size() == 1 && copy.getTaxOptions()[0].kind == "NEUFIRST");
+    }
+
+    SECTION("tax: crypto losses offset securities gains in the year's combined estimate");
+    {
+        int nextId = 910000;
+        auto row = [&nextId](const char *when, const char *currency, double amount, double native,
+                             const char *kind, const std::string &to = "", double toAmount = 0) {
+            TransactionStruct s;
+            s.transactionId = nextId++;
+            s.transactionDate = TimestampConverter::stringToTm(when);
+            s.currencyType = currency;
+            s.amount = amount;
+            s.nativeAmount = native;
+            s.transactionTypeString = kind;
+            s.transactionType = ttConverter(kind);
+            s.toCurrencyType = to;
+            s.toAmount = toAmount;
+            s.notes = "EUR";
+            BaseTransaction tx;
+            tx.setTransactionData(s);
+            return tx;
+        };
+        const std::vector<BaseTransaction> rows{
+                row("2024-01-10 10:00:00", "BTC", 1, 10000, "crypto_purchase"),
+                row("2024-01-10 11:00:00", "IE00B4L5Y983", 10, 1000, "crypto_purchase"),
+                row("2024-02-10 10:00:00", "BTC", -1, -9000, "crypto_viban_exchange", "EUR", 9000),
+                row("2024-03-01 10:00:00", "IE00B4L5Y983", -10, -4000, "crypto_viban_exchange", "EUR", 4000),
+                row("2024-04-01 10:00:00", "EUR", 500, 0, "Trade Republic Ertrag"),
+                row("2024-05-01 10:00:00", "EUR", 100, 0, "Trade Republic Zinsen"),
+        };
+        const auto out = Tax::compute(rows, "");
+        // -1000 crypto + 3000 gain + 500 dividends = 2500 at 27.5 %, the
+        // interest at 25 % with no loss against it.
+        CHECK(hasLine(out, "TC;2024;2500;100;712.5;0"));
+    }
+
+    SECTION("tax: the moving average is kept per wallet; a move carries the lots (BlockPit)");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.01.2023 10:00:00", "Kraken", "Trade", "EUR", "1000", "ETH", "1"),
+                bpLine("01.01.2023 11:00:00", "Bitpanda", "Trade", "EUR", "3000", "ETH", "1"),
+                bpLine("01.06.2023 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "2000"),
+                // Kraken holds none: the shortfall comes from Bitpanda.
+                bpLine("01.07.2023 10:00:00", "Kraken", "Trade", "ETH", "0.5", "EUR", "1000"),
+        }, Mode::BlockPit);
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        CHECK(hasLine(out, "TD;2023-06-01;ETH;1;2000;1000;1000;NEU"));
+        CHECK(hasLine(out, "TD;2023-07-01;ETH;0.5;1000;1500;-500;NEU"));
+        CHECK(std::none_of(out.begin(), out.end(),
+                           [](const std::string &l) { return l.rfind("TW;UNCOVERED;", 0) == 0; }));
+
+        auto moved = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.01.2023 10:00:00", "Kraken", "Trade", "EUR", "1000", "ETH", "1"),
+                bpLine("01.01.2023 11:00:00", "Bitpanda", "Trade", "EUR", "3000", "ETH", "1"),
+                bpLine("01.02.2023 10:00:00", "Bitpanda", "Withdrawal", "ETH", "1", "", ""),
+                bpLine("01.02.2023 10:05:00", "Kraken", "Deposit", "", "", "ETH", "1"),
+                bpLine("01.06.2023 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "2000"),
+        }, Mode::BlockPit);
+        // Kraken's average over both coins: (1000 + 3000) / 2.
+        CHECK(hasLine(Tax::compute(moved->getTransactions(), ""), "TD;2023-06-01;ETH;1;2000;2000;0;NEU"));
+    }
+
+    SECTION("tax: securities keep their moving average per depot");
+    {
+        int nextId = 920000;
+        auto row = [&nextId](const char *when, double amount, double native, const char *kind,
+                             const char *source, double toAmount = 0) {
+            TransactionStruct s;
+            s.transactionId = nextId++;
+            s.transactionDate = TimestampConverter::stringToTm(when);
+            s.currencyType = "IE00B4L5Y983";
+            s.amount = amount;
+            s.nativeAmount = native;
+            s.transactionTypeString = kind;
+            s.transactionType = ttConverter(kind);
+            s.toCurrencyType = toAmount > 0 ? "EUR" : "";
+            s.toAmount = toAmount;
+            s.notes = "EUR";
+            s.source = source;
+            BaseTransaction tx;
+            tx.setTransactionData(s);
+            return tx;
+        };
+        const std::vector<BaseTransaction> rows{
+                row("2024-01-10 10:00:00", 10, 1000, "crypto_purchase", "tr"),
+                row("2024-01-11 10:00:00", 10, 3000, "crypto_purchase", "flatex"),
+                row("2024-03-01 10:00:00", -10, -2000, "crypto_viban_exchange", "tr", 2000),
+                row("2024-04-01 10:00:00", -5, -1000, "crypto_viban_exchange", "tr", 1000),
+        };
+        const auto out = Tax::compute(rows, "");
+        CHECK(hasLine(out, "TSD;2024-03-01;IE00B4L5Y983;10;2000;1000;1000"));
+        // The TR depot is empty: the flatex average (300 a share) answers.
+        CHECK(hasLine(out, "TSD;2024-04-01;IE00B4L5Y983;5;1000;1500;-500"));
+        CHECK(std::none_of(out.begin(), out.end(),
+                           [](const std::string &l) { return l.rfind("TW;UNCOVERED;", 0) == 0; }));
     }
 }
 

@@ -325,7 +325,8 @@ private:
     //! amount > 0; basis >= 0 and the day only on a GIFT, both or neither.
     static bool parseReceivedLine(const std::string &line, std::string &outId, ReceivedMark &out);
     static std::string receivedLine(const ReceivedMark &r);
-    //! "TO;<id>;<year>" - year 1900..2100.
+    //! "TO;<id>;<year>[;NEUFIRST]" - year 1900..2100; no kind = the 2022
+    //! option, NEUFIRST = the year's sales take Neu before Alt.
     static bool parseTaxOptionLine(const std::string &line, std::string &outId, TaxOption &out);
     static std::string taxOptionLine(const TaxOption &t);
     //! "FS;<id>;<isin>;<COUNTRY|REGION|SECTOR>;<key>=<pct>|<key>=<pct>..." -

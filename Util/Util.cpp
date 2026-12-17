@@ -17,7 +17,7 @@ TransactionType ttConverter(const std::string &s) {
     if (lowercase == "supercharger_reward_to_app_credited") return supercharger_reward_to_app_credited;
     if (lowercase == "viban_purchase") return viban_purchase;
     if (lowercase == "crypto_earn_program_created") return crypto_earn_program_created;
-    if (lowercase == "crypto_earn_interest_paid") return crypto_earn_interest_paid;
+    if (lowercase == "crypto_earn_interest_paid" || lowercase == "staking") return crypto_earn_interest_paid;
     if (lowercase == "supercharger_withdrawal") return supercharger_withdrawal;
     if (lowercase == "lockup_lock") return lockup_lock;
     if (lowercase == "crypto_withdrawal") return crypto_withdrawal;

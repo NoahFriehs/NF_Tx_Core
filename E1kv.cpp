@@ -30,7 +30,7 @@ struct Figures {
 };
 
 struct YearData {
-    double cryptoGains = 0, cryptoLosses = 0, specGains = 0, specLosses = 0;
+    double cryptoGains = 0, cryptoLosses = 0, cryptoIncome = 0, specGains = 0, specLosses = 0;
     int rewards = 0;
     bool crypto = false;
     Figures foreign, domestic;
@@ -65,6 +65,7 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
                 y.specGains = num(f[9]);
                 y.specLosses = num(f[10]);
             }
+            if (f.size() >= 12) y.cryptoIncome = num(f[11]);
         } else if (f[0] == "TK" && f.size() >= 10) {
             if (!whole(f[1], year)) continue;
             Figures &s = f[2] == "D" ? years[year].domestic : years[year].foreign;
@@ -102,6 +103,7 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
 
         // 1.3.5 crypto (every provider here is foreign: "ohne KESt-Abzug").
         if (year >= kFirstCryptoFormYear) {
+            kz(172, y.cryptoIncome, "INCOME:" + y4);
             kz(174, y.cryptoGains, "SELL:" + y4);
             kz(176, y.cryptoLosses, "SELL:" + y4);
             if (y.rewards > 0) kn("CRYPTO_INCOME", std::to_string(y.rewards));
@@ -148,7 +150,7 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
             kn("FOREIGN_WHT", "-");
         }
 
-        const double declared = y.cryptoGains - y.cryptoLosses + fo.gains - fo.losses + fo.dividends + fo.fund +
+        const double declared = y.cryptoGains - y.cryptoLosses + y.cryptoIncome + fo.gains - fo.losses + fo.dividends + fo.fund +
                                 fo.deemed + fo.interest;
         // 2021's E1kv has no crypto point: crypto alone declares nothing there.
         const bool kvCrypto = y.crypto && year >= kFirstCryptoFormYear;

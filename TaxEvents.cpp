@@ -50,9 +50,31 @@ std::string mappedKindOf(const std::string &hash) {
     return hash.substr(b + 1, c == std::string::npos ? std::string::npos : c - b - 1);
 }
 
+//! The wallet or depot a row belongs to: its source, a BlockPit row's
+//! integration (its description), a mapped row's profile.
+std::string walletOf(const TransactionData &d) {
+    if (d.source == RowSourceTag::kBlockPit) return d.source + ":" + d.description;
+    if (RowHash::isMapped(d.transactionHash)) {
+        const size_t a = d.transactionHash.find(':');
+        const size_t b = d.transactionHash.find(':', a + 1);
+        return std::string(RowSourceTag::kMapped) + ":" + d.transactionHash.substr(a + 1, b - a - 1);
+    }
+    return d.source;
+}
+
+//! Lending interest (CDC Earn, a BlockPit "Interest" row) is current income;
+//! staking (Kraken's rewards, a BlockPit "Staking" row) and a manual reward
+//! are not. The old regime (before 1.3.2022) knew no such income.
+bool isLendingIncome(const TransactionData &d, long day) {
+    if (day < kOldRegimeEndDay) return false;
+    if (d.source == RowSourceTag::kKraken || RowHash::isManual(d.transactionHash)) return false;
+    return d.transactionTypeString != "Staking";
+}
+
 std::vector<Event> eventsOf(const BaseTransaction &tx) {
     const TransactionData d = tx.getTransactionData();
     Event e;
+    e.wallet = walletOf(d);
     // flatex.at is an Austrian bank: it withholds the KESt.
     e.domestic = RowHash::isMappedDomestic(d.transactionHash) || FlatexNote::isFlatexHash(d.transactionHash);
     e.broker = TrStatement::isTradeRepublicHash(d.transactionHash);
@@ -195,8 +217,15 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 x.split = true;
                 return {x};
             }
-        case supercharger_reward_to_app_credited:
         case crypto_earn_interest_paid:
+            if (isFiat(coin)) return {};
+            if (amount > 0 && isLendingIncome(d, e.day)) {
+                // CDC carries the value on arrival; BlockPit does not (a PX price).
+                return {make(Kind::Income, coin, amount, native, native > 0 ? nativeCur : "")};
+            }
+            if (amount < 0) return {make(Kind::TransferOut, coin, -amount, 0, "")};
+            return {make(Kind::Reward, coin, amount, 0, "")};
+        case supercharger_reward_to_app_credited:
         case referral_card_cashback:
         case reimbursement:
         case admin_wallet_credited:
@@ -288,6 +317,8 @@ void pairMoves(std::vector<Event> &events) {
         in.kind = Kind::Ignore;
         in.moved = true;
         out.moved = true;
+        out.moveQty = in.qty;
+        out.moveTo = in.wallet;
         out.qty = std::max(0.0, out.qty - in.qty);
     }
 }

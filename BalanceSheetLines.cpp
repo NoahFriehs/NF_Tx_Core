@@ -440,14 +440,16 @@ std::string BalanceSheet::receivedLine(const ReceivedMark &r) {
 
 bool BalanceSheet::parseTaxOptionLine(const std::string &line, std::string &outId, TaxOption &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
-    if (f.size() != 3 || f[0] != "TO") return false;
+    if ((f.size() != 3 && f.size() != 4) || f[0] != "TO") return false;
     outId = f[1];
     if (!IdUtil::isValidId(outId)) return false;
     int year = 0;
     if (!SheetSerde::parseIntIn(f[2], 1900, 2100, year)) return false;
+    if (f.size() == 4 && f[3] != "NEUFIRST") return false;
     out = TaxOption();
     out.id = outId;
     out.year = year;
+    if (f.size() == 4) out.kind = f[3];
     return true;
 }
 
@@ -495,7 +497,7 @@ std::string BalanceSheet::foreignTaxLine(const ForeignTax &t) {
 }
 
 std::string BalanceSheet::taxOptionLine(const TaxOption &t) {
-    return "TO;" + t.id + ";" + std::to_string(t.year);
+    return "TO;" + t.id + ";" + std::to_string(t.year) + (t.kind.empty() ? "" : ";" + t.kind);
 }
 
 std::string BalanceSheet::deemedLine(const DeemedDistribution &d) {

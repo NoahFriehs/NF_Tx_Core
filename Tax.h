@@ -1,15 +1,22 @@
 // The Austrian tax overview (informational, not tax advice).
-// Crypto: lots per coin consumed FIFO across Alt- and Neuvermögen, Neu
-// realized against the moving-average basis, crypto -> crypto tax-neutral
-// (an Alt portion becomes Neu with its cost carried), rewards at 0 cost,
-// transfers in at their market value. Sales and swaps before 1.3.2022 follow
-// the old speculation rule (§ 31): a portion held at most a year is
-// speculation income, a longer-held one tax-free; such a swap is a sale at
-// the out coin's market value and its in coin a fresh acquisition at that
-// value. With the 2022 option, Neu sold or swapped 1.1.-28.2.2022 follows
-// the 27.5 % rules instead.
+// Crypto: lots per coin and wallet (the moving average is kept per wallet,
+// § 2 KryptowährungsVO; a move between own wallets carries the lots, a sale
+// beyond a wallet's lots draws on the coin's other wallets), consumed FIFO
+// across Alt- and Neuvermögen or, by the year's choice, Neu first; Neu
+// realized against the moving-average basis. Crypto -> crypto is
+// tax-neutral with the cost carried; an Alt portion swapped after the old
+// regime is a tax-free sale at its market value, the in coin Neu at that
+// cost (EStR Rz 6103k). Staking, airdrops, bounties and cashback at 0 cost;
+// lending interest (from 1.3.2022) is income when received, its value the
+// coins' cost; transfers in at their market value. Sales and swaps before
+// 1.3.2022 follow the old speculation rule (§ 31): a portion held at most a
+// year is speculation income, a longer-held one tax-free; such a swap is a
+// sale at the out coin's market value and its in coin a fresh acquisition
+// at that value. With the 2022 option, Neu sold or swapped 1.1.-28.2.2022
+// follows the 27.5 % rules instead. Crypto and securities offset each other
+// in the year's combined estimate (TC).
 // Securities (ISIN wallets: the broker import, manual Stock/ETF trades):
-// realized against the moving-average basis per ISIN, plus the broker's
+// realized against the moving-average basis per ISIN and depot, plus the broker's
 // dividends ("Ertrag") at 27.5 % KESt and interest ("Zinsen", bank-deposit
 // interest) at 25 % without loss offset; the broker's tax rows ("Steuern")
 // are what it withheld. From 2025 on Trade Republic withholds the KESt for
@@ -60,9 +67,12 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 
 //! The overview of [rows]; [prices] = needs() lines with ";<value>"
 //! appended, '|'-joined. Lines:
-//!   "TY;<year>;<gainsNeu>;<lossesNeu>;<taxFreeAlt>;<net>;<estimate>;<disposals>;<rewards>;<specGains>;<specLosses>"
-//!       per year with a disposal or a reward (taxFreeAlt = the proceeds of
-//!       tax-free Alt disposals; estimate = 27.5 % of a positive net;
+//!   "TY;<year>;<gainsNeu>;<lossesNeu>;<taxFreeAlt>;<net>;<estimate>;<disposals>;<rewards>;<specGains>;<specLosses>;<income>"
+//!       per year with a disposal, a reward or income (taxFreeAlt = the
+//!       proceeds of tax-free Alt disposals, incl. an Alt swap after the old
+//!       regime at its market value; income = lending interest valued on
+//!       receipt, from 1.3.2022; net = gains - losses + income; estimate =
+//!       27.5 % of a positive net; rewards = coins received at cost 0;
 //!       spec* = the old regime's speculation income, taxed at the
 //!       progressive rate - not in net or estimate)
 //!   "TD;<YYYY-MM-DD>;<coin>;<qty>;<proceeds>;<basis>;<gain>;<ALT|NEU|SPEC>" per
@@ -75,6 +85,10 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!       offset); withheld = the broker's tax rows, the tax inside the
 //!       statement's net income (grossed up) and the deemed-distribution
 //!       KESt, whose deemed income (tax / 27.5 %) counts in deemed)
+//!   "TC;<year>;<base>;<interest>;<estimate>;<withheld>" per year: crypto and
+//!       securities offset (base = crypto net + securities gains - losses +
+//!       dividends + deemed; estimate = 27.5 % of a positive base + 25 % of
+//!       the interest; withheld = the securities' withheld KESt)
 //!   "TK;<year>;<F|D>;<gains>;<losses>;<dividends>;<fundDistributions>;<interest>;<deemed>;<withheld>"
 //!       the year's securities figures split for the E1kv: D = the KESt was
 //!       withheld (Trade Republic from 2025, a domestic mapping profile,
@@ -109,7 +123,7 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!       before 1.3.2022: their old-regime treatment is contested, here
 //!       0 cost and taxed on sale)
 //!   "TI;<ref>;<id,id,...>" the rows behind a figure, for the drill-down:
-//!       SELL:<year>, REWARD:<year> (crypto), SSELL:<year>, DIV:<year>,
+//!       SELL:<year>, REWARD:<year>, INCOME:<year> (crypto), SSELL:<year>, DIV:<year>,
 //!       INT:<year>, TAXPAID:<year> (securities / broker), SKIPPED:<kind>,
 //!       UNCOVERED:<coin>, NOPRICE
 //!   "TOI;<year>;<eur>" coins received as a payment (marked INCOME): income
@@ -120,12 +134,14 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //! [options] = the years whose tax option is on (only 2022 has one);
 //! [received] = the user's marks on incoming transfers from someone else;
 //! [thisYear] = the open calendar year: years before it close (0 = up to
-//! the last row's year).
+//! the last row's year); [neuFirst] = the years whose sales take Neu lots
+//! before Alt ones (the taxpayer's choice; default FIFO).
 struct Received;
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
                                  const std::map<std::pair<int, std::string>, double> &deemed = {},
                                  const std::set<int> &options = {},
-                                 const std::vector<Received> &received = {}, int thisYear = 0);
+                                 const std::vector<Received> &received = {}, int thisYear = 0,
+                                 const std::set<int> &neuFirst = {});
 
 //! One income payment (a dividend, a fund distribution, interest) or the
 //! broker's tax row on it, classified and valued as compute() does.

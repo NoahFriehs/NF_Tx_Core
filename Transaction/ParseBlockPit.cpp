@@ -131,8 +131,12 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
     };
 
     // Determine transaction type based on Label
-    if (label == "Interest" || label == "Staking") {
+    if (label == "Interest") {
         credit("crypto_earn_interest_paid", crypto_earn_interest_paid);
+    } else if (label == "Staking") {
+        // Kept apart from lending interest: staking is no current income
+        // (cost 0), interest is taxed when received.
+        credit("Staking", crypto_earn_interest_paid);
     } else if (label == "Airdrop" && (comment == "Stock Split" || transactionHash.rfind("stock-split", 0) == 0)) {
         // Bitpanda exports a stock split as an airdrop: the new shares cost
         // nothing and earn nothing - the old basis spreads over them.

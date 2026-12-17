@@ -39,7 +39,10 @@ inline std::string dayOf(const std::tm &t) {
 inline std::string num(double v) { return SheetSerde::formatDecimalSigned(v); }
 
 enum class Kind {
-    Buy, Sell, Reward, TransferIn, TransferOut, SwapOut, SwapIn, Ignore, Skip,
+    // Reward: received at cost 0, taxed on sale (staking, airdrops, bounties,
+    // cashback). Income: lending interest - taxed when received at its value
+    // then, which is also the coins' cost (§ 27b Abs 2 Z 1 EStG).
+    Buy, Sell, Reward, Income, TransferIn, TransferOut, SwapOut, SwapIn, Ignore, Skip,
     // securities (an ISIN) and the broker's cash income / tax rows
     SecBuy, SecSell, Dividend, Interest, TaxPaid
 };
@@ -52,6 +55,9 @@ struct Event {
     long day = 0;
     long long minute = 0;
     std::string coin;
+    //! The wallet (exchange account, BlockPit integration) or depot the row
+    //! belongs to: the moving average is kept per wallet / depot.
+    std::string wallet;
     double qty = 0;
     //! The value side: EUR after pricing; [valueCur] empty = none carried.
     double value = 0;
@@ -59,6 +65,9 @@ struct Event {
     std::string skipped;   // the row kind, for Kind::Skip
     //! One leg of a move between the user's own wallets (paired in allEvents).
     bool moved = false;
+    //! A paired withdrawal: [moveQty] arrived in [moveTo] (the rest was the fee).
+    double moveQty = 0;
+    std::string moveTo;
     //! A stock split's new shares (never one side of a move).
     bool split = false;
     //! Coins spent on a fee or lost: out of the lots, never one side of a move.
@@ -102,9 +111,17 @@ struct Consumed {
     long oldestAltDay = 0;
 };
 
-//! Takes [qty] FIFO; Alt lots bought on or after [specFrom] count as
-//! specAlt (the default: none).
-Consumed consume(Holding &h, double qty, long specFrom = std::numeric_limits<long>::max());
+//! Takes [qty] FIFO - with [neuFirst] the Neu lots before any Alt lot (the
+//! taxpayer's choice of which is sold); Alt lots bought on or after
+//! [specFrom] count as specAlt (the default: none).
+Consumed consume(Holding &h, double qty, long specFrom = std::numeric_limits<long>::max(), bool neuFirst = false);
+
+//! Adds [b] to [a] (one disposal drawn from several wallets).
+void merge(Consumed &a, const Consumed &b);
+
+//! Moves [qty] FIFO from [from] to [to] with their days, Alt status and
+//! cost; returns the quantity [from] did not hold.
+double moveLots(Holding &from, Holding &to, double qty);
 
 void acquire(Holding &h, long day, double qty, double cost, bool forceNeu);
 
