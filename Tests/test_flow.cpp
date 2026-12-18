@@ -1,0 +1,379 @@
+// Cash flows (FlowAnalysis): classification, links, the settlement guard,
+// the taught-link overlay and the monthly series.
+#include "test_util.h"
+
+#include "../FlowAnalysis.h"
+#include "../MappedCsv.h"
+
+namespace {
+
+const char *kStmkHeader =
+        "\"Buchungsdatum\";\"Partnername\";\"Partner IBAN\";\"BIC/SWIFT\";\"Partner Kontonummer\";"
+        "\"Bankleitzahl\";\"Betrag\";\"Währung\";\"Buchungs-Details\";\"Buchungsreferenz\";\"Notiz\";"
+        "\"Valutadatum\";\"Virtuelle Kartennummer\";\"Bezahlt mit\";\"App\";\"Zahlungsreferenz\";"
+        "\"Mandats ID\";\"Creditor ID\";\"Eigener Kontoname\";\"Eigene IBAN\";\"Empfänger-Überprüfung\";"
+        "\"Diese IBAN ist registriert auf\"";
+
+const char *kOwnIban = "AT000000000000000001";
+const char *kTrIban = "DE000000000000000022";
+
+//! One synthetic statement row (22 columns; empty cells for the rest).
+std::string bankRow(const std::string &day, const std::string &name, const std::string &iban,
+                    const std::string &amount, const std::string &details, const std::string &ref,
+                    const std::string &currency = "EUR", const std::string &mandate = "",
+                    const std::string &creditor = "") {
+    auto q = [](const std::string &s) { return "\"" + s + "\""; };
+    return q(day) + ";" + q(name) + ";" + q(iban) + ";\"\";\"\";\"\";" + q(amount) + ";" + q(currency) + ";" +
+           q(details) + ";" + q(ref) + ";\"\";" + q(day) + ";\"\";\"\";\"\";\"\";" + q(mandate) + ";" +
+           q(creditor) + ";\"Girokonto\";" + q(kOwnIban) + ";\"\";\"\"";
+}
+
+std::vector<std::string> bankLines() {
+    return {
+            kStmkHeader,
+            bankRow("02.01.2025", "Employer GmbH", "AT000000000000000011", "3.000,00", "Gehalt", "B01"),
+            bankRow("05.01.2025", "Trade Republic", kTrIban, "-500,00", "Sparplan", "B02"),
+            bankRow("08.01.2025", "Supermarkt", "", "-60,00", "", "B03"),
+            bankRow("12.01.2025", "Me Savings", "AT000000000000000055", "-1.000,00", "Sparen", "B04"),
+            bankRow("13.01.2025", "", "", "-42,50", "CRV*Bistro", "B05"),
+            bankRow("15.01.2025", "", "", "-100,00", "Geldautomat Hauptplatz", "B06"),
+            bankRow("15.01.2025", "Streaming AG", "DE000000000000000044", "-9,99", "Abo", "B07", "EUR", "MD1", "CR1"),
+            bankRow("20.01.2025", "Broker Zwei", "DE000000000000000033", "-250,00", "Einzahlung", "B08"),
+            bankRow("22.01.2025", "Supermarkt", "", "15,00", "", "B09"),
+            bankRow("31.01.2025", "", "", "-4,90", "Kontoführung", "B10"),
+            bankRow("03.02.2025", "Employer GmbH", "AT000000000000000011", "3.000,00", "Gehalt", "B11"),
+            bankRow("05.02.2025", "Trade Republic", kTrIban, "-500,00", "Sparplan", "B12"),
+            bankRow("15.02.2025", "Streaming AG", "DE000000000000000044", "-9,99", "Abo", "B13", "EUR", "MD1", "CR1"),
+            bankRow("03.03.2025", "Employer GmbH", "AT000000000000000011", "3.000,00", "Gehalt", "B14"),
+            bankRow("05.03.2025", "Trade Republic", kTrIban, "-500,00", "Sparplan", "B15"),
+            bankRow("11.03.2025", "Trade Republic", kTrIban, "100,00", "Auszahlung", "B16"),
+            bankRow("15.03.2025", "Streaming AG", "DE000000000000000044", "-9,99", "Abo", "B17", "EUR", "MD1", "CR1"),
+            bankRow("20.03.2025", "Shop US", "", "-20,00", "Online", "B18", "USD"),
+            bankRow("02.04.2025", "Employer GmbH", "AT000000000000000011", "3.150,00", "Gehalt", "B19"),
+            bankRow("15.04.2025", "Streaming AG", "DE000000000000000044", "-12,99", "Abo", "B20", "EUR", "MD1", "CR1"),
+            bankRow("02.05.2025", "Employer GmbH", "AT000000000000000011", "3.150,00", "Gehalt", "B21"),
+            // A refunded fee is no negative fee; a few cents of monthly interest no salary.
+            bankRow("06.05.2025", "Bank", "", "4,90", "Kontoführung Rückerstattung", "B22"),
+            bankRow("31.01.2025", "Bank", "AT000000000000000077", "0,12", "Habenzinsen", "B23"),
+            bankRow("28.02.2025", "Bank", "AT000000000000000077", "0,11", "Habenzinsen", "B24"),
+            bankRow("31.03.2025", "Bank", "AT000000000000000077", "0,13", "Habenzinsen", "B25"),
+            bankRow("01.04.2025", "Gym", "", "-30,00", "", "B26", "EUR", "MD2", ""),
+    };
+}
+
+std::string trRow(const std::string &day, const std::string &type, const std::string &amount,
+                  const std::string &id) {
+    return "\"" + day + "T09:00:00.000Z\",\"" + day + "\",\"DEFAULT\",\"CASH\",\"" + type +
+           "\",\"\",\"\",\"\",\"\",\"\",\"" + amount + "\",\"\",\"\",\"EUR\",\"\",\"\",\"\",\"Transfer\",\"" + id +
+           "\",\"\",\"\",\"\",\"\"";
+}
+
+std::vector<std::string> trLines() {
+    return {
+            "\"datetime\",\"date\",\"account_type\",\"category\",\"type\",\"asset_class\",\"name\",\"symbol\","
+            "\"shares\",\"price\",\"amount\",\"fee\",\"tax\",\"currency\",\"original_amount\",\"original_currency\","
+            "\"fx_rate\",\"description\",\"transaction_id\",\"counterparty_name\",\"counterparty_iban\","
+            "\"payment_reference\",\"mcc_code\"",
+            trRow("2025-03-10", "CUSTOMER_OUTBOUND_REQUEST", "-100.000000", "f04"),
+            trRow("2025-02-06", "CUSTOMER_INPAYMENT", "500.000000", "f03"),
+            trRow("2025-01-21", "CUSTOMER_INPAYMENT", "249.000000", "f02"),
+            trRow("2025-01-07", "CUSTOMER_INPAYMENT", "500.000000", "f01"),
+    };
+}
+
+std::vector<std::string> curveLines() {
+    return {
+            "Date (YYYY-MM-DD as UTC),Merchant,Txn Amount (Funding Card),Txn Currency (Funding Card),"
+            "Txn Amount (Foreign Spend),Txn Currency (Foreign Spend),Card Name,Card Last 4 Digits,Type,Category,Notes",
+            "2025-01-11 12:00:00,Bistro,42.50,EUR,42.50,EUR,Curve Blue,1111,Approved,Dining,",
+            "2025-02-14 20:00:00,Kino,12.00,EUR,12.00,EUR,Curve Blue,1111,Approved,Entertainment,",
+    };
+}
+
+//! The lines of [out] starting with [prefix].
+std::vector<std::string> withPrefix(const std::vector<std::string> &out, const std::string &prefix) {
+    std::vector<std::string> picked;
+    for (const auto &l: out)
+        if (l.rfind(prefix, 0) == 0) picked.push_back(l);
+    return picked;
+}
+
+//! The FM line of [month] ("" when missing).
+std::string monthLine(const std::vector<std::string> &out, const std::string &month) {
+    for (const auto &l: out)
+        if (l.rfind("FM;" + month + ";", 0) == 0) return l;
+    return "";
+}
+
+//! The FK / FU line whose day + amount fields match (fields 4/5 resp. 2/3).
+std::string rowLine(const std::vector<std::string> &out, const std::string &prefix, const std::string &day,
+                    const std::string &eur) {
+    for (const auto &l: withPrefix(out, prefix)) {
+        const auto f = SheetSerde::splitLine(l);
+        const size_t d = prefix == "FK;" ? 4 : 2;
+        if (f.size() > d + 1 && f[d] == day && f[d + 1] == eur) return l;
+    }
+    return "";
+}
+
+std::string field(const std::string &line, size_t i) {
+    const auto f = SheetSerde::splitLine(line);
+    return i < f.size() ? f[i] : "";
+}
+
+void loadModel() {
+    CHECK(initWithData(bankLines(), Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(trLines(), Mode::TradeRepublic, "tests.log", 0));
+    CHECK(appendWithData(curveLines(), Mode::CurveCard, "tests.log", 0));
+}
+
+} // namespace
+
+static void testFlowClassification() {
+    SECTION("flows: classification, links, settlement guard, monthly series");
+    loadModel();
+    const auto out = coreQuery("FLOWS");
+
+    // The partner's name rides the row's party next to the IBAN.
+    TransactionManager *tm = DataHolder::getInstance().getTransactionManager();
+    bool named = false;
+    for (const auto &tx: tm->getCardTransactions())
+        if (MappedCsv::partyValue(tx.getParty(), "name") == "Employer GmbH") named = true;
+    CHECK(named);
+
+    // January: salary in; spend = supermarket + savings transfer (no
+    // registry) + subscription + the Curve payment (its bank settlement left
+    // out) - the refund; the TR transfer links exact, Broker Zwei by cover.
+    CHECK(monthLine(out, "2025-01") == "FM;2025-01;3000.12;1097.49;4.9;100;750;0;1047.73;1");
+    CHECK(monthLine(out, "2025-02") == "FM;2025-02;3000.11;21.99;0;0;500;0;2478.12;1");
+    // March: the TR transfer without a TR row links through its partner; the
+    // payout back from TR is a negative investment.
+    CHECK(monthLine(out, "2025-03") == "FM;2025-03;3000.13;9.99;0;0;400;0;2590.14;1");
+    CHECK(monthLine(out, "2025-05") == "FM;2025-05;3154.9;0;0;0;0;0;3154.9;1");
+    CHECK(withPrefix(out, "FM;").size() == 5);
+
+    const std::string exact = rowLine(out, "FK;", "2025-01-05", "-500");
+    CHECK(field(exact, 2) == "INVEST" && field(exact, 3) == "EXACT" && field(exact, 9) == "500" &&
+          field(exact, 8) == "2025-01-07" && field(exact, 10) == "tr" && field(exact, 11) == "-");
+    const std::string cover = rowLine(out, "FK;", "2025-01-20", "-250");
+    CHECK(field(cover, 2) == "INVEST" && field(cover, 3) == "COVER" && field(cover, 9) == "249");
+    const std::string partner = rowLine(out, "FK;", "2025-03-05", "-500");
+    CHECK(field(partner, 2) == "INVEST" && field(partner, 3) == "PARTNER");
+    const std::string payout = rowLine(out, "FK;", "2025-03-11", "100");
+    CHECK(field(payout, 2) == "INVEST" && field(payout, 3) == "EXACT" && field(payout, 9) == "-100");
+    const std::string settled = rowLine(out, "FK;", "2025-01-13", "-42.5");
+    CHECK(field(settled, 2) == "SPEND" && field(settled, 3) == "SETTLED" && field(settled, 8) == "2025-01-11");
+
+    // The plain-spend outflows a user may teach, largest first.
+    const auto unmatched = withPrefix(out, "FU;");
+    CHECK(!unmatched.empty() && field(unmatched.front(), 3) == "-1000" && field(unmatched.front(), 4) == "Me Savings");
+    CHECK(rowLine(out, "FU;", "2025-01-15", "-100").empty());   // cash, not spend
+    CHECK(rowLine(out, "FU;", "2025-01-31", "-4.9").empty());   // a fee
+    CHECK(field(rowLine(out, "FU;", "2025-01-15", "-9.99"), 6) == "1");   // recurring
+
+    CHECK((withPrefix(out, "FD;INVEST;") == std::vector<std::string>{
+            "FD;INVEST;tr;1650;5;2025-01-05;2025-03-11"}));
+    CHECK((withPrefix(out, "FD;INCOME;") == std::vector<std::string>{
+            "FD;INCOME;Employer GmbH;15300;5;2025-01-02;2025-05-02", "FD;INCOME;Bank;5.26;4;2025-01-31;2025-05-06"}));
+    CHECK((withPrefix(out, "FA;") == std::vector<std::string>{
+            "FA;CR1;MD1;Streaming AG;4;12.99;9.99;2025-01-15;2025-04-15;1",
+            "FA;-;MD2;Gym;1;30;30;2025-04-01;2025-04-01;0"}));
+    CHECK((withPrefix(out, "FP;") == std::vector<std::string>{
+            "FP;AT000000000000000011;Employer GmbH;5;15300;3150;2025-05-02"}));
+    CHECK((withPrefix(out, "FJ;") == std::vector<std::string>{"FJ;AT000000000000000011;2025-04-02;3000;3150"}));
+    CHECK((withPrefix(out, "FE;") == std::vector<std::string>{"FE;2025;4.9;1"}));
+    CHECK((withPrefix(out, "FW;") == std::vector<std::string>{"FW;FOREIGN;1"}));
+    CHECK(withPrefix(out, "FR;").empty());   // five bank months: nothing measured yet
+    const auto fresh = withPrefix(out, "FF;");
+    CHECK((fresh == std::vector<std::string>{"FF;bank;2025-05-06;26", "FF;curve;2025-02-14;2", "FF;tr;2025-03-10;4"}));
+
+    // Stable: the same model gives the same lines.
+    CHECK(coreQuery("FLOWS") == out);
+
+    // An own IBAN from the registry: the savings transfer is internal.
+    const auto own = coreQuery("FLOWS;AT000000000000000055");
+    CHECK(monthLine(own, "2025-01") == "FM;2025-01;3000.12;97.49;4.9;100;750;1000;2047.73;1");
+    CHECK((withPrefix(own, "FD;INTERNAL;") == std::vector<std::string>{
+            "FD;INTERNAL;Me Savings;1000;1;2025-01-12;2025-01-12"}));
+    // The same from the registry in the sheet (spaces and case normalized).
+    CHECK(sheetSet("OA;oa-1;at00 0000 0000 0000 0055;Savings"));
+    CHECK(sheetList("OA") == std::vector<std::string>{"OA;oa-1;AT000000000000000055;Savings"});
+    CHECK(monthLine(coreQuery("FLOWS"), "2025-01") == monthLine(own, "2025-01"));
+    CHECK(!sheetSet("OA;oa-2;AT12;-"));
+    CHECK(!sheetSet("OA;oa-2;12000000000000000055;-"));
+    CHECK(!sheetSet("OA;oa-2;AT00-0000000000000055;-"));
+    CHECK(sheetSet("OA;oa-2;DE000000000000000099;-"));
+    CHECK(sheetList("OA").back() == "OA;oa-2;DE000000000000000099;-");
+    CHECK(sheetDelete("OAoa-1") && sheetDelete("OAoa-2") && !sheetDelete("OAoa-2"));
+    CHECK(monthLine(coreQuery("FLOWS"), "2025-01") == monthLine(out, "2025-01"));
+    clearAll();
+}
+
+static void testFlowTaught() {
+    SECTION("flows: taught links, re-tags and rejections overlay the derived ones");
+    loadModel();
+    auto out = coreQuery("FLOWS");
+    const std::string savingsKey = field(rowLine(out, "FU;", "2025-01-12", "-1000"), 1);
+    const std::string exactKey = field(rowLine(out, "FK;", "2025-01-05", "-500"), 1);
+    const std::string coverLine = rowLine(out, "FK;", "2025-01-20", "-250");
+    const std::string coverKey = field(coverLine, 1);
+    CHECK(!savingsKey.empty() && !exactKey.empty() && !coverKey.empty());
+
+    // The candidates of a row: the TR deposit within 14 days, closest first.
+    const auto cand = coreQuery("FLOWCAND;" + SheetSerde::escapeField(coverKey));
+    CHECK(!cand.empty() && field(cand.front(), 0) == "FO" && field(cand.front(), 3) == "249" &&
+          field(cand.front(), 4) == "tr");
+
+    // A re-tag, a rejection, a taught link.
+    CHECK(sheetSet("FL;t1;" + SheetSerde::escapeField(savingsKey) + ";-;INTERNAL"));
+    CHECK(sheetSet("FL;t2;" + SheetSerde::escapeField(exactKey) + ";-;NONE"));
+    CHECK(sheetSet("FL;t3;" + SheetSerde::escapeField(coverKey) + ";" +
+                   SheetSerde::escapeField(cand.empty() ? "x" : field(cand.front(), 1)) + ";INVEST"));
+    CHECK(!sheetSet("FL;t4;" + SheetSerde::escapeField(savingsKey) + ";-;BOGUS"));
+    CHECK(!sheetSet("FL;t4;;-;INVEST"));
+    out = coreQuery("FLOWS");
+    // January: the savings transfer internal; the rejected TR transfer is
+    // spend (no partner link either); Broker Zwei stays invested.
+    CHECK(monthLine(out, "2025-01") == "FM;2025-01;3000.12;597.49;4.9;100;250;1000;2047.73;1");
+    const std::string taught = rowLine(out, "FK;", "2025-01-20", "-250");
+    CHECK(field(taught, 3) == "TAUGHT" && field(taught, 11) == "t3");
+    CHECK(field(rowLine(out, "FK;", "2025-01-12", "-1000"), 2) == "INTERNAL");
+    CHECK(field(rowLine(out, "FK;", "2025-01-05", "-500"), 3) == "TAUGHT");
+    CHECK(field(rowLine(out, "FK;", "2025-01-05", "-500"), 2) == "SPEND");
+
+    // One ruling per row: a new one replaces it whatever its id.
+    CHECK(sheetSet("FL;t5;" + SheetSerde::escapeField(savingsKey) + ";-;SPEND"));
+    CHECK(sheetList("FL").size() == 3);
+
+    // The rulings survive a re-import of both files (keys are hash + day + amount).
+    const auto rulings = sheetList("FL");
+    clearAll();
+    loadModel();
+    CHECK(sheetList("FL") == rulings);
+    CHECK(monthLine(coreQuery("FLOWS"), "2025-01") == "FM;2025-01;3000.12;1597.49;4.9;100;250;0;1047.73;1");
+
+    // The sheet text round trip; a malformed line is rejected on load.
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("FL;x1;" + SheetSerde::escapeField(savingsKey) + ";-;FEE"));
+    std::tm asOf{};
+    asOf.tm_year = 125;
+    asOf.tm_mday = 1;
+    BalanceSheet back;
+    CHECK(back.parse(sheet.serialize(asOf)) == 0);
+    CHECK(back.getFlowMarks().size() == 1 && back.getFlowMarks().front().bankKey == savingsKey);
+    CHECK(back.parse("FL;x2;key;-;BOGUS\n") == 1);
+    CHECK(back.deleteEntry("FLx1") == false);   // replaced by the parse above
+    CHECK(sheetDelete("FLt1") == false);        // replaced by t5
+    CHECK(sheetDelete("FLt5"));
+    for (const auto &l: sheetList("FL")) CHECK(sheetDelete("FL" + field(l, 1)));
+    CHECK(sheetList("FL").empty());
+    clearAll();
+}
+
+static void testFlowEdges() {
+    SECTION("flows: no bank data, rows keys, measured figures on the twin");
+    // Card rows only: the months are there, income and save unknown.
+    CHECK(initWithData(curveLines(), Mode::CurveCard, "tests.log", 0));
+    auto out = coreQuery("FLOWS");
+    CHECK(monthLine(out, "2025-01") == "FM;2025-01;0;42.5;0;0;0;0;-42.5;0");
+    CHECK((withPrefix(out, "FW;") == std::vector<std::string>{"FW;NOBANK"}));
+    clearAll();
+
+    // The row key: hash + day + cents; a mapped domestic hash keys as mapped.
+    TransactionStruct s;
+    s.transactionHash = "mpd:x:DEPOSIT:1";
+    s.transactionDate.tm_year = 125;
+    s.transactionDate.tm_mon = 0;
+    s.transactionDate.tm_mday = 2;
+    s.amount = -12.345;
+    s.description = "ignored for mapped rows";
+    BaseTransaction tx;
+    tx.fromTransactionStruct(s);
+    CHECK(Flow::rowKey(tx) == "mp:x:DEPOSIT:1|2025-01-02|-1235");
+    s.transactionHash = "Curve Blue1111";
+    s.description = "Bistro";
+    tx.fromTransactionStruct(s);
+    CHECK(Flow::rowKey(tx) == "Curve Blue1111|2025-01-02|-1235|Bistro");
+
+    // The anonymized twin: years of bank months give measured FIRE figures.
+    const auto twin = loadFixture("stmk_umsaetze.csv");
+    if (twin.empty()) return;
+    CHECK(initWithData(twin, Mode::Custom, "tests.log", 0));
+    out = coreQuery("FLOWS");
+    const auto fr = withPrefix(out, "FR;");
+    CHECK(fr.size() == 1 && field(fr.front(), 3) == "12");
+    CHECK(withPrefix(out, "FM;").size() == 48);
+    // Every month's figures add up: save = income - spend - fees - cash - invest.
+    for (const auto &l: withPrefix(out, "FM;")) {
+        const auto f = SheetSerde::splitLine(l);
+        double v[8];
+        for (int i = 0; i < 7; ++i) SheetSerde::parseDecimal(f[2 + i], v[i]);
+        CHECK_NEAR(v[6], v[0] - v[1] - v[2] - v[3] - v[4], 0.011);
+    }
+    // FIRE names the measured figures.
+    const auto fire = coreQuery("FIRE;");
+    bool measuredSource = false;
+    for (const auto &l: fire)
+        if (l.rfind("FN;", 0) == 0 && field(l, 3) == "MEASURED" && field(l, 8) == "MEASURED") measuredSource = true;
+    CHECK(measuredSource);
+    clearAll();
+}
+
+static void testFlowCoincidence() {
+    SECTION("flows: a coincidental broker row does not make a partner an investment");
+    const std::string landlord = "AT000000000000000066";
+    const std::vector<std::string> bank = {
+            kStmkHeader,
+            bankRow("01.01.2025", "Landlord", landlord, "-800,00", "Miete", "C01"),
+            bankRow("01.02.2025", "Landlord", landlord, "-800,00", "Miete", "C02"),
+            bankRow("01.03.2025", "Landlord", landlord, "-800,00", "Miete", "C03"),
+            bankRow("10.01.2025", "Utility", "AT000000000000000067", "-54,17", "Strom", "C04"),
+            bankRow("10.02.2025", "Utility", "AT000000000000000067", "-54,17", "Strom", "C05"),
+    };
+    const std::vector<std::string> tr = {
+            trLines().front(),
+            // A deposit of the rent's amount by chance, and one 8 % short of the power bill.
+            trRow("2025-01-02", "CUSTOMER_INPAYMENT", "800.000000", "c01"),
+            trRow("2025-01-12", "CUSTOMER_INPAYMENT", "50.000000", "c02"),
+    };
+    CHECK(initWithData(bank, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(tr, Mode::TradeRepublic, "tests.log", 0));
+    const auto out = coreQuery("FLOWS");
+    // The one exact match stays; it does not pull the other rents along.
+    CHECK(field(rowLine(out, "FK;", "2025-01-01", "-800"), 3) == "EXACT");
+    CHECK(rowLine(out, "FK;", "2025-02-01", "-800").empty());
+    CHECK(rowLine(out, "FK;", "2025-03-01", "-800").empty());
+    // 92 % is no cover.
+    CHECK(rowLine(out, "FK;", "2025-01-10", "-54.17").empty());
+    CHECK(field(monthLine(out, "2025-02"), 6) == "0");
+    CHECK((withPrefix(out, "FD;INVEST;") == std::vector<std::string>{"FD;INVEST;tr;800;1;2025-01-01;2025-01-01"}));
+    clearAll();
+}
+
+static void testFlowLinkedFixture() {
+    SECTION("flows: the twin with its linked synthetic broker export");
+    const auto twin = loadFixture("stmk_umsaetze.csv");
+    const auto broker = loadFixture("tr_linked.csv");
+    if (twin.empty() || broker.empty()) return;
+    CHECK(initWithData(twin, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(broker, Mode::TradeRepublic, "tests.log", 0));
+    const auto out = coreQuery("FLOWS");
+    size_t exact = 0, cover = 0;
+    for (const auto &l: withPrefix(out, "FK;")) {
+        if (field(l, 3) == "EXACT") ++exact;
+        if (field(l, 3) == "COVER") ++cover;
+    }
+    // The generator writes one deposit per outflow to its chosen partner:
+    // every fifth one a euro short (a cover), the rest exact.
+    CHECK(exact == 20);
+    CHECK(cover == 5);
+    clearAll();
+}
+
+void testFlows() {
+    testFlowClassification();
+    testFlowTaught();
+    testFlowEdges();
+    testFlowCoincidence();
+    testFlowLinkedFixture();
+}

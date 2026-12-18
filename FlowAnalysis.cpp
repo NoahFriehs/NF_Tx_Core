@@ -1,0 +1,808 @@
+// See FlowAnalysis.h for the contract.
+
+#include "FlowAnalysis.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <iterator>
+#include <map>
+
+#include "MappedCsv.h"
+#include "RowSource.h"
+#include "SheetSerde.h"
+#include "Spending.h"
+#include "Util/Date.h"
+#include "Util/Text.h"
+#include "Util/Util.h"
+
+namespace Flow {
+namespace {
+
+//! The exact-match and cover window around a bank row (days, both sides).
+constexpr long long kMatchDays = 7;
+//! A card payment settles on its day or up to this many days later.
+constexpr long long kSettleDays = 5;
+//! The manual-link candidates' window.
+constexpr long long kCandidateDays = 14;
+//! A cover link must reach this share of the bank amount: a transfer fee's
+//! gap, not a broker row that merely sits near a bill's amount.
+constexpr double kMinCover = 0.98;
+//! A partner's other rows count as investments only after this many direct
+//! links to it (one of them exact or taught): one coincidental match must
+//! not turn a landlord's every rent into an investment.
+constexpr int kPartnerLinks = 2;
+constexpr size_t kMaxUnmatched = 200;
+constexpr size_t kMaxCandidates = 20;
+
+const char *const kFeeWords[] = {"bankgebühr", "kontoführung", "kontofuehrung", "kontoentgelt", "entgelt",
+                                 "spesen", "sollzinsen", "überziehungszinsen", "ueberziehungszinsen",
+                                 "dispozinsen", "kartengebühr", "jahresgebühr"};
+const char *const kCashWords[] = {"geldautomat", "bargeld", "behebung", "bankomat", "atm ", "cash withdrawal"};
+
+enum class Role { Deposit, Payout, Buy };
+
+//! A row at a broker / exchange a bank row may link to.
+struct Other {
+    std::string key;
+    long long day = 0;
+    long long cents = 0;   // signed: a deposit / buy > 0, a payout < 0
+    std::string source;
+    std::string text;
+    Role role = Role::Deposit;
+    size_t order = 0;
+    bool used = false;
+};
+
+//! A card payment or top-up a bank row may settle.
+struct CardPay {
+    std::string key;
+    std::string merchant;   // Spending::merchantKey
+    long long day = 0;
+    long long cents = 0;    // > 0
+    bool curve = false;
+    bool topUp = false;
+    std::string source;
+    bool used = false;
+};
+
+struct BankRow {
+    std::string key;
+    long long day = 0;
+    long long cents = 0;
+    std::string partner;      // the name, else the text
+    std::string purpose;      // the row's text
+    std::string partnerKey;   // the IBAN, else the merchant key of the partner
+    std::string iban, mandate, creditor;
+    bool foreign = false;
+    Kind kind = Kind::Unknown;
+    std::string how;
+    bool settled = false;
+    bool refund = false;
+    std::vector<const Other *> others;
+    const CardPay *card = nullptr;
+    long long otherCents = 0;
+    std::string destination;
+    std::string taughtId;
+    bool rejected = false;
+};
+
+long long centsOf(long double v) { return std::llround(static_cast<double>(v) * 100.0); }
+
+std::string money(long long cents) { return SheetSerde::formatCents(static_cast<double>(cents) / 100.0); }
+
+long long dayOf(const std::tm &t) { return DateUtil::epochDay(t); }
+
+int monthIndexOfDay(long long day) {
+    int y, m, d;
+    DateUtil::civilFromEpochDay(day, y, m, d);
+    return y * 12 + m - 1;
+}
+
+std::string monthText(int index) { return DateUtil::isoMonth(index / 12, index % 12 + 1); }
+
+std::string normalizeIban(const std::string &s) {
+    std::string out;
+    for (char c: s)
+        if (c != ' ') out += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return out;
+}
+
+std::string tagOf(const BaseTransaction &tx, bool card) {
+    return tx.getSource().empty()
+           ? guessRowSource(tx.getTransactionHash(), tx.getNotes(), tx.getTransactionTypeString(), card)
+           : tx.getSource();
+}
+
+//! The row's source tag; a mapped row adds its profile ("mapped:<profile>").
+std::string sourceOf(const BaseTransaction &tx, bool card) {
+    const std::string &hash = tx.getTransactionHash();
+    std::string tag = tagOf(tx, card);
+    if (tag == RowSourceTag::kMapped && RowHash::isMapped(hash)) {
+        const size_t from = hash.find(':') + 1;
+        const size_t to = hash.find(':', from);
+        if (to != std::string::npos) tag += ":" + hash.substr(from, to - from);
+    }
+    return tag;
+}
+
+std::string stampOf(const std::tm &t, const std::string &source) {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d:%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+                  t.tm_hour, t.tm_min, t.tm_sec);
+    return source + "@" + buf;
+}
+
+template <size_t N>
+bool hasWord(const std::string &lowered, const char *const (&words)[N]) {
+    return std::any_of(std::begin(words), std::end(words),
+                       [&](const char *w) { return lowered.find(w) != std::string::npos; });
+}
+
+double median(std::vector<double> v) {
+    if (v.empty()) return 0.0;
+    std::sort(v.begin(), v.end());
+    const size_t n = v.size();
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0;
+}
+
+//! The broker / exchange rows: deposits and payouts of EUR cash that are no
+//! trade's cash leg, and buys no cash leg of the same source paid for.
+std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
+    std::set<std::string> tradeStamps, cashStamps;
+    for (const auto &tx: ledger) {
+        if (tx.getSource() == RowSourceTag::kBank) continue;
+        const std::string stamp = stampOf(tx.getTransactionData().transactionDate, sourceOf(tx, false));
+        (BaseTransaction::isFiatCurrency(tx.getCurrencyType()) ? cashStamps : tradeStamps).insert(stamp);
+    }
+    std::vector<Other> out;
+    size_t order = 0;
+    for (const auto &tx: ledger) {
+        ++order;
+        if (tx.getSource() == RowSourceTag::kBank || tx.isExcludedFromTotals()) continue;
+        const TransactionData d = tx.getTransactionData();
+        Other o;
+        o.order = order;
+        o.source = sourceOf(tx, false);
+        o.text = d.description;
+        o.day = dayOf(d.transactionDate);
+        const std::string stamp = stampOf(d.transactionDate, o.source);
+        if (d.currencyType == "EUR") {
+            if (tradeStamps.count(stamp) > 0) continue;   // a trade's cash leg
+            // Earnings put no money in (their "spent" is 0).
+            if (d.amount > 0 && d.nativeAmount > 0) o.role = Role::Deposit;
+            else if (d.amount < 0 && d.nativeAmount < 0) o.role = Role::Payout;
+            else continue;
+            o.cents = centsOf(d.amount);
+        } else if (!BaseTransaction::isFiatCurrency(d.currencyType)) {
+            if (d.transactionTypeOrdinal != crypto_purchase || d.amount <= 0 || d.nativeAmount <= 0) continue;
+            if (cashStamps.count(stamp) > 0) continue;   // paid from the broker's cash
+            const std::string native = leadingNotesCurrency(d.notes);
+            if (!native.empty() && native != "EUR") continue;
+            o.role = Role::Buy;
+            o.cents = centsOf(d.nativeAmount);
+        } else {
+            continue;
+        }
+        if (o.cents == 0) continue;
+        o.key = rowKey(tx);
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
+std::vector<CardPay> cardPaysOf(const std::vector<BaseTransaction> &card) {
+    std::vector<CardPay> out;
+    for (const auto &tx: card) {
+        if (tx.getSource() == RowSourceTag::kBank || tx.isExcludedFromTotals()) continue;
+        const TransactionData d = tx.getTransactionData();
+        CardPay p;
+        p.key = rowKey(tx);
+        p.day = dayOf(d.transactionDate);
+        p.source = sourceOf(tx, true);
+        if (d.transactionTypeString == "EUR -> EUR") {
+            // A card top-up: the money arrives on the card.
+            if (d.amount <= 0) continue;
+            p.topUp = true;
+            p.cents = centsOf(d.amount);
+            out.push_back(std::move(p));
+            continue;
+        }
+        const auto rows = Spending::rowsFrom({tx});
+        if (rows.empty() || rows.front().eur <= 0) continue;
+        p.cents = centsOf(rows.front().eur);
+        p.merchant = rows.front().key;
+        p.curve = p.source == RowSourceTag::kCurve;
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+std::vector<BankRow> bankRowsOf(const std::vector<BaseTransaction> &card, std::set<std::string> &own,
+                                size_t &foreign) {
+    std::vector<BankRow> out;
+    for (const auto &tx: card) {
+        if (tx.getSource() != RowSourceTag::kBank) continue;
+        const TransactionData d = tx.getTransactionData();
+        BankRow r;
+        r.key = rowKey(tx);
+        r.day = dayOf(d.transactionDate);
+        r.cents = centsOf(d.amount);
+        r.purpose = d.description;
+        const std::string name = MappedCsv::partyValue(d.party, "name");
+        r.partner = name.empty() ? d.description : name;
+        r.iban = normalizeIban(MappedCsv::partyValue(d.party, "iban"));
+        r.mandate = MappedCsv::partyValue(d.party, "mandate");
+        r.creditor = MappedCsv::partyValue(d.party, "creditor");
+        r.partnerKey = r.iban.empty() ? Spending::merchantKey(r.partner) : r.iban;
+        const std::string account = normalizeIban(MappedCsv::partyValue(d.party, "account"));
+        if (!account.empty()) own.insert(account);
+        if (d.currencyType != "EUR") {
+            r.foreign = true;
+            ++foreign;
+        }
+        out.push_back(std::move(r));
+    }
+    std::stable_sort(out.begin(), out.end(), [](const BankRow &a, const BankRow &b) { return a.day < b.day; });
+    return out;
+}
+
+//! Not classified yet (and in EUR).
+bool open(const BankRow &r) { return !r.foreign && r.how.empty() && r.kind == Kind::Unknown; }
+
+//! A derived link may still be drawn (the user did not reject one).
+bool linkable(const BankRow &r) { return open(r) && !r.rejected; }
+
+void link(BankRow &r, Kind kind, const char *how) {
+    r.kind = kind;
+    r.how = how;
+}
+
+//! The whole pass: every bank row classified.
+struct Analysis {
+    std::vector<BankRow> bank;
+    std::vector<Other> others;
+    std::vector<CardPay> cards;
+    std::vector<SpendRow> cardSpend;
+    size_t foreign = 0;
+};
+
+void applyTaught(Analysis &a, const std::vector<Taught> &taught) {
+    std::map<std::string, Other *> otherByKey;
+    for (auto &o: a.others) otherByKey.emplace(o.key, &o);
+    std::map<std::string, const Taught *> byKey;
+    for (const auto &t: taught) byKey[t.bankKey] = &t;
+    for (auto &r: a.bank) {
+        if (r.foreign) continue;
+        const auto it = byKey.find(r.key);
+        if (it == byKey.end()) continue;
+        const Taught &t = *it->second;
+        r.taughtId = t.id;
+        if (t.rejected) {
+            r.rejected = true;
+            continue;
+        }
+        link(r, t.kind, "TAUGHT");
+        const auto o = t.otherKey.empty() ? otherByKey.end() : otherByKey.find(t.otherKey);
+        if (o != otherByKey.end()) {
+            o->second->used = true;
+            r.others.push_back(o->second);
+            r.otherCents = o->second->cents;
+            r.destination = o->second->source;
+        }
+    }
+}
+
+void linkExact(Analysis &a) {
+    for (auto &r: a.bank) {
+        if (!linkable(r)) continue;
+        Other *best = nullptr;
+        for (auto &o: a.others) {
+            if (o.used || o.cents != -r.cents) continue;
+            const long long gap = std::llabs(o.day - r.day);
+            if (gap > kMatchDays) continue;
+            if (best == nullptr || gap < std::llabs(best->day - r.day) ||
+                (gap == std::llabs(best->day - r.day) && o.order < best->order))
+                best = &o;
+        }
+        if (best == nullptr) continue;
+        best->used = true;
+        link(r, Kind::Invest, "EXACT");
+        r.others.push_back(best);
+        r.otherCents = best->cents;
+        r.destination = best->source;
+    }
+}
+
+//! The settlement guard: a bank outflow that pays a card payment, a day's
+//! Curve payments or a card top-up is the card's money - the card rows are
+//! the counted spend.
+void linkCards(Analysis &a) {
+    for (auto &r: a.bank) {
+        if (!linkable(r) || r.cents >= 0) continue;
+        const std::string text = TextUtil::lower(r.purpose + " " + r.partner);
+        const bool viaCurve = text.find("curve") != std::string::npos || text.find("crv") != std::string::npos;
+        const std::string merchant = Spending::merchantKey(r.purpose);
+        for (auto &p: a.cards) {
+            if (p.used || p.topUp || p.cents != -r.cents) continue;
+            if (r.day < p.day || r.day > p.day + kSettleDays) continue;
+            if (p.merchant != merchant && !(viaCurve && p.curve)) continue;
+            p.used = true;
+            link(r, Kind::Spend, "SETTLED");
+            r.card = &p;
+            r.otherCents = p.cents;
+            break;
+        }
+        if (!r.how.empty() || !viaCurve) continue;
+        long long sum = 0;
+        std::vector<CardPay *> batch;
+        for (auto &p: a.cards) {
+            if (p.used || !p.curve || p.day > r.day || p.day < r.day - kSettleDays) continue;
+            sum += p.cents;
+            batch.push_back(&p);
+        }
+        if (batch.empty() || sum != -r.cents) continue;
+        for (auto *p: batch) p->used = true;
+        link(r, Kind::Spend, "BATCH");
+        r.card = batch.front();
+        r.otherCents = sum;
+    }
+    for (auto &r: a.bank) {
+        if (!linkable(r) || r.cents >= 0) continue;
+        for (auto &p: a.cards) {
+            if (p.used || !p.topUp || p.cents != -r.cents || std::llabs(p.day - r.day) > kSettleDays) continue;
+            p.used = true;
+            link(r, Kind::Spend, "TOPUP");
+            r.card = &p;
+            r.otherCents = p.cents;
+            break;
+        }
+    }
+    for (auto &r: a.bank)
+        if (r.how == "SETTLED" || r.how == "BATCH" || r.how == "TOPUP") r.settled = true;
+}
+
+//! Cover: one broker's deposits / buys within the window that the outflow
+//! paid for (at most its amount, at least kMinCover of it).
+void linkCover(Analysis &a) {
+    for (auto &r: a.bank) {
+        if (!linkable(r) || r.cents >= 0) continue;
+        std::map<std::string, std::vector<Other *>> bySource;
+        for (auto &o: a.others) {
+            if (o.used || o.role == Role::Payout || std::llabs(o.day - r.day) > kMatchDays) continue;
+            bySource[o.source].push_back(&o);
+        }
+        long long bestSum = 0;
+        std::vector<Other *> best;
+        for (auto &[source, list]: bySource) {
+            std::stable_sort(list.begin(), list.end(), [&](const Other *x, const Other *y) {
+                return std::llabs(x->day - r.day) < std::llabs(y->day - r.day);
+            });
+            long long sum = 0;
+            std::vector<Other *> picked;
+            for (auto *o: list) {
+                if (sum + o->cents > -r.cents) continue;
+                sum += o->cents;
+                picked.push_back(o);
+            }
+            if (sum > bestSum) {
+                bestSum = sum;
+                best = picked;
+            }
+        }
+        if (best.empty() || static_cast<double>(bestSum) < kMinCover * static_cast<double>(-r.cents)) continue;
+        for (auto *o: best) {
+            o->used = true;
+            r.others.push_back(o);
+        }
+        link(r, Kind::Invest, "COVER");
+        r.otherCents = bestSum;
+        r.destination = best.front()->source;
+    }
+}
+
+Analysis analyze(const Input &in) {
+    Analysis a;
+    static const std::vector<BaseTransaction> kNone;
+    const auto &card = in.card ? *in.card : kNone;
+    const auto &ledger = in.ledger ? *in.ledger : kNone;
+    std::set<std::string> own;
+    for (const auto &iban: in.ownIbans) own.insert(normalizeIban(iban));
+    a.bank = bankRowsOf(card, own, a.foreign);
+    a.others = othersOf(ledger);
+    a.cards = cardPaysOf(card);
+    std::vector<BaseTransaction> cardOnly;
+    for (const auto &tx: card)
+        if (tx.getSource() != RowSourceTag::kBank) cardOnly.push_back(tx);
+    a.cardSpend = Spending::rowsFrom(cardOnly);
+
+    applyTaught(a, in.taught);
+    for (auto &r: a.bank)
+        if (open(r) && !r.iban.empty() && own.count(r.iban) > 0) r.kind = Kind::Internal;
+    linkExact(a);
+    linkCards(a);
+    // Fees and cash by their words (outflows: a refunded fee is income).
+    for (auto &r: a.bank) {
+        if (!open(r) || r.cents >= 0) continue;
+        const std::string text = TextUtil::lower(r.purpose + " " + r.partner + " ");
+        if (hasWord(text, kFeeWords)) r.kind = Kind::Fee;
+        else if (hasWord(text, kCashWords)) r.kind = Kind::Cash;
+    }
+    linkCover(a);
+    // A partner the user invests through: its other rows are investments too.
+    struct PartnerLinks {
+        std::string destination;
+        int links = 0;
+        bool sure = false;   // an exact or taught link among them
+    };
+    std::map<std::string, PartnerLinks> investPartners;
+    for (const auto &r: a.bank) {
+        if (r.kind != Kind::Invest || r.others.empty() || r.partnerKey.empty()) continue;
+        PartnerLinks &p = investPartners[r.partnerKey];
+        if (p.links++ == 0) p.destination = r.destination;
+        if (r.how != "COVER") p.sure = true;
+    }
+    for (auto &r: a.bank) {
+        if (!linkable(r)) continue;
+        const auto it = investPartners.find(r.partnerKey);
+        if (it == investPartners.end() || it->second.links < kPartnerLinks || !it->second.sure) continue;
+        link(r, Kind::Invest, "PARTNER");
+        r.destination = it->second.destination;
+    }
+    // The rest: outflows are spend; inflows income, or a refund from a
+    // partner the account paid.
+    std::set<std::string> paidPartners;
+    for (const auto &r: a.bank)
+        if (r.cents < 0 && !r.partnerKey.empty()) paidPartners.insert(r.partnerKey);
+    for (auto &r: a.bank) {
+        if (r.foreign || r.kind != Kind::Unknown) continue;
+        if (r.cents < 0) {
+            r.kind = Kind::Spend;
+        } else if (paidPartners.count(r.partnerKey) > 0) {
+            r.kind = Kind::Spend;
+            r.refund = true;
+        } else {
+            r.kind = Kind::Income;
+        }
+    }
+    for (auto &r: a.bank)
+        if (r.destination.empty()) r.destination = r.partner;
+    return a;
+}
+
+struct Month {
+    long long income = 0, spend = 0, fees = 0, cash = 0, invest = 0, internal = 0;
+};
+
+//! Per month: the bank rows by kind plus the card spend.
+std::map<int, Month> monthsOf(const Analysis &a, int &bankFirst, int &bankLast) {
+    std::map<int, Month> months;
+    bankFirst = bankLast = -1;
+    for (const auto &r: a.bank) {
+        const int m = monthIndexOfDay(r.day);
+        if (bankFirst < 0 || m < bankFirst) bankFirst = m;
+        if (m > bankLast) bankLast = m;
+        Month &x = months[m];
+        if (r.foreign) continue;
+        switch (r.kind) {
+            case Kind::Income: x.income += r.cents; break;
+            case Kind::Spend:
+                if (!r.settled) x.spend -= r.cents;
+                break;
+            case Kind::Fee: x.fees -= r.cents; break;
+            case Kind::Cash: x.cash -= r.cents; break;
+            case Kind::Invest: x.invest -= r.cents; break;
+            case Kind::Internal: x.internal -= r.cents; break;
+            case Kind::Unknown: break;
+        }
+    }
+    for (const auto &s: a.cardSpend) months[s.year * 12 + s.month - 1].spend += centsOf(s.eur);
+    return months;
+}
+
+long long saveOf(const Month &m) { return m.income - m.spend - m.fees - m.cash - m.invest; }
+
+std::vector<double> gapsOf(const std::vector<const BankRow *> &rows) {
+    std::vector<double> gaps;
+    for (size_t i = 1; i < rows.size(); ++i) gaps.push_back(static_cast<double>(rows[i]->day - rows[i - 1]->day));
+    return gaps;
+}
+
+//! A salary is at least this much a month (cents): below it a monthly
+//! credit is interest or a small refund.
+constexpr long long kMinSalaryCents = 5000;
+
+//! A partner paying at a monthly rhythm: 3+ payments, a median gap of 25-35 days.
+bool monthly(const std::vector<const BankRow *> &rows) {
+    if (rows.size() < 3) return false;
+    const double g = median(gapsOf(rows));
+    return g >= 25 && g <= 35;
+}
+
+//! Any steady rhythm: 3+ payments, a median gap of 5-120 days, no gap over 3x it.
+bool steady(const std::vector<const BankRow *> &rows) {
+    if (rows.size() < 3) return false;
+    const auto gaps = gapsOf(rows);
+    const double g = median(gaps);
+    if (g < 5 || g > 120) return false;
+    return std::all_of(gaps.begin(), gaps.end(), [g](double x) { return x <= 3 * g; });
+}
+
+Measured measuredOf(const Analysis &a) {
+    Measured m;
+    int first, last;
+    const auto months = monthsOf(a, first, last);
+    if (first < 0) return m;
+    // The last month counts when the data reaches (nearly) its end.
+    long long lastDay = 0;
+    for (const auto &r: a.bank) lastDay = std::max(lastDay, r.day);
+    int y, mo, d;
+    DateUtil::civilFromEpochDay(lastDay, y, mo, d);
+    const int end = d >= DateUtil::daysInMonth(y, mo) - 3 ? last : last - 1;
+    m.months = end - first + 1;
+    if (m.months < 12) return m;
+    long long expenses = 0, saved = 0;
+    for (int i = end - 11; i <= end; ++i) {
+        const auto it = months.find(i);
+        if (it == months.end()) continue;
+        const Month &x = it->second;
+        expenses += x.spend + x.fees + x.cash;
+        saved += x.income - x.spend - x.fees - x.cash;
+    }
+    m.valid = true;
+    m.months = 12;
+    m.expensesMonthly = static_cast<double>(expenses) / 100.0 / 12.0;
+    m.savingsMonthly = static_cast<double>(saved) / 100.0 / 12.0;
+    return m;
+}
+
+//! A text field: ';;'-escaped, "-" when empty (an empty field next to the
+//! escape would read as a literal ';').
+std::string esc(const std::string &s) { return s.empty() ? std::string("-") : SheetSerde::escapeField(s); }
+
+void monthLines(const Analysis &a, std::vector<std::string> &out) {
+    int bankFirst, bankLast;
+    const auto months = monthsOf(a, bankFirst, bankLast);
+    if (months.empty()) return;
+    for (int i = months.begin()->first; i <= months.rbegin()->first; ++i) {
+        const auto it = months.find(i);
+        const Month m = it == months.end() ? Month() : it->second;
+        const bool bank = bankFirst >= 0 && i >= bankFirst && i <= bankLast;
+        out.push_back("FM;" + monthText(i) + ";" + money(m.income) + ";" + money(m.spend) + ";" + money(m.fees) + ";" +
+                      money(m.cash) + ";" + money(m.invest) + ";" + money(m.internal) + ";" + money(saveOf(m)) + ";" +
+                      (bank ? "1" : "0"));
+    }
+}
+
+void destinationLines(const Analysis &a, std::vector<std::string> &out) {
+    struct Dest {
+        long long cents = 0;
+        size_t rows = 0;
+        long long first = 0, last = 0;
+    };
+    for (Kind kind: {Kind::Invest, Kind::Internal, Kind::Income}) {
+        std::map<std::string, Dest> dests;
+        for (const auto &r: a.bank) {
+            if (r.foreign || r.kind != kind) continue;
+            Dest &d = dests[r.destination];
+            d.cents += kind == Kind::Income ? r.cents : -r.cents;
+            if (d.rows == 0 || r.day < d.first) d.first = r.day;
+            if (d.rows == 0 || r.day > d.last) d.last = r.day;
+            ++d.rows;
+        }
+        std::vector<std::pair<std::string, Dest>> sorted(dests.begin(), dests.end());
+        std::stable_sort(sorted.begin(), sorted.end(),
+                         [](const auto &x, const auto &y) { return x.second.cents > y.second.cents; });
+        for (const auto &[name, d]: sorted) {
+            out.push_back(std::string("FD;") + kindToken(kind) + ";" + esc(name) + ";" + money(d.cents) + ";" +
+                          std::to_string(d.rows) + ";" + DateUtil::isoDay(d.first) + ";" + DateUtil::isoDay(d.last));
+        }
+    }
+}
+
+void linkLines(const Analysis &a, std::vector<std::string> &out) {
+    for (const auto &r: a.bank) {
+        if (r.how.empty() && r.taughtId.empty()) continue;
+        std::string otherKey = "-", otherDay = "-", otherSource = "-";
+        if (!r.others.empty()) {
+            otherKey = esc(r.others.front()->key);
+            otherDay = DateUtil::isoDay(r.others.front()->day);
+            otherSource = esc(r.others.front()->source);
+        } else if (r.card != nullptr) {
+            otherKey = esc(r.card->key);
+            otherDay = DateUtil::isoDay(r.card->day);
+            otherSource = esc(r.card->source);
+        } else if (r.how == "PARTNER") {
+            otherSource = esc(r.destination);
+        }
+        out.push_back("FK;" + esc(r.key) + ";" + kindToken(r.kind) + ";" + (r.taughtId.empty() ? r.how : "TAUGHT") +
+                      ";" + DateUtil::isoDay(r.day) + ";" + money(r.cents) + ";" + esc(r.partner) + ";" + otherKey +
+                      ";" + otherDay + ";" + money(r.otherCents) + ";" + otherSource + ";" +
+                      (r.taughtId.empty() ? "-" : r.taughtId));
+    }
+}
+
+void unmatchedLines(const Analysis &a, const std::map<std::string, std::vector<const BankRow *>> &outByPartner,
+                    std::vector<std::string> &out) {
+    std::vector<const BankRow *> plain;
+    for (const auto &r: a.bank)
+        if (r.kind == Kind::Spend && r.how.empty() && r.taughtId.empty() && !r.refund && r.cents < 0)
+            plain.push_back(&r);
+    std::stable_sort(plain.begin(), plain.end(), [](const BankRow *x, const BankRow *y) { return x->cents < y->cents; });
+    if (plain.size() > kMaxUnmatched) plain.resize(kMaxUnmatched);
+    for (const auto *r: plain) {
+        const auto it = outByPartner.find(r->partnerKey);
+        const bool recurring = it != outByPartner.end() && steady(it->second);
+        out.push_back("FU;" + esc(r->key) + ";" + DateUtil::isoDay(r->day) + ";" + money(r->cents) + ";" +
+                      esc(r->partner) + ";" + esc(r->purpose) + ";" + (recurring ? "1" : "0"));
+    }
+}
+
+void mandateLines(const Analysis &a, std::vector<std::string> &out) {
+    std::map<std::pair<std::string, std::string>, std::vector<const BankRow *>> mandates;
+    for (const auto &r: a.bank)
+        if (!r.foreign && r.cents < 0 && !r.mandate.empty()) mandates[{r.creditor, r.mandate}].push_back(&r);
+    std::vector<std::pair<long long, std::string>> subs;
+    for (const auto &[id, rows]: mandates) {
+        const BankRow *last = rows.back();
+        const long long lastCents = -last->cents;
+        const long long prevCents = rows.size() > 1 ? -rows[rows.size() - 2]->cents : lastCents;
+        const bool raised = static_cast<double>(lastCents) > 1.01 * static_cast<double>(prevCents) &&
+                            lastCents - prevCents > 50;
+        subs.emplace_back(last->day, "FA;" + esc(id.first) + ";" + esc(id.second) + ";" + esc(last->partner) + ";" +
+                                     std::to_string(rows.size()) + ";" + money(lastCents) + ";" + money(prevCents) +
+                                     ";" + DateUtil::isoDay(rows.front()->day) + ";" + DateUtil::isoDay(last->day) +
+                                     ";" + (raised ? "1" : "0"));
+    }
+    std::stable_sort(subs.begin(), subs.end(), [](const auto &x, const auto &y) { return x.first > y.first; });
+    for (auto &s: subs) out.push_back(std::move(s.second));
+}
+
+void salaryLines(const std::map<std::string, std::vector<const BankRow *>> &inByPartner,
+                 std::vector<std::string> &out) {
+    std::vector<std::string> jumps;
+    for (const auto &[partnerKey, rows]: inByPartner) {
+        std::vector<const BankRow *> income;
+        for (const auto *r: rows)
+            if (r->kind == Kind::Income) income.push_back(r);
+        if (!monthly(income)) continue;
+        std::vector<double> amounts;
+        for (const auto *r: income) amounts.push_back(static_cast<double>(r->cents));
+        if (median(amounts) < kMinSalaryCents) continue;
+        const BankRow *last = income.back();
+        long long last12m = 0;
+        for (const auto *r: income)
+            if (r->day > last->day - 365) last12m += r->cents;
+        std::vector<double> recent;
+        for (size_t i = income.size() >= 3 ? income.size() - 3 : 0; i < income.size(); ++i)
+            recent.push_back(static_cast<double>(income[i]->cents));
+        out.push_back("FP;" + esc(partnerKey) + ";" + esc(last->partner) + ";" + std::to_string(income.size()) + ";" +
+                      money(last12m) + ";" + money(std::llround(median(recent))) + ";" + DateUtil::isoDay(last->day));
+        // A level change of 5 % or more that the next payment keeps.
+        for (size_t i = 1; i + 1 < income.size(); ++i) {
+            const double before = static_cast<double>(income[i - 1]->cents);
+            const double now = static_cast<double>(income[i]->cents);
+            const double next = static_cast<double>(income[i + 1]->cents);
+            if (before <= 0 || std::fabs(now - before) < 0.05 * before - 1e-9) continue;
+            if (std::fabs(next - now) >= 0.05 * now) continue;
+            jumps.push_back("FJ;" + esc(partnerKey) + ";" + DateUtil::isoDay(income[i]->day) + ";" +
+                            money(income[i - 1]->cents) + ";" + money(income[i]->cents));
+        }
+    }
+    for (auto &j: jumps) out.push_back(std::move(j));
+}
+
+void feeLines(const Analysis &a, std::vector<std::string> &out) {
+    std::map<int, std::pair<long long, size_t>> fees;
+    for (const auto &r: a.bank) {
+        if (r.foreign || r.kind != Kind::Fee) continue;
+        auto &f = fees[monthIndexOfDay(r.day) / 12];
+        f.first -= r.cents;
+        ++f.second;
+    }
+    for (const auto &[year, f]: fees)
+        out.push_back("FE;" + std::to_string(year) + ";" + money(f.first) + ";" + std::to_string(f.second));
+}
+
+void freshnessLines(const Input &input, std::vector<std::string> &out) {
+    std::map<std::string, std::pair<long long, size_t>> fresh;
+    auto note = [&fresh](const BaseTransaction &tx, bool card) {
+        auto &f = fresh[tagOf(tx, card)];
+        f.first = std::max(f.first, dayOf(tx.getTransactionData().transactionDate));
+        ++f.second;
+    };
+    if (input.card)
+        for (const auto &tx: *input.card) note(tx, true);
+    if (input.ledger)
+        for (const auto &tx: *input.ledger) note(tx, false);
+    for (const auto &[source, f]: fresh)
+        out.push_back("FF;" + esc(source) + ";" + DateUtil::isoDay(f.first) + ";" + std::to_string(f.second));
+}
+
+} // namespace
+
+const char *kindToken(Kind k) {
+    switch (k) {
+        case Kind::Invest: return "INVEST";
+        case Kind::Internal: return "INTERNAL";
+        case Kind::Spend: return "SPEND";
+        case Kind::Income: return "INCOME";
+        case Kind::Fee: return "FEE";
+        case Kind::Cash: return "CASH";
+        case Kind::Unknown: return "UNKNOWN";
+    }
+    return "UNKNOWN";
+}
+
+bool kindFromToken(const std::string &token, Kind &out) {
+    for (Kind k: {Kind::Invest, Kind::Internal, Kind::Spend, Kind::Income, Kind::Fee, Kind::Cash}) {
+        if (token == kindToken(k)) {
+            out = k;
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string rowKey(const BaseTransaction &tx) {
+    const TransactionData d = tx.getTransactionData();
+    std::string hash = d.transactionHash;
+    if (RowHash::isMappedDomestic(hash))
+        hash = RowHash::kMapped + hash.substr(std::string(RowHash::kMappedDomestic).size());
+    std::string key = hash + "|" + DateUtil::isoDay(dayOf(d.transactionDate)) + "|" + std::to_string(centsOf(d.amount));
+    if (!RowHash::isMapped(hash)) key += "|" + d.description;
+    return key;
+}
+
+std::vector<std::string> lines(const Input &input) {
+    const Analysis a = analyze(input);
+    std::vector<std::string> out;
+    monthLines(a, out);
+    destinationLines(a, out);
+    linkLines(a, out);
+    std::map<std::string, std::vector<const BankRow *>> outByPartner, inByPartner;
+    for (const auto &r: a.bank) {
+        if (r.foreign || r.partnerKey.empty()) continue;
+        (r.cents < 0 ? outByPartner : inByPartner)[r.partnerKey].push_back(&r);
+    }
+    unmatchedLines(a, outByPartner, out);
+    mandateLines(a, out);
+    salaryLines(inByPartner, out);
+    feeLines(a, out);
+    freshnessLines(input, out);
+    const Measured m = measuredOf(a);
+    if (m.valid) {
+        out.push_back("FR;" + SheetSerde::formatCents(m.expensesMonthly) + ";" +
+                      SheetSerde::formatCents(m.savingsMonthly) + ";" + std::to_string(m.months));
+    }
+    if (a.foreign > 0) out.push_back("FW;FOREIGN;" + std::to_string(a.foreign));
+    if (a.bank.empty()) out.emplace_back("FW;NOBANK");
+    return out;
+}
+
+std::vector<std::string> candidates(const Input &input, const std::string &bankKey) {
+    const Analysis a = analyze(input);
+    const auto row = std::find_if(a.bank.begin(), a.bank.end(), [&](const BankRow &r) { return r.key == bankKey; });
+    if (row == a.bank.end()) return {};
+    std::vector<const Other *> near;
+    for (const auto &o: a.others)
+        if (std::llabs(o.day - row->day) <= kCandidateDays) near.push_back(&o);
+    std::stable_sort(near.begin(), near.end(), [&](const Other *x, const Other *y) {
+        const long long dx = std::llabs(x->cents + row->cents), dy = std::llabs(y->cents + row->cents);
+        if (dx != dy) return dx < dy;
+        return std::llabs(x->day - row->day) < std::llabs(y->day - row->day);
+    });
+    if (near.size() > kMaxCandidates) near.resize(kMaxCandidates);
+    std::vector<std::string> out;
+    for (const auto *o: near) {
+        out.push_back("FO;" + esc(o->key) + ";" + DateUtil::isoDay(o->day) + ";" + money(o->cents) + ";" +
+                      esc(o->source) + ";" + esc(o->text));
+    }
+    return out;
+}
+
+Measured measured(const Input &input) { return measuredOf(analyze(input)); }
+
+} // namespace Flow

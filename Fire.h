@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "FlowAnalysis.h"
 #include "Spending.h"
 
 //! The user's FIRE inputs. A negative override = unset (the automatic
@@ -65,8 +66,8 @@ std::string lineOf(const FireSettings &s);
 //!  [today] = the projection start.
 //! Lines:
 //!   the settings line (lineOf)
-//!   "FN;<investable>;<expensesYear|->;<AUTO|MANUAL|NONE>;<expenseMonths>;
-//!    <fireNumber|->;<progress|->;<savingsMonth|->;<AUTO|MANUAL|NONE>;
+//!   "FN;<investable>;<expensesYear|->;<AUTO|MEASURED|MANUAL|NONE>;<expenseMonths>;
+//!    <fireNumber|->;<progress|->;<savingsMonth|->;<AUTO|MEASURED|MANUAL|NONE>;
 //!    <months|->;<fireMonth YYYY-MM|->"
 //!       expenses AUTO = the net spend of the 12 months up to the latest month
 //!       with a row, annualized when fewer months have data (at least 3 -
@@ -107,6 +108,13 @@ std::string lineOf(const FireSettings &s);
 std::vector<std::string> compute(const FireSettings &settings, double investableEur,
                                  const std::vector<SpendRow> &rows, const std::string &series,
                                  const std::tm &today);
+
+//! compute with the measured cash flows: when [measured] is valid (12 bank
+//! months) its expenses and saving replace the automatic ones (MEASURED,
+//! 12 expense months); an override still wins.
+std::vector<std::string> compute(const FireSettings &settings, double investableEur,
+                                 const std::vector<SpendRow> &rows, const std::string &series,
+                                 const std::tm &today, const Flow::Measured &measured);
 
 } // namespace Fire
 

@@ -203,6 +203,21 @@ bool BalanceSheet::setLine(const std::string &line) {
     if (kind == "BK") {
         return upsertLine(line, bankBalances_, &parseBankBalanceLine, "setLine rejected a bank balance line");
     }
+    if (kind == "FL") {
+        std::string id;
+        FlowMark m;
+        if (!parseFlowMarkLine(line, id, m)) {
+            FileLog::w("BalanceSheet", "setLine rejected a cash-flow ruling line");
+            return false;
+        }
+        // One ruling per bank row: a new one replaces the old whatever its id.
+        flowMarks_.erase(std::remove_if(flowMarks_.begin(), flowMarks_.end(),
+                                        [&](const FlowMark &x) { return x.id != id && x.bankKey == m.bankKey; }),
+                         flowMarks_.end());
+        upsertById(flowMarks_, id, std::move(m));
+        return true;
+    }
+    if (kind == "OA") return upsertLine(line, ownAccounts_, &parseOwnAccountLine, "setLine rejected an own account line");
     if (kind == "QW") return upsertLine(line, foreignTax_, &parseForeignTaxLine, "setLine rejected a foreign tax line");
     if (kind == "TO") return upsertLine(line, taxOptions_, &parseTaxOptionLine, "setLine rejected a tax option line");
     if (kind == "DD") {
@@ -288,6 +303,24 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const BankBalance &x) { return x.id == bid; });
         if (it == bankBalances_.end()) return false;
         bankBalances_.erase(it);
+        return true;
+    }
+    // No single-char kind starts with 'O'.
+    if (kindId.size() > 2 && kindId.compare(0, 2, "OA") == 0) {
+        const std::string oid = kindId.substr(2);
+        auto it = std::find_if(ownAccounts_.begin(), ownAccounts_.end(),
+                               [&](const OwnAccount &x) { return x.id == oid; });
+        if (it == ownAccounts_.end()) return false;
+        ownAccounts_.erase(it);
+        return true;
+    }
+    // "FL" (no single-char kind starts with 'F').
+    if (kindId.size() > 2 && kindId.compare(0, 2, "FL") == 0) {
+        const std::string fid = kindId.substr(2);
+        auto it = std::find_if(flowMarks_.begin(), flowMarks_.end(),
+                               [&](const FlowMark &x) { return x.id == fid; });
+        if (it == flowMarks_.end()) return false;
+        flowMarks_.erase(it);
         return true;
     }
     if (kindId.size() > 2 && kindId.compare(0, 2, "TP") == 0) {
@@ -434,6 +467,10 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &t: taxPrices_) lines.push_back(taxPriceLine(t));
     } else if (kind == "BK") {
         for (const auto &b: bankBalances_) lines.push_back(bankBalanceLine(b));
+    } else if (kind == "FL") {
+        for (const auto &m: flowMarks_) lines.push_back(flowMarkLine(m));
+    } else if (kind == "OA") {
+        for (const auto &o: ownAccounts_) lines.push_back(ownAccountLine(o));
     } else if (kind == "GI") {
         for (const auto &r: receivedMarks_) lines.push_back(receivedLine(r));
     } else if (kind == "TO") {
@@ -507,6 +544,14 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
     for (const auto &b: bankBalances_) {
         if (!text.empty()) text += '\n';
         text += bankBalanceLine(b);
+    }
+    for (const auto &m: flowMarks_) {
+        if (!text.empty()) text += '\n';
+        text += flowMarkLine(m);
+    }
+    for (const auto &o: ownAccounts_) {
+        if (!text.empty()) text += '\n';
+        text += ownAccountLine(o);
     }
     for (const auto &r: receivedMarks_) {
         if (!text.empty()) text += '\n';
@@ -617,6 +662,8 @@ bool BalanceSheet::loadLine(const std::string &line) {
     if (kind == "GI") return appendLine(line, receivedMarks_, &parseReceivedLine);
     if (kind == "TP") return appendLine(line, taxPrices_, &parseTaxPriceLine);
     if (kind == "BK") return appendLine(line, bankBalances_, &parseBankBalanceLine);
+    if (kind == "FL") return appendLine(line, flowMarks_, &parseFlowMarkLine);
+    if (kind == "OA") return appendLine(line, ownAccounts_, &parseOwnAccountLine);
     if (kind == "TO") return appendLine(line, taxOptions_, &parseTaxOptionLine);
     if (kind == "MP") {
         MappedCsv::Profile profile;

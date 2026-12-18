@@ -7,6 +7,7 @@
 #include <cctype>
 #include <functional>
 
+#include "FlowAnalysis.h"
 #include "Util/Ids.h"
 
 // ----------------------------------------------------------------------------
@@ -416,6 +417,55 @@ bool BalanceSheet::parseBankBalanceLine(const std::string &line, std::string &ou
 std::string BalanceSheet::bankBalanceLine(const BankBalance &b) {
     return "BK;" + b.id + ";" + SheetSerde::escapeField(b.account) + ";" + b.day + ";" +
            SheetSerde::formatDecimalSigned(b.eur);
+}
+
+bool BalanceSheet::parseFlowMarkLine(const std::string &line, std::string &outId, FlowMark &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 5 || f[0] != "FL") return false;
+    outId = f[1];
+    if (!IdUtil::isValidId(outId)) return false;
+    if (!validLabel(f[2]) || !validLabel(f[3])) return false;
+    Flow::Kind kind;
+    const bool rejected = f[4] == "NONE";
+    if (!rejected && !Flow::kindFromToken(f[4], kind)) return false;
+    if (rejected && f[3] != "-") return false;
+    out = FlowMark();
+    out.id = outId;
+    out.bankKey = f[2];
+    out.otherKey = f[3] == "-" ? "" : f[3];
+    out.kind = f[4];
+    return true;
+}
+
+std::string BalanceSheet::flowMarkLine(const FlowMark &m) {
+    return "FL;" + m.id + ";" + SheetSerde::escapeField(m.bankKey) + ";" +
+           (m.otherKey.empty() ? std::string("-") : SheetSerde::escapeField(m.otherKey)) + ";" + m.kind;
+}
+
+bool BalanceSheet::parseOwnAccountLine(const std::string &line, std::string &outId, OwnAccount &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "OA") return false;
+    outId = f[1];
+    if (!IdUtil::isValidId(outId)) return false;
+    std::string iban;
+    for (char c: f[2]) {
+        if (c == ' ') continue;
+        if (!std::isalnum(static_cast<unsigned char>(c))) return false;
+        iban += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    if (iban.size() < 15 || iban.size() > 34 || !std::isalpha(static_cast<unsigned char>(iban[0])) ||
+        !std::isalpha(static_cast<unsigned char>(iban[1])))
+        return false;
+    if (f[3] != "-" && !validLabel(f[3])) return false;
+    out = OwnAccount();
+    out.id = outId;
+    out.iban = iban;
+    out.label = f[3] == "-" ? "" : f[3];
+    return true;
+}
+
+std::string BalanceSheet::ownAccountLine(const OwnAccount &a) {
+    return "OA;" + a.id + ";" + a.iban + ";" + (a.label.empty() ? std::string("-") : SheetSerde::escapeField(a.label));
 }
 
 bool BalanceSheet::parseReceivedLine(const std::string &line, std::string &outId, ReceivedMark &out) {

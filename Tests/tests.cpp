@@ -126,6 +126,7 @@ void testMappedCsv();
 void testE1kv();
 void testIncome();
 void testLookThrough();
+void testFlows();
 
 int main() {
     FileLog::init("tests.log", true, FileLog::kError);   // quiet: only errors go to file
@@ -242,6 +243,7 @@ int main() {
     testE1kv();
     testIncome();
     testLookThrough();
+    testFlows();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

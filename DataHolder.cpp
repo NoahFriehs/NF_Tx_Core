@@ -10,6 +10,7 @@
 #include "Bank.h"
 #include "ExportCsv.h"
 #include "Fire.h"
+#include "FlowAnalysis.h"
 #include "Tax.h"
 #include "E1kv.h"
 #include "Income.h"
@@ -298,6 +299,26 @@ std::vector<Bank::Anchor> DataHolder::bankAnchorsLocked() const {
     return out;
 }
 
+Flow::Input DataHolder::flowInputLocked(const std::string &ownIbans) const {
+    Flow::Input in;
+    in.card = &transactionManager->getCardTransactions();
+    in.ledger = &transactionManager->getTransactions();
+    for (const auto &m: sheet_.getFlowMarks()) {
+        Flow::Taught t;
+        t.id = m.id;
+        t.bankKey = m.bankKey;
+        t.otherKey = m.otherKey;
+        t.rejected = m.kind == "NONE";
+        if (!t.rejected) Flow::kindFromToken(m.kind, t.kind);
+        in.taught.push_back(std::move(t));
+    }
+    for (const auto &a: sheet_.getOwnAccounts()) in.ownIbans.insert(a.iban);
+    for (const auto &iban: TextUtil::splitRaw(ownIbans, '|'))
+        if (!iban.empty()) in.ownIbans.insert(iban);
+    in.today = DateUtil::epochDay(SheetSerde::todayWallClock());
+    return in;
+}
+
 double DataHolder::trackedAssetsLocked() {
     return transactionManager->getTotalValueOfAssetsIncludingBuffer() +
            Bank::total(Bank::accounts(transactionManager->getCardTransactions(), bankAnchorsLocked()));
@@ -417,7 +438,14 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         const std::tm today = SheetSerde::todayWallClock();
         return Fire::compute(sheet_.fireSettings(),
                              sheet_.investableNetWorth(trackedAssetsLocked(), today),
-                             rows, arg, today);
+                             rows, arg, today, Flow::measured(flowInputLocked("")));
+    }
+    // "FLOWS[;<iban|iban>]": the cash flows (the IBANs join the own accounts);
+    // "FLOWCAND;<bankKey>": the rows that bank row may link to.
+    if (head == "FLOWS") return Flow::lines(flowInputLocked(arg));
+    if (head == "FLOWCAND") {
+        const auto key = SheetSerde::splitLine(arg);
+        return key.empty() ? std::vector<std::string>{} : Flow::candidates(flowInputLocked(""), key.front());
     }
     if (head == "MERGES") {
         // The group's shown name: the display text of any of its rows (a

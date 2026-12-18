@@ -166,6 +166,25 @@ struct BankBalance {
     double eur = 0;       // signed: an overdrawn account is negative
 };
 
+//! One of the user's own accounts at another bank (kind "OA"): a transfer
+//! to or from its IBAN is internal in the cash flows.
+struct OwnAccount {
+    std::string id;
+    std::string iban;    // upper case, no spaces
+    std::string label;   // may be empty
+};
+
+//! The user's ruling on one bank row's cash flow (kind "FL", see
+//! FlowAnalysis.h): [kind] a Flow::Kind token or "NONE" (the derived link
+//! rejected); [otherKey] the linked row's key, empty for a re-tag. One per
+//! bank row (keyed by its row key, which survives a re-import).
+struct FlowMark {
+    std::string id;
+    std::string bankKey;
+    std::string otherKey;
+    std::string kind;
+};
+
 //! The user's mark on an incoming transfer someone else sent (kind "GI"):
 //! a gift (the donor's cost and day carry over) or a payment (income at the
 //! arrival value). The row is found by coin + minute + amount, which survive

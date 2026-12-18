@@ -399,11 +399,26 @@ std::string lineOf(const FireSettings &s) {
 std::vector<std::string> compute(const FireSettings &settings, double investableEur,
                                  const std::vector<SpendRow> &rows, const std::string &series,
                                  const std::tm &today) {
+    return compute(settings, investableEur, rows, series, today, Flow::Measured());
+}
+
+std::vector<std::string> compute(const FireSettings &settings, double investableEur,
+                                 const std::vector<SpendRow> &rows, const std::string &series,
+                                 const std::tm &today, const Flow::Measured &measured) {
     std::vector<std::string> out{lineOf(settings)};
-    const Expenses expenses = expensesOf(settings, rows);
+    Expenses expenses = expensesOf(settings, rows);
+    if (measured.valid && settings.expensesMonthly < 0.0 && measured.expensesMonthly > 0.0) {
+        expenses.year = measured.expensesMonthly * 12.0;
+        expenses.source = "MEASURED";
+        expenses.months = measured.months;
+    }
     const double fireNumber = expenses.year > 0.0 ? expenses.year / (settings.swrPct / 100.0) : -1.0;
     const auto points = parseSeries(series);
-    const auto [savingsMonth, savingsSource] = savingsOf(settings, points);
+    auto [savingsMonth, savingsSource] = savingsOf(settings, points);
+    if (measured.valid && settings.savingsMonthly < 0.0) {
+        savingsMonth = measured.savingsMonthly;
+        savingsSource = "MEASURED";
+    }
 
     // Monthly compounding plus the saving, in today's euros.
     const double r = (1.0 + settings.returnPct / 100.0) / (1.0 + settings.inflationPct / 100.0) - 1.0;

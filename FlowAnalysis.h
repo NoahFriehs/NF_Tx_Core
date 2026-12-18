@@ -1,0 +1,113 @@
+// Cash flows: where every euro of the bank account comes from and where it
+// goes. Each bank row (RowSourceTag::kBank) is classified - INTERNAL (to or
+// from one of the user's own accounts), INVEST (linked to a deposit or buy at
+// a broker / exchange, or a payout from one), FEE, CASH, SPEND, INCOME - and
+// the card rows join as spend. A bank row that settles a card payment (or
+// tops up a card) is linked to it and left out of the spend: the card row is
+// the counted one. The links are derived on every query; the user's taught
+// links (sheet kind "FL") overlay them. Pure: no TransactionManager access.
+
+#ifndef NF_TX_CORE_FLOWANALYSIS_H
+#define NF_TX_CORE_FLOWANALYSIS_H
+
+#include <set>
+#include <string>
+#include <vector>
+
+#include "Transaction/BaseTransaction.h"
+
+namespace Flow {
+
+enum class Kind { Invest, Internal, Spend, Income, Fee, Cash, Unknown };
+
+//! The serde token of [k] ("INVEST", "INTERNAL", ...).
+const char *kindToken(Kind k);
+
+//! Parse a kind token (case-sensitive). false = unknown token.
+bool kindFromToken(const std::string &token, Kind &out);
+
+//! A user's ruling on one bank row (sheet kind "FL"): a link to [otherKey]
+//! (a downstream row) with [kind], a re-tag ([otherKey] empty), or a
+//! rejection of the derived link ([rejected]: the row is classified as if
+//! no link had been found).
+struct Taught {
+    std::string id;
+    std::string bankKey;
+    std::string otherKey;
+    Kind kind = Kind::Unknown;
+    bool rejected = false;
+};
+
+//! The key a link names a row by: its hash (a domestic mapped row as a
+//! mapped one), its day and its amount in cents; a row whose hash is no
+//! mapped row's own id (a Curve card's hash is the card, a CDC row has none)
+//! adds its description. Survives a re-import: none of these change.
+std::string rowKey(const BaseTransaction &tx);
+
+//! The figures the FIRE tracker takes from measured flows: the monthly
+//! averages of the last 12 months the bank data covers.
+struct Measured {
+    bool valid = false;
+    double expensesMonthly = 0;   // spend + fees + cash
+    double savingsMonthly = 0;    // income - expenses
+    int months = 0;               // bank months available
+};
+
+struct Input {
+    const std::vector<BaseTransaction> *card = nullptr;     // the card ledger (bank rows included)
+    const std::vector<BaseTransaction> *ledger = nullptr;   // the exchange / broker rows
+    std::vector<Taught> taught;
+    //! The user's other own IBANs (the imported own IBAN column adds itself).
+    std::set<std::string> ownIbans;
+    long long today = 0;   // days since 1970-01-01
+};
+
+//! The FLOWS query lines (amounts EUR, cent-rounded; texts ';;'-escaped, an
+//! empty text "-"):
+//!   "FM;<YYYY-MM>;<income>;<spend>;<fees>;<cash>;<invest>;<internal>;<save>;<bank 0|1>"
+//!       every month from the first to the last with a bank or card row;
+//!       spend = card spend + bank spend (settled rows out, refunds net),
+//!       invest = linked outflows less payouts, internal = to own accounts
+//!       less from them, save = income - spend - fees - cash - invest (not
+//!       clamped; internal is part of it); bank = the month lies inside the
+//!       bank data's span (else income and save are unknown, not 0)
+//!   "FD;<INVEST|INTERNAL|INCOME>;<destination>;<eur>;<rows>;<firstDay>;<lastDay>"
+//!       per destination, the largest first: a broker's source tag
+//!       ("tr", "kraken", "mapped:<profile>" ...), else the partner
+//!   "FK;<bankKey>;<kind>;<how>;<day>;<eur>;<text>;<otherKey|->;<otherDay|->;
+//!    <otherEur>;<otherSource|->;<taughtId|->"
+//!       a bank row with a link or a ruling; how = EXACT, COVER (98 % or
+//!       more of the amount), PARTNER (2+ of the partner's other rows are
+//!       linked, one exact or taught), SETTLED (a card payment),
+//!       BATCH (a day's card payments), TOPUP (a card top-up), TAUGHT
+//!   "FU;<bankKey>;<day>;<eur>;<partner>;<purpose>;<recurring 0|1>"
+//!       the outflows classified as plain spend (no link, no rule), the
+//!       largest first, at most 200 - the rows a user may want to teach
+//!   "FA;<creditor>;<mandate>;<partner>;<payments>;<lastEur>;<prevEur>;
+//!    <firstDay>;<lastDay>;<raised 0|1>"
+//!       a direct-debit mandate (the subscription key), the newest first;
+//!       raised = the last payment is over 1 % (and 0.50 EUR) above the one before
+//!   "FP;<partnerKey>;<partner>;<payments>;<last12m>;<typical>;<lastDay>"
+//!       a salary: an inbound partner paying at a monthly rhythm (3+
+//!       payments, a median of 50 EUR or more)
+//!   "FJ;<partnerKey>;<day>;<before>;<after>" a salary's level changed by
+//!       5 % or more and kept it for the next payment too
+//!   "FE;<year>;<fees>;<rows>" the bank fees per year
+//!   "FF;<source>;<lastDay>;<rows>" per row source: its newest row
+//!   "FR;<expensesMonthly>;<savingsMonthly>;<months>" the measured FIRE
+//!       figures, only with 12 or more bank months
+//!   "FW;FOREIGN;<n>" bank rows in another currency (left out);
+//!   "FW;NOBANK" no bank rows at all
+std::vector<std::string> lines(const Input &input);
+
+//! The rows a user may link [bankKey] to: deposits, buys and payouts within
+//! 14 days, the closest amount first, at most 20:
+//! "FO;<otherKey>;<day>;<eur>;<source>;<text>".
+std::vector<std::string> candidates(const Input &input, const std::string &bankKey);
+
+//! The measured FIRE figures of [input] (valid with 12+ bank months).
+Measured measured(const Input &input);
+
+} // namespace Flow
+
+#endif //NF_TX_CORE_FLOWANALYSIS_H

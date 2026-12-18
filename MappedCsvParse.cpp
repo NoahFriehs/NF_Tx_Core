@@ -439,6 +439,12 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
             if (!row.party.empty()) row.party += '|';
             row.party += std::string(key) + "=" + encode(value);
         }
+        // A bank row's text is its purpose when it has one: the partner's
+        // name rides along for the cash-flow destinations.
+        if (profile.target == Target::Bank && !row.name.empty()) {
+            if (!row.party.empty()) row.party += '|';
+            row.party += "name=" + encode(row.name);
+        }
         if (profile.target == Target::Crypto) {
             row.asset = codeOf(cell("asset"));
         } else if (profile.target == Target::Securities) {

@@ -26,6 +26,7 @@ hold) is exempt by design.
 """
 import argparse
 import csv
+import datetime
 import hashlib
 import io
 import re
@@ -285,12 +286,86 @@ def to_text(header: list[str], rows: list[list[str]]) -> str:
     return buffer.getvalue()
 
 
+TR_HEADER = ["datetime", "date", "account_type", "category", "type", "asset_class", "name", "symbol",
+             "shares", "price", "amount", "fee", "tax", "currency", "original_amount",
+             "original_currency", "fx_rate", "description", "transaction_id", "counterparty_name",
+             "counterparty_iban", "payment_reference", "mcc_code"]
+LINKED_ROWS = 25          # outflows of the chosen partner that get a broker row
+LINKED_COVER_EVERY = 5    # every fifth arrives 2 % short (a cover link)
+
+
+def parse_amount(cell: str) -> int:
+    """'-1.234,56' -> -123456 (cents)."""
+    text = cell.replace(".", "").replace(",", ".")
+    return round(float(text) * 100)
+
+
+def linked_broker(twin_path: str, out_path: str) -> None:
+    """A synthetic Trade Republic export whose deposits mirror the twin's
+    outflows to one partner: the partner IBAN with the most outflows (ties:
+    the smallest IBAN), its first LINKED_ROWS outflows each arriving two
+    days later - exact, except every LINKED_COVER_EVERY-th 2 % short.
+    Derived from the COMMITTED twin only: no real value can reach it."""
+    with open(twin_path, encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle, delimiter=";", quotechar='"'))
+    header, body = rows[0], rows[1:]
+    col = {norm(cell): i for i, cell in enumerate(header)}
+    iban_i, amount_i, date_i = col["partner iban"], col["betrag"], col["buchungsdatum"]
+    counts: dict[str, int] = {}
+    for cells in body:
+        if cells[iban_i] and parse_amount(cells[amount_i]) < 0:
+            counts[cells[iban_i]] = counts.get(cells[iban_i], 0) + 1
+    if not counts:
+        raise SystemExit("twin has no outflow with a partner IBAN")
+    partner = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+    picked = []
+    for cells in body:
+        cents = parse_amount(cells[amount_i])
+        if cells[iban_i] == partner and cents < 0:
+            day, month, year = cells[date_i].split(".")
+            picked.append((datetime.date(int(year), int(month), int(day)), -cents))
+    picked.sort()
+    picked = picked[:LINKED_ROWS]
+    if len(picked) < LINKED_ROWS:
+        raise SystemExit(f"partner has only {len(picked)} outflows, need {LINKED_ROWS}")
+    out = []
+    for n, (day, cents) in enumerate(picked):
+        if n % LINKED_COVER_EVERY == LINKED_COVER_EVERY - 1:
+            cents -= max(1, cents // 50)
+        arrival = day + datetime.timedelta(days=2)
+        out.append([f"{arrival.isoformat()}T09:00:00.000Z", arrival.isoformat(), "DEFAULT", "CASH",
+                    "CUSTOMER_INPAYMENT", "", "", "", "", "", f"{cents / 100:.6f}", "", "", "EUR", "", "",
+                    "", "Top up", f"lk{n:03d}", "", "", "", ""])
+    # Asserts: the shape the core test pins.
+    if sum(1 for n in range(len(out)) if n % LINKED_COVER_EVERY == LINKED_COVER_EVERY - 1) != 5:
+        raise SystemExit("cover count drift")
+    if any(row[18] == "" for row in out):
+        raise SystemExit("missing transaction id")
+    out.reverse()   # newest first, like the real export
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=",", quotechar='"', quoting=csv.QUOTE_ALL, lineterminator="\n")
+    writer.writerow(TR_HEADER)
+    writer.writerows(out)
+    with open(out_path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(buffer.getvalue())
+    print(f"ok: {len(out)} linked broker rows -> {out_path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Anonymize a giro-account CSV export")
-    parser.add_argument("input", help="the real export (stays on this machine)")
-    parser.add_argument("--utf8", required=True, help="output: UTF-8 fixture (rides git)")
-    parser.add_argument("--utf16", required=True, help="output: UTF-16LE+BOM master (local)")
+    parser.add_argument("input", nargs="?", help="the real export (stays on this machine)")
+    parser.add_argument("--utf8", help="output: UTF-8 fixture (rides git)")
+    parser.add_argument("--utf16", help="output: UTF-16LE+BOM master (local)")
+    parser.add_argument("--linked-from", help="the committed twin: write a linked broker export instead")
+    parser.add_argument("--tr-out", help="output of --linked-from: the synthetic TR export CSV")
     args = parser.parse_args()
+    if args.linked_from:
+        if not args.tr_out:
+            parser.error("--linked-from needs --tr-out")
+        linked_broker(args.linked_from, args.tr_out)
+        return
+    if not (args.input and args.utf8 and args.utf16):
+        parser.error("input, --utf8 and --utf16 are required")
 
     with open(args.input, encoding="utf-16", newline="") as handle:
         raw = handle.read()

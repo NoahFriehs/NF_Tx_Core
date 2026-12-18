@@ -63,6 +63,8 @@ public:
     const std::vector<TaxOption> &getTaxOptions() const { return taxOptions_; }
     const std::vector<TaxPrice> &getTaxPrices() const { return taxPrices_; }
     const std::vector<BankBalance> &getBankBalances() const { return bankBalances_; }
+    const std::vector<FlowMark> &getFlowMarks() const { return flowMarks_; }
+    const std::vector<OwnAccount> &getOwnAccounts() const { return ownAccounts_; }
     const std::vector<ReceivedMark> &getReceivedMarks() const { return receivedMarks_; }
     const std::vector<FundSplit> &getFundSplits() const { return fundSplits_; }
 
@@ -220,7 +222,7 @@ public:
     //! The watchlist line (kind "W"):
     //!   W;<id>;<symbol>;<added YYYY-MM-DD>
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S", "T", "CM", "MA", "BG", "W", "DD", "QW", "TO", "TP", "GI", "FS", "BK" and "MP" (a mapping
+    //! "L", "A", "G", "AL", "S", "T", "CM", "MA", "BG", "W", "DD", "QW", "TO", "TP", "GI", "FS", "BK", "FL", "OA" and "MP" (a mapping
     //! profile, MappedCsv::toLine) ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
@@ -325,6 +327,14 @@ private:
     //! "BK;<id>;<account>;<YYYY-MM-DD>;<eur>" - a label, a signed finite eur.
     static bool parseBankBalanceLine(const std::string &line, std::string &outId, BankBalance &out);
     static std::string bankBalanceLine(const BankBalance &b);
+    //! "FL;<id>;<bankKey>;<otherKey|->;<KIND|NONE>" - labels for the keys, a
+    //! Flow::Kind token or NONE (a rejection takes no other key).
+    static bool parseFlowMarkLine(const std::string &line, std::string &outId, FlowMark &out);
+    static std::string flowMarkLine(const FlowMark &m);
+    //! "OA;<id>;<IBAN>;<label|->" - an IBAN of 15-34 letters and digits
+    //! (two letters first; spaces dropped, upper-cased).
+    static bool parseOwnAccountLine(const std::string &line, std::string &outId, OwnAccount &out);
+    static std::string ownAccountLine(const OwnAccount &a);
     //! "GI;<id>;<coin>;<YYYY-MM-DD HH:MM>;<amount>;<GIFT|INCOME>;<basisEur|->;<YYYY-MM-DD|->" -
     //! amount > 0; basis >= 0 and the day only on a GIFT, both or neither.
     static bool parseReceivedLine(const std::string &line, std::string &outId, ReceivedMark &out);
@@ -367,6 +377,8 @@ private:
     std::vector<TaxOption> taxOptions_;
     std::vector<TaxPrice> taxPrices_;
     std::vector<BankBalance> bankBalances_;
+    std::vector<FlowMark> flowMarks_;
+    std::vector<OwnAccount> ownAccounts_;
     std::vector<ReceivedMark> receivedMarks_;
     std::vector<FundSplit> fundSplits_;
     //! The user's mapping profiles (kind "MP"), stored as their normalized

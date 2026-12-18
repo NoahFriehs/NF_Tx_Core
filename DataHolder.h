@@ -10,6 +10,7 @@
 #include <functional>
 #include "Bank.h"
 #include "BalanceSheet.h"
+#include "FlowAnalysis.h"
 #include "ParseBudget.h"
 #include "Spending.h"
 #include "TransactionManager.h"
@@ -224,6 +225,10 @@ private:
     //! The net-worth "tracked assets": the wallets incl. the EUR buffer +
     //! the bank accounts' balances. Caller holds mutexData.
     double trackedAssetsLocked();
+
+    //! The cash-flow pass's input: both ledgers, the taught rulings, the own
+    //! accounts of the sheet plus [ownIbans] ('|'-joined).
+    Flow::Input flowInputLocked(const std::string &ownIbans) const;
     std::vector<std::string> wrapUpLocked(
             const std::vector<SpendRow> &rows, const std::map<std::string, SpendCategory> &overrides,
             int year, int month, const std::function<void(std::vector<std::string> &)> &budgetLines);
