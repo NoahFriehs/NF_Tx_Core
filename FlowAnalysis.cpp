@@ -417,7 +417,6 @@ Analysis analyze(const Input &in) {
     for (const auto &tx: card)
         if (tx.getSource() != RowSourceTag::kBank) cardOnly.push_back(tx);
     a.cardSpend = Spending::rowsFrom(cardOnly);
-    Spending::applyAliases(a.cardSpend, in.aliases);
 
     applyTaught(a, in.taught);
     for (auto &r: a.bank)
@@ -471,6 +470,36 @@ Analysis analyze(const Input &in) {
     for (auto &r: a.bank)
         if (r.destination.empty()) r.destination = r.partner;
     return a;
+}
+
+//! A bank row the spending views count (see Flow::spendRows).
+bool countsAsSpend(const BankRow &r) {
+    return !r.foreign && ((r.kind == Kind::Spend && !r.settled) || r.kind == Kind::Cash);
+}
+
+SpendRow spendRowOf(const BankRow &r) {
+    SpendRow s;
+    s.merchant = r.partner;
+    s.key = Spending::merchantKey(r.partner);
+    int d;
+    DateUtil::civilFromEpochDay(r.day, s.year, s.month, d);
+    s.epochDay = r.day;
+    s.eur = static_cast<double>(-r.cents) / 100.0;
+    if (r.purpose != r.partner) s.keywordText = r.purpose;
+    if (r.kind == Kind::Cash) s.exportCategory = "cash";
+    s.bank = true;
+    return s;
+}
+
+std::vector<SpendRow> bankSpendOf(const Analysis &a) {
+    std::vector<SpendRow> out;
+    for (const auto &r: a.bank) {
+        if (!countsAsSpend(r)) continue;
+        SpendRow s = spendRowOf(r);
+        if (s.year < Spending::kFirstSpendYear || s.year > Spending::kLastSpendYear) continue;
+        out.push_back(std::move(s));
+    }
+    return out;
 }
 
 struct Month {
@@ -597,7 +626,7 @@ void sankeyLines(const Analysis &a, const Input &in, std::vector<std::string> &o
     for (const auto &r: a.bank) nameOf[r.partnerKey.empty() ? r.partner : r.partnerKey] = r.partner;
     auto label = [&nameOf](const BankRow &r) { return nameOf[r.partnerKey.empty() ? r.partner : r.partnerKey]; };
     struct Split {
-        std::map<std::string, long long> income, spend, invest, internal;
+        std::map<std::string, long long> income, invest, internal;
         std::map<SpendCategory, long long> card;
         long long fees = 0, cash = 0;
     };
@@ -607,9 +636,7 @@ void sankeyLines(const Analysis &a, const Input &in, std::vector<std::string> &o
         Split &x = split[monthIndexOfDay(r.day)];
         switch (r.kind) {
             case Kind::Income: x.income[label(r)] += r.cents; break;
-            case Kind::Spend:
-                if (!r.settled) x.spend[label(r)] -= r.cents;
-                break;
+            case Kind::Spend: break;   // by category below
             case Kind::Fee: x.fees -= r.cents; break;
             case Kind::Cash: x.cash -= r.cents; break;
             case Kind::Invest: x.invest[r.destination] -= r.cents; break;
@@ -617,7 +644,14 @@ void sankeyLines(const Analysis &a, const Input &in, std::vector<std::string> &o
             case Kind::Unknown: break;
         }
     }
-    for (const auto &s: a.cardSpend) {
+    // The spend by the spending views' categories: card and bank rows
+    // merged as there (the user's merges over both). The bank's cash stays
+    // its own flow.
+    std::vector<SpendRow> spend = a.cardSpend;
+    for (auto &s: bankSpendOf(a))
+        if (s.exportCategory.empty()) spend.push_back(std::move(s));
+    Spending::applyAliases(spend, in.aliases);
+    for (const auto &s: spend) {
         const int m = s.year * 12 + s.month - 1;
         if (m >= bankFirst && m <= bankLast) split[m].card[Spending::categoryOf(s, in.categoryOverrides)] += centsOf(s.eur);
     }
@@ -629,7 +663,6 @@ void sankeyLines(const Analysis &a, const Input &in, std::vector<std::string> &o
             if (it != x.card.end() && it->second != 0)
                 out.push_back(head + "OUT;CARD;" + spendCategoryToken(c) + ";" + money(it->second));
         }
-        flowLines(head + "OUT;SPEND;", x.spend, out);
         if (x.fees != 0) out.push_back(head + "OUT;FEE;-;" + money(x.fees));
         if (x.cash != 0) out.push_back(head + "OUT;CASH;-;" + money(x.cash));
         flowLines(head + "OUT;INVEST;", x.invest, out);
@@ -881,6 +914,8 @@ std::vector<std::string> candidates(const Input &input, const std::string &bankK
 }
 
 std::vector<Mandate> mandates(const Input &input) { return mandatesOf(analyze(input)); }
+
+std::vector<SpendRow> spendRows(const Input &input) { return bankSpendOf(analyze(input)); }
 
 Measured measured(const Input &input) { return measuredOf(analyze(input)); }
 

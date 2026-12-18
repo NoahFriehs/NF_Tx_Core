@@ -14,11 +14,12 @@
 
 namespace Spending {
 
-std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions) {
+std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions, bool bankRows) {
     std::vector<SpendRow> rows;
     int undated = 0;
     for (const auto &tx: cardTransactions) {
         if (tx.isExcludedFromTotals()) continue;
+        if (!bankRows && tx.getSource() == RowSourceTag::kBank) continue;
         const TransactionData d = tx.getTransactionData();
         if (d.transactionTypeString == "EUR -> EUR") continue;   // a card top-up
         // A row without a usable date (an empty timestamp parses as 1900)
@@ -85,7 +86,8 @@ SpendCategory categoryOf(const SpendRow &row,
                          const std::map<std::string, SpendCategory> &overrides) {
     const auto it = overrides.find(row.key);
     if (it != overrides.end()) return it->second;
-    return categorize(row.merchant, row.exportCategory);
+    return categorize(row.keywordText.empty() ? row.merchant : row.merchant + " " + row.keywordText,
+                      row.exportCategory);
 }
 
 bool parseMonth(const std::string &ym, int &year, int &month) {

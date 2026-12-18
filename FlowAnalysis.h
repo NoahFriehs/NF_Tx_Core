@@ -103,8 +103,9 @@ struct Input {
 //!       a bank month's money split for the Sankey, signed (a negative OUT
 //!       amount is money in: a refund over the month's spend, a payout over
 //!       the deposits, a negative save); IN sums to OUT per month. IN INCOME
-//!       per partner; OUT CARD per spend category token, SPEND per bank
-//!       partner (refunds netted), FEE, CASH, INVEST per destination, SAVE
+//!       per partner; OUT CARD per spend category token (the card and the
+//!       bank spend, refunds netted - the spending views' categories), FEE,
+//!       CASH, INVEST per destination, SAVE
 //!       (FM's save); OWN INTERNAL per own account, outside the balance (the
 //!       save holds it). Only months inside the bank span; 0 amounts left out
 //!   "FD;<INVEST|INTERNAL|INCOME>;<destination>;<eur>;<rows>;<firstDay>;<lastDay>"
@@ -140,6 +141,14 @@ std::vector<std::string> lines(const Input &input);
 //! 14 days, the closest amount first, at most 20:
 //! "FO;<otherKey>;<day>;<eur>;<source>;<text>".
 std::vector<std::string> candidates(const Input &input, const std::string &bankKey);
+
+//! The bank rows the spending views count, as spend rows (SpendRow::bank,
+//! merchant = the partner, keywordText = the purpose): plain spend (its
+//! refunds negative) and cash (category CASH). Investments, own-account
+//! moves, settled card payments, fees, income and foreign rows are left
+//! out. The user's merges are NOT applied (the caller merges them with
+//! the card rows).
+std::vector<SpendRow> spendRows(const Input &input);
 
 //! The direct-debit mandates of [input], the newest payment first.
 std::vector<Mandate> mandates(const Input &input);

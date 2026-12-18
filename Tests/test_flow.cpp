@@ -385,16 +385,16 @@ static void testFlowSankey() {
     SECTION("flows: the per-month money flow (FS) behind the Sankey");
     loadModel();
     auto out = coreQuery("FLOWS");
-    // January: income per partner; card spend per category, bank spend per
-    // partner (the refund netted, the card settlement left out); invest per
-    // broker; the saved rest. Money in = money out.
+    // January: income per partner; card and bank spend per category (the
+    // refund netted, the card settlement left out); invest per broker; the
+    // saved rest. Money in = money out.
     CHECK((withPrefix(out, "FS;2025-01;") == std::vector<std::string>{
             "FS;2025-01;IN;INCOME;Employer GmbH;3000",
             "FS;2025-01;IN;INCOME;Bank;0.12",
+            "FS;2025-01;OUT;CARD;GROCERIES;45",
             "FS;2025-01;OUT;CARD;DINING;42.5",
-            "FS;2025-01;OUT;SPEND;Me Savings;1000",
-            "FS;2025-01;OUT;SPEND;Supermarkt;45",
-            "FS;2025-01;OUT;SPEND;Streaming AG;9.99",
+            "FS;2025-01;OUT;CARD;SUBSCRIPTIONS;9.99",
+            "FS;2025-01;OUT;CARD;OTHER;1000",
             "FS;2025-01;OUT;FEE;-;4.9",
             "FS;2025-01;OUT;CASH;-;100",
             "FS;2025-01;OUT;INVEST;tr;750",
@@ -404,10 +404,14 @@ static void testFlowSankey() {
     for (const char *m: {"2025-01", "2025-02", "2025-03", "2025-04", "2025-05"})
         CHECK_NEAR(sideSum(out, m, "IN"), sideSum(out, m, "OUT"), 0.001);
 
-    // A user's category for a card merchant moves its band.
+    // A user's category for a card or a bank merchant moves its band.
     CHECK(sheetSet("CM;o1;Bistro;TRAVEL"));
+    CHECK(sheetSet("CM;o2;Me Savings;TRAVEL"));
     out = coreQuery("FLOWS");
-    CHECK(withPrefix(out, "FS;2025-01;OUT;CARD;") == std::vector<std::string>{"FS;2025-01;OUT;CARD;TRAVEL;42.5"});
+    CHECK((withPrefix(out, "FS;2025-01;OUT;CARD;") == std::vector<std::string>{
+            "FS;2025-01;OUT;CARD;GROCERIES;45", "FS;2025-01;OUT;CARD;SUBSCRIPTIONS;9.99",
+            "FS;2025-01;OUT;CARD;TRAVEL;1042.5"}));
+    CHECK(sheetDelete("CMo2"));
     CHECK(sheetDelete("CMo1"));
 
     // An own account: the transfer leaves the spend and is named apart; the
@@ -506,7 +510,61 @@ static void testFlowRaiseAlert() {
     CHECK(DataHolder::getInstance().getSheet().serialize(today).find("RX;") == std::string::npos);
 }
 
+static void testFlowSpendInSpending() {
+    SECTION("flows: the spending views count the bank's spend, not its investments, moves or settlements");
+    loadModel();
+    // January: the supermarket less its refund, the savings transfer (no
+    // registry), the subscription, the cash and the Curve payment; the TR
+    // and Broker Zwei transfers, the card settlement and the fee are out.
+    CHECK((coreQuery("SPEND;2025-01") == std::vector<std::string>{
+            "CAT;GROCERIES;45;1", "CAT;DINING;42.5;1", "CAT;SUBSCRIPTIONS;9.99;1", "CAT;CASH;100;1",
+            "CAT;OTHER;1000;1"}));
+    const auto merchants = coreQuery("MERCHANTS;2025-01");
+    for (const auto &l: merchants) {
+        CHECK(l.find("Trade Republic") == std::string::npos && l.find("Broker Zwei") == std::string::npos &&
+              l.find("Kontof") == std::string::npos);
+    }
+    CHECK(merchants.size() == 5);
+    // February: the TR transfer out, the subscription and the Curve payment in.
+    CHECK((coreQuery("SPEND;2025-02") == std::vector<std::string>{
+            "CAT;SUBSCRIPTIONS;9.99;1", "CAT;ENTERTAINMENT;12;1"}));
+    // The Spending total of a bank month equals the flows' spend + cash.
+    double total = 0;
+    for (const auto &l: coreQuery("SPEND;2025-01")) total += std::stod(field(l, 2));
+    const std::string jan = monthLine(coreQuery("FLOWS"), "2025-01");
+    CHECK(std::fabs(total - std::stod(field(jan, 3)) - std::stod(field(jan, 5))) < 0.005);
+    // A re-filed bank partner moves with its payments; an own account leaves.
+    CHECK(sheetSet("CM;o1;Me Savings;SHOPPING"));
+    CHECK((coreQuery("SPEND;2025-01") == std::vector<std::string>{
+            "CAT;GROCERIES;45;1", "CAT;DINING;42.5;1", "CAT;SHOPPING;1000;1", "CAT;SUBSCRIPTIONS;9.99;1",
+            "CAT;CASH;100;1"}));
+    CHECK(sheetSet("OA;oa-1;AT000000000000000055;Savings"));
+    for (const auto &l: coreQuery("SPEND;2025-01")) CHECK(field(l, 1) != "SHOPPING");
+    clearAll();
+    sheetClear();
+
+    // The bank's own categories, read from the partner and the purpose.
+    const std::vector<std::string> rent = {
+            kStmkHeader,
+            bankRow(statementDay(0), "Hausverwaltung Muster", "AT000000000000000091", "-950,00", "Miete", "H01"),
+            bankRow(statementDay(0), "Wiener Städtische", "AT000000000000000092", "-45,00", "Polizze 123", "H02"),
+            bankRow(statementDay(0), "Muster Bank", "AT000000000000000093", "-200,00", "Kreditrate", "H03"),
+            bankRow(statementDay(0), "Finanzamt Graz", "AT000000000000000094", "-300,00", "Einkommensteuer", "H04"),
+    };
+    CHECK(initWithData(rent, Mode::Custom, "tests.log", 0));
+    const std::string month = DateUtil::isoDay(DateUtil::epochDay(SheetSerde::todayWallClock())).substr(0, 7);
+    CHECK((coreQuery("SPEND;" + month) == std::vector<std::string>{
+            "CAT;HOUSING;950;1", "CAT;INSURANCE;45;1", "CAT;LOANS;200;1", "CAT;TAXES;300;1"}));
+    // A budget counts the bank part, names it, and alerts on it.
+    CHECK(sheetSet("BG;b1;HOUSING;900"));
+    CHECK((coreQuery("BUDGETS;" + month) == std::vector<std::string>{"BUD;b1;HOUSING;900;950;105.56;950"}));
+    CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;HOUSING;100;950;900"}));
+    clearAll();
+    sheetClear();
+}
+
 void testFlows() {
+    testFlowSpendInSpending();
     testFlowClassification();
     testFlowTaught();
     testFlowEdges();

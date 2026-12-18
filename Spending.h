@@ -19,6 +19,10 @@ enum class SpendCategory {
     Entertainment,  //!< "ENTERTAINMENT"
     Travel,         //!< "TRAVEL"
     Health,         //!< "HEALTH"
+    Housing,        //!< "HOUSING" (rent, running costs)
+    Insurance,      //!< "INSURANCE"
+    Loans,          //!< "LOANS" (loan and leasing rates)
+    Taxes,          //!< "TAXES" (tax office, social insurance, levies)
     Cash,           //!< "CASH"
     Other,          //!< "OTHER"
 };
@@ -46,6 +50,11 @@ struct SpendRow {
     double eur = 0.0;
     //! The category the export itself carries (Curve), empty = none.
     std::string exportCategory;
+    //! More text the keyword table reads after the merchant (a bank row's
+    //! purpose: "Miete", "Kreditrate"), empty = none.
+    std::string keywordText;
+    //! A bank statement row (see Flow::spendRows), not a card payment.
+    bool bank = false;
 };
 
 namespace Spending {
@@ -80,10 +89,12 @@ std::vector<std::pair<std::string, SpendCategory>> keywords();
 //! a CDC card or manual row books a payment negative, a Curve row
 //! positive (told apart by the row source, see RowSource.h). A row
 //! dated outside kFirstSpendYear..kLastSpendYear is left out (and logged),
-//! which keeps history() to a bounded month range.
+//! which keeps history() to a bounded month range. [bankRows] false skips
+//! the bank statement rows of the card ledger: the spending views take
+//! those classified (Flow::spendRows), not every outflow.
 constexpr int kFirstSpendYear = 2000;
 constexpr int kLastSpendYear = 2100;
-std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions);
+std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions, bool bankRows = true);
 
 //! [rows] with the user's merchant merges applied ([aliases] = merchant
 //! key -> group key, see BalanceSheet::aliasMap): a merged row takes its
@@ -91,7 +102,8 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
 //! text of the group's newest payment - the name the vendor uses now.
 void applyAliases(std::vector<SpendRow> &rows, const std::map<std::string, std::string> &aliases);
 
-//! The category of one row: the user override for its key, else categorize.
+//! The category of one row: the user override for its key, else categorize
+//! (the merchant, then the row's keywordText).
 SpendCategory categoryOf(const SpendRow &row,
                          const std::map<std::string, SpendCategory> &overrides);
 

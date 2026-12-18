@@ -229,6 +229,9 @@ private:
     //! The cash-flow pass's input: both ledgers, the taught rulings, the own
     //! accounts of the sheet plus [ownIbans] ('|'-joined).
     Flow::Input flowInputLocked(const std::string &ownIbans) const;
+    //! The rows of every spending view: the card payments plus the bank's
+    //! classified spend (Flow::spendRows), the user's merges applied over both.
+    std::vector<SpendRow> spendRowsLocked() const;
     std::vector<std::string> wrapUpLocked(
             const std::vector<SpendRow> &rows, const std::map<std::string, SpendCategory> &overrides,
             int year, int month, const std::function<void(std::vector<std::string> &)> &budgetLines);

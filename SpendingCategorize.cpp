@@ -22,6 +22,10 @@ const CategoryToken kTokens[] = {
         {SpendCategory::Entertainment, "ENTERTAINMENT"},
         {SpendCategory::Travel, "TRAVEL"},
         {SpendCategory::Health, "HEALTH"},
+        {SpendCategory::Housing, "HOUSING"},
+        {SpendCategory::Insurance, "INSURANCE"},
+        {SpendCategory::Loans, "LOANS"},
+        {SpendCategory::Taxes, "TAXES"},
         {SpendCategory::Cash, "CASH"},
         {SpendCategory::Other, "OTHER"},
 };
@@ -39,6 +43,22 @@ struct Keyword {
 };
 
 const Keyword kKeywords[] = {
+        // the bank statement's own costs first: their words name the cost
+        // ("Merkur Versicherung" is insurance, not groceries)
+        {"miete", SpendCategory::Housing}, {"mietzins", SpendCategory::Housing},
+        {"hausverwaltung", SpendCategory::Housing}, {"betriebskosten", SpendCategory::Housing},
+        {"wohnbau", SpendCategory::Housing}, {"wohnungseigentum", SpendCategory::Housing},
+        {"sozialversicherung", SpendCategory::Taxes}, {"versicherung", SpendCategory::Insurance}, {"polizze", SpendCategory::Insurance},
+        {"uniqa", SpendCategory::Insurance}, {"generali", SpendCategory::Insurance},
+        {"wiener städtische", SpendCategory::Insurance}, {"allianz", SpendCategory::Insurance},
+        {"grawe", SpendCategory::Insurance}, {"donau versicherung", SpendCategory::Insurance},
+        // a credit-card statement is no loan (it settles card payments)
+        {"kreditkarte", SpendCategory::Other},
+        {"kredit", SpendCategory::Loans}, {"darlehen", SpendCategory::Loans},
+        {"leasing", SpendCategory::Loans}, {"tilgung", SpendCategory::Loans},
+        {"finanzamt", SpendCategory::Taxes}, {"steuer", SpendCategory::Taxes},
+        {"svs", SpendCategory::Taxes},
+        {"gis", SpendCategory::Taxes}, {"gebühren info", SpendCategory::Taxes},
         // subscriptions before shopping / entertainment
         {"amazon prime", SpendCategory::Subscriptions}, {"prime video", SpendCategory::Subscriptions},
         {"netflix", SpendCategory::Subscriptions}, {"spotify", SpendCategory::Subscriptions},
@@ -52,7 +72,7 @@ const Keyword kKeywords[] = {
         {"claude.ai", SpendCategory::Subscriptions}, {"patreon", SpendCategory::Subscriptions},
         {"github", SpendCategory::Subscriptions}, {"streaming", SpendCategory::Subscriptions},
         // groceries
-        {"supermarket", SpendCategory::Groceries}, {"grocer", SpendCategory::Groceries},
+        {"supermarket", SpendCategory::Groceries}, {"supermarkt", SpendCategory::Groceries}, {"grocer", SpendCategory::Groceries},
         {"billa", SpendCategory::Groceries}, {"spar", SpendCategory::Groceries, true},
         {"eurospar", SpendCategory::Groceries}, {"interspar", SpendCategory::Groceries},
         {"hofer", SpendCategory::Groceries}, {"lidl", SpendCategory::Groceries},

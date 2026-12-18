@@ -523,6 +523,12 @@ void testSpending() {
     CHECK(Spending::categorize("AMAZON MKTP DE", "") == SpendCategory::Shopping);
     CHECK(Spending::categorize("BILLA DANKT 1234", "") == SpendCategory::Groceries);
     CHECK(Spending::categorize("Random Holding LLC", "") == SpendCategory::Other);
+    // The bank statement's costs: their words win over a shop name in them;
+    // a credit-card statement is no loan.
+    CHECK(Spending::categorize("Merkur Versicherung AG", "") == SpendCategory::Insurance);
+    CHECK(Spending::categorize("SVS Sozialversicherung", "") == SpendCategory::Taxes);
+    CHECK(Spending::categorize("Kreditkartenabrechnung 03/2025", "") == SpendCategory::Other);
+    CHECK(Spending::categorize("Wohnbau GmbH Betriebskosten", "") == SpendCategory::Housing);
     // Words that are also parts of common names match whole words only.
     CHECK(Spending::categorize("SPAR DANKT 1234", "") == SpendCategory::Groceries);
     CHECK(Spending::categorize("EUROSPAR Wien", "") == SpendCategory::Groceries);
@@ -549,7 +555,7 @@ void testSpending() {
     CHECK((coreQuery("MONTHS") == std::vector<std::string>{"2026-03"}));
     CHECK(coreQuery("SPEND;2026-13").empty());
     CHECK(coreQuery("NOPE").empty());
-    CHECK(coreQuery("CATEGORIES").size() == 11);
+    CHECK(coreQuery("CATEGORIES").size() == 15);
 
     CHECK(initWithData(loadFixture("cdc_card.csv"), static_cast<int>(Mode::Card), "tests.log", 0));
     CHECK((coreQuery("SPEND;2024-04") == std::vector<std::string>{
@@ -815,14 +821,14 @@ void testSpending() {
         CHECK(!sheetSet("BG;b2;GROCERIES;0"));
         CHECK(sheetSet(std::string("T;s1;") + stamp + ";SPEND;Billa;0;85;-"));
         CHECK((coreQuery(std::string("BUDGETS;") + month) ==
-               std::vector<std::string>{"BUD;b1;GROCERIES;100;85;85"}));
+               std::vector<std::string>{"BUD;b1;GROCERIES;100;85;85;0"}));
         CHECK((alertCheck() == std::vector<std::string>{"FIRED;BUDGET;b1;GROCERIES;80;85;100"}));
         // The month in one go: spending vs the previous month, its
         // categories, its budgets, and the crypto side.
         const auto wrap = coreQuery(std::string("WRAPUP;") + month);
         CHECK(!wrap.empty() && wrap[0].rfind("WSP;85;1;", 0) == 0);
         CHECK(std::find(wrap.begin(), wrap.end(), "CAT;GROCERIES;85;1") != wrap.end());
-        CHECK(std::find(wrap.begin(), wrap.end(), "BUD;b1;GROCERIES;100;85;85") != wrap.end());
+        CHECK(std::find(wrap.begin(), wrap.end(), "BUD;b1;GROCERIES;100;85;85;0") != wrap.end());
         CHECK(std::find_if(wrap.begin(), wrap.end(),
                            [](const std::string &l) { return l.rfind("WCR;", 0) == 0; }) != wrap.end());
         CHECK(coreQuery("WRAPUP;2026-13").empty());

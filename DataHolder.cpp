@@ -3,6 +3,7 @@
 #include <string>
 
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <map>
 #include <set>
@@ -321,6 +322,14 @@ Flow::Input DataHolder::flowInputLocked(const std::string &ownIbans) const {
     return in;
 }
 
+std::vector<SpendRow> DataHolder::spendRowsLocked() const {
+    auto rows = Spending::rowsFrom(transactionManager->getCardTransactions(), false);
+    auto bank = Flow::spendRows(flowInputLocked(""));
+    rows.insert(rows.end(), std::make_move_iterator(bank.begin()), std::make_move_iterator(bank.end()));
+    Spending::applyAliases(rows, sheet_.aliasMap());
+    return rows;
+}
+
 double DataHolder::trackedAssetsLocked() {
     return transactionManager->getTotalValueOfAssetsIncludingBuffer() +
            Bank::total(Bank::accounts(transactionManager->getCardTransactions(), bankAnchorsLocked()));
@@ -421,10 +430,6 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &t: sheet_.getForeignTax()) foreignWht[t.year] += t.eur;
         return E1kv::compute(lines, foreignWht);
     }
-    const auto aliases = sheet_.aliasMap();
-    auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
-    Spending::applyAliases(rows, aliases);
-    const auto overrides = sheet_.overrideMap();
     if (head == "BANK") {
         const auto &card = transactionManager->getCardTransactions();
         auto lines = Bank::lines(Bank::accounts(card, bankAnchorsLocked()));
@@ -436,18 +441,21 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         return lines;
     }
     if (head == "BANKSERIES") return Bank::series(transactionManager->getCardTransactions(), bankAnchorsLocked());
-    if (head == "FIRE") {
-        const std::tm today = SheetSerde::todayWallClock();
-        return Fire::compute(sheet_.fireSettings(),
-                             sheet_.investableNetWorth(trackedAssetsLocked(), today),
-                             rows, arg, today, Flow::measured(flowInputLocked("")));
-    }
     // "FLOWS[;<iban|iban>]": the cash flows (the IBANs join the own accounts);
     // "FLOWCAND;<bankKey>": the rows that bank row may link to.
     if (head == "FLOWS") return Flow::lines(flowInputLocked(arg));
     if (head == "FLOWCAND") {
         const auto key = SheetSerde::splitLine(arg);
         return key.empty() ? std::vector<std::string>{} : Flow::candidates(flowInputLocked(""), key.front());
+    }
+    const auto aliases = sheet_.aliasMap();
+    const auto rows = spendRowsLocked();
+    const auto overrides = sheet_.overrideMap();
+    if (head == "FIRE") {
+        const std::tm today = SheetSerde::todayWallClock();
+        return Fire::compute(sheet_.fireSettings(),
+                             sheet_.investableNetWorth(trackedAssetsLocked(), today),
+                             rows, arg, today, Flow::measured(flowInputLocked("")));
     }
     if (head == "MERGES") {
         // The group's shown name: the display text of any of its rows (a
@@ -490,12 +498,15 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     if (!Spending::parseMonth(arg, y, m)) return {};
     if (head == "SPEND") return Spending::byCategory(rows, overrides, y, m);
     if (head == "MERCHANTS") return Spending::merchants(rows, overrides, y, m);
+    std::vector<SpendRow> bankRows;
+    std::copy_if(rows.begin(), rows.end(), std::back_inserter(bankRows), [](const SpendRow &r) { return r.bank; });
     auto budgetLines = [&](std::vector<std::string> &out) {
         for (const auto &b: sheet_.getBudgets()) {
             const double spent = Spending::spentIn(rows, overrides, b.category, y, m);
+            const double bank = Spending::spentIn(bankRows, overrides, b.category, y, m);
             out.push_back("BUD;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
                           SheetSerde::formatDecimal(b.limitEur) + ";" + SheetSerde::formatCents(spent) + ";" +
-                          SheetSerde::formatCents(spent / b.limitEur * 100.0));
+                          SheetSerde::formatCents(spent / b.limitEur * 100.0) + ";" + SheetSerde::formatCents(bank));
         }
     };
     if (head == "BUDGETS") {
@@ -584,9 +595,7 @@ std::vector<std::string> DataHolder::budgetCheckLocked(const std::tm &today, boo
     const std::string month = DateUtil::isoMonth(today.tm_year + 1900, today.tm_mon + 1);
     if (sheet_.pruneBudgetLatches(month)) changed = true;
     if (sheet_.getBudgets().empty()) return {};
-    const auto aliases = sheet_.aliasMap();
-    auto rows = Spending::rowsFrom(transactionManager->getCardTransactions());
-    Spending::applyAliases(rows, aliases);
+    const auto rows = spendRowsLocked();
     const auto overrides = sheet_.overrideMap();
     std::vector<std::string> fired;
     for (const auto &b: sheet_.getBudgets()) {
