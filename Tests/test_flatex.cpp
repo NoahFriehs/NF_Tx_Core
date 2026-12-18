@@ -47,6 +47,13 @@ void testFlatexNotes() {
         }
     }
 
+    SECTION("flatex: a note without an execution time holds no time");
+    {
+        const auto n = FlatexNote::parse(edited(loadFixture("flatex_buy.txt"), "Ausführungszeit 09:41 Uhr", ""));
+        CHECK(n.has_value());
+        CHECK(n && n->date.tm_mday == 13 && n->date.tm_hour == 0 && n->date.tm_min == 0);
+    }
+
     SECTION("flatex: the Android extractor's no-break spaces and one label per line");
     {
         std::vector<std::string> lines;

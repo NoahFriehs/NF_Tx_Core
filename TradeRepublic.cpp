@@ -250,7 +250,7 @@ Statement parseStatement(const std::vector<std::string> &lines) {
         row.date.tm_mday = std::stoi(m[1]);
         row.date.tm_mon = months().at(m[2]);
         row.date.tm_year = std::stoi(m[3]) - 1900;
-        row.date.tm_hour = 12;   // no time in the statement; mid-day keeps the date in any zone
+        // No time in the statement: the row stays at midnight, the "no time held" mark.
         row.amount = diff >= 0 ? moved : -moved;
         row.balance = balance;
         const std::string rest = collapse(std::regex_replace(body, kAmount, " "));

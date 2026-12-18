@@ -21,6 +21,11 @@ struct LedgerDelta {
     long double bonus = 0.0;   // applied to bonusBalance
 };
 
+//! A row of an older save brought up to date: a missing source gets the
+//! guessed one (RowSource.h); a Trade Republic statement row loses the
+//! 12:00 earlier builds invented (no time is held: midnight).
+void upgradeLegacyRow(BaseTransaction &tx, bool card);
+
 class Wallet {
 public:
     Wallet();
@@ -109,8 +114,8 @@ public:
     [[nodiscard]]
     bool getIsOutWallet() const;
 
-    //! Gives every stored row without a source the guessed one (RowSource.h).
-    void fillMissingSources(bool card);
+    //! Brings every stored row of an older save up to date (upgradeLegacyRow).
+    void upgradeLegacyRows(bool card);
 
 private:
     int walletId{};

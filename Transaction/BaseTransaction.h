@@ -141,6 +141,8 @@ public:
 
     void setTransactionTypeString(const std::string &type_) { transactionTypeString = type_; }
 
+    void setTransactionDate(const std::tm &date_) { transactionDate = date_; }
+
     //! Which export the row came from (RowSource.h); "" = not known yet.
     const std::string &getSource() const { return source; }
 

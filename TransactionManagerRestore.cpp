@@ -234,11 +234,11 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
     for (const auto &entry: cardWallets) cardTxTypes.push_back(entry.first);
     currentMode = Mode::OwnExport;
     restoredBase_ = true;
+    upgradeLegacyRows();
     registerAppendKeys(false, transactions);
     registerAppendKeys(true, cardTransactions);
     failedLines = failed;
     isReadyFlag = true;
-    fillMissingSources();
     FileLog::i("TransactionManager",
                "Restored " + std::to_string(restored) + " row(s) from the app's own export (v" +
                        (v3 ? "3" : v2 ? "2" : "1") + "), " + std::to_string(failed) + " line(s) failed");

@@ -1530,6 +1530,40 @@ void testTradeRepublicStatement() {
         CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 92.92, 1e-9);
     }
 
+    SECTION("trade republic: statement rows hold no time; an older save's invented 12:00 goes on load");
+    {
+        const auto lines = loadFixture("tr_statement.txt");
+        TransactionManager tm;
+        CHECK(tm.importTradeRepublic(lines) == 12);
+        auto noTime = [](const std::tm &t) { return t.tm_hour == 0 && t.tm_min == 0 && t.tm_sec == 0; };
+        bool midnight = true;
+        for (const auto &tx: tm.getTransactions()) midnight = midnight && noTime(tx.getTransactionData().transactionDate);
+        CHECK(midnight);
+        // An earlier build's save: the same rows at 12:00.
+        const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_tr_noon").string() + "/";
+        std::filesystem::remove_all(dir);
+        CHECK(tm.saveData(dir));
+        std::vector<WalletStruct> stored;
+        TransactionManagerState state;
+        CHECK(BinaryUtil::readWalletStore(dir + "wallets", stored) > 0);
+        CHECK(BinaryUtil::readStateFile(dir + "state", state) > 0);
+        for (auto &w: stored)
+            for (auto &t: w.transactions) t.transactionDate.tm_hour = 12;
+        for (auto &t: state.unbookedTransactions) t.transactionDate.tm_hour = 12;
+        CHECK(BinaryUtil::writeWalletStore(dir + "wallets", stored));
+        CHECK(BinaryUtil::writeStateFile(dir + "state", state));
+        TransactionManager loaded;
+        loaded.loadData(dir);
+        CHECK(loaded.getTransactions().size() == tm.getTransactions().size());
+        bool retimed = true;
+        for (const auto &tx: loaded.getTransactions()) retimed = retimed && noTime(tx.getTransactionData().transactionDate);
+        for (const auto &[currency, wallet]: loaded.getWallets())
+            for (const auto &tx: wallet.transactionsView()) retimed = retimed && noTime(tx.getTransactionData().transactionDate);
+        CHECK(retimed);
+        // The same statement again books nothing: its rows are the loaded ones.
+        CHECK(loaded.importTradeRepublic(lines) == 0);
+    }
+
     SECTION("trade republic: consecutive statements book only the earliest opening, in either order");
     {
         const auto q1 = loadFixture("tr_statement.txt");

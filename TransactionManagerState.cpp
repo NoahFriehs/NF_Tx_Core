@@ -190,6 +190,8 @@ void TransactionManager::loadData(const std::string &dirPath) {
     if (hasTxData) restoreUnbooked(transactions, state.unbookedTransactions);
     if (hasCardTxData) restoreUnbooked(cardTransactions, state.unbookedCardTransactions);
 
+    upgradeLegacyRows();
+
     // Multi-file append contract: the restored rows ARE the seen keys, so an
     // append after a restore dedups against the restored content (this also
     // covers the v2 -> v3 upgrade path, which goes through the same load).
@@ -197,8 +199,6 @@ void TransactionManager::loadData(const std::string &dirPath) {
     registerAppendKeys(true, cardTransactions);
 
     rebuildLedgers();
-    // Rows of a pre-v7 save carry no source yet.
-    fillMissingSources();
 
     FileLog::i("TransactionManager", "Finished loading data");
 }
@@ -314,7 +314,7 @@ void TransactionManager::setWalletData(const std::vector<WalletData> &_wallets) 
         auto txs = wallet.getTransactions();
         transactions.insert(transactions.end(), txs.begin(), txs.end());
     }
-    fillMissingSources();
+    upgradeLegacyRows();
     rebuildLedgers();
 }
 
@@ -331,7 +331,7 @@ void TransactionManager::setCardWalletData(const std::vector<WalletData> &_cardW
         auto txs = wallet.getTransactions();
         cardTransactions.insert(cardTransactions.end(), txs.begin(), txs.end());
     }
-    fillMissingSources();
+    upgradeLegacyRows();
     rebuildLedgers();
 }
 
@@ -344,7 +344,7 @@ void TransactionManager::setTransactionData(const std::vector<TransactionData> &
         BaseTransaction::setTxIdCounter(transaction.getTransactionId() + 1);
         transactions.push_back(transaction);
     }
-    fillMissingSources();
+    upgradeLegacyRows();
 }
 
 void TransactionManager::setCardTransactionData(const std::vector<TransactionData> &txData) {
@@ -356,7 +356,7 @@ void TransactionManager::setCardTransactionData(const std::vector<TransactionDat
         BaseTransaction::setTxIdCounter(transaction.getTransactionId() + 1);
         cardTransactions.push_back(transaction);
     }
-    fillMissingSources();
+    upgradeLegacyRows();
 }
 
 // Unlocked helper: DataHolder serializes all TransactionManager access,

@@ -257,18 +257,12 @@ void TransactionManager::rebuildKrakenCash() {
     }
 }
 
-void TransactionManager::fillMissingSources() {
-    auto fill = [](std::vector<BaseTransaction> &rows, bool card) {
-        for (auto &tx: rows) {
-            if (tx.getSource().empty())
-                tx.setSource(guessRowSource(tx.getTransactionHash(), tx.getNotes(), tx.getTransactionTypeString(), card));
-        }
-    };
-    fill(transactions, false);
-    fill(cardTransactions, true);
-    for (auto &[currency, wallet]: wallets) wallet.fillMissingSources(false);
-    for (auto &[currency, wallet]: outWallets) wallet.fillMissingSources(false);
-    for (auto &[currency, wallet]: cardWallets) wallet.fillMissingSources(true);
+void TransactionManager::upgradeLegacyRows() {
+    for (auto &tx: transactions) upgradeLegacyRow(tx, false);
+    for (auto &tx: cardTransactions) upgradeLegacyRow(tx, true);
+    for (auto &[currency, wallet]: wallets) wallet.upgradeLegacyRows(false);
+    for (auto &[currency, wallet]: outWallets) wallet.upgradeLegacyRows(false);
+    for (auto &[currency, wallet]: cardWallets) wallet.upgradeLegacyRows(true);
 }
 
 void TransactionManager::bookSwap(BaseTransaction &tx) {

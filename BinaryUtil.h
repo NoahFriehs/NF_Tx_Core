@@ -40,7 +40,7 @@
 //        unbooked rows and the flag off.
 //   v7 - the transaction record gained a trailing string, the row's
 //        source (RowSource.h). Older rows read with an empty source and
-//        TransactionManager::fillMissingSources guesses it on load.
+//        TransactionManager::upgradeLegacyRows guesses it on load.
 //   v8 - current: a second trailing string, a bank row's party (the
 //        counterparty IBAN, SEPA mandate + creditor, the own account;
 //        MappedCsv::partyValue). Older rows read with an empty party; only

@@ -69,7 +69,7 @@ std::optional<Note> parse(const std::vector<std::string> &lines, std::string *er
     n.date.tm_mday = std::stoi(m[1]);
     n.date.tm_mon = std::stoi(m[2]) - 1;
     n.date.tm_year = std::stoi(m[3]) - 1900;
-    n.date.tm_hour = 12;   // no time: mid-day keeps the date in any zone
+    // Without an execution time the row stays at midnight, the "no time held" mark.
     if (std::regex_search(text, m, std::regex(R"(Ausf\S*hrungszeit\s+(\d{1,2}):(\d{2}))"))) {
         n.date.tm_hour = std::stoi(m[1]);
         n.date.tm_min = std::stoi(m[2]);

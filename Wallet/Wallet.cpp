@@ -1,6 +1,7 @@
 
 #include "Wallet.h"
 #include "../RowSource.h"
+#include "../TradeRepublic.h"
 #include "../FileLog.h"
 
 #include <utility>
@@ -239,9 +240,17 @@ void Wallet::restoreRow(BaseTransaction &transaction, const LedgerDelta &delta) 
     ledger.push_back(delta);
 }
 
-void Wallet::fillMissingSources(bool card) {
-    for (auto &tx: transactions) {
-        if (tx.getSource().empty())
-            tx.setSource(guessRowSource(tx.getTransactionHash(), tx.getNotes(), tx.getTransactionTypeString(), card));
+void upgradeLegacyRow(BaseTransaction &tx, bool card) {
+    if (tx.getSource().empty())
+        tx.setSource(guessRowSource(tx.getTransactionHash(), tx.getNotes(), tx.getTransactionTypeString(), card));
+    std::tm date = tx.getTransactionData().transactionDate;
+    if (tx.getTransactionHash().rfind(TrStatement::kStatementTag, 0) == 0 && date.tm_hour == 12 && date.tm_min == 0 &&
+        date.tm_sec == 0) {
+        date.tm_hour = 0;
+        tx.setTransactionDate(date);
     }
+}
+
+void Wallet::upgradeLegacyRows(bool card) {
+    for (auto &tx: transactions) upgradeLegacyRow(tx, card);
 }
