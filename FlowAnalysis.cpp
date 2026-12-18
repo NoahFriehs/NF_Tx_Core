@@ -550,6 +550,8 @@ Measured measuredOf(const Analysis &a) {
         const Month &x = it->second;
         expenses += x.spend + x.fees + x.cash;
         saved += x.income - x.spend - x.fees - x.cash;
+        m.monthly.push_back({i, static_cast<double>(x.spend + x.fees + x.cash) / 100.0,
+                             static_cast<double>(x.income - x.spend - x.fees - x.cash) / 100.0});
     }
     m.valid = true;
     m.months = 12;

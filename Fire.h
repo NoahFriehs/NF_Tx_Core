@@ -3,7 +3,8 @@
 // monthly saving, Coast FIRE, a Monte Carlo spread of the way, and the phase
 // after the saving stops (withdrawing the expenses minus a pension). The
 // math runs in today's euros: the real return = (1 + nominal) / (1 +
-// inflation) - 1. The settings are one sheet line; the figures are computed
+// inflation) - 1, and every past input (spending, saving, measured months,
+// the history) is grown by the inflation from its month to today. The settings are one sheet line; the figures are computed
 // on every query.
 
 #ifndef NF_TX_CORE_FIRE_H
@@ -39,6 +40,9 @@ struct FireSettings {
     int stopYear = 0;
     int stopMonth = 0;
     int stopAge = 0;
+    //! true = the saving rises with inflation (constant in today's euros);
+    //! false = a flat amount in euros that loses value each year.
+    bool savingsIndexed = true;
 };
 
 namespace Fire {
@@ -46,13 +50,15 @@ namespace Fire {
 //! Parse + validate one settings line:
 //! "FI;<swrPct>;<expensesMonthly|->;<savingsMonthly|->;<returnPct>;
 //!  <volatilityPct>;<birthYear|->;<retireAge|->;<inflationPct>;
-//!  <pensionMonthly|->;<pensionAge|->;<endAge|->;<stop YYYY-MM|age|->".
+//!  <pensionMonthly|->;<pensionAge|->;<endAge|->;<stop YYYY-MM|age|->[;<indexed|flat>]".
 //! SWR in (0, 20], return (nominal) in [-10, 25], volatility in [0, 60],
 //! inflation in [-5, 20], amounts >= 0, birth year 1900..[currentYear], ages
 //! 30..100 (end age 50..120), a stop month 1900..2200. The older 8-field
 //! line held a REAL return: it loads as the nominal return that gives the
-//! same real one at the default 2 % inflation. false = rejected, [out]
-//! untouched.
+//! same real one at the default 2 % inflation. The saving field (absent =
+//! indexed; lineOf writes it only for flat): indexed = the saving rises with
+//! inflation, flat = the same euros every month, worth less each year.
+//! false = rejected, [out] untouched.
 bool parseLine(const std::string &line, int currentYear, FireSettings &out);
 
 //! The settings as a line (the inverse of parseLine).
@@ -74,7 +80,9 @@ std::string lineOf(const FireSettings &s);
 //!       below that NONE, <expenseMonths> still the span); no FIRE number
 //!       without positive expenses. savings AUTO = the series' inflow of its
 //!       last 365 days per month (scaled to a shorter span). months = until
-//!       the FIRE number at the real return, "-" beyond 100 years.
+//!       the FIRE number at the real return, "-" beyond 100 years. A flat
+//!       saving shrinks by the inflation every month here and in every
+//!       section below (CO's monthlyNeeded = its first month).
 //!   "CO;<age>;<retireAge>;<coastNumber>;<reached 0|1>;<monthlyNeeded|->" when
 //!       both ages are set and there is a FIRE number; monthlyNeeded = the
 //!       monthly saving that reaches the FIRE number by the retire age (0 when
@@ -104,13 +112,13 @@ std::string lineOf(const FireSettings &s);
 //!       fixed-seed 1000 paths, saving until the start, then withdrawing -
 //!       a start beyond the PJ horizon still gets its way there);
 //!       aliveShare = paths above 0 then
-//!   "AH;<YYYY-MM>;<V>" the series' value at each month's last day
+//!   "AH;<YYYY-MM>;<V>" the series' value at each month's last day, in today's euros
 std::vector<std::string> compute(const FireSettings &settings, double investableEur,
                                  const std::vector<SpendRow> &rows, const std::string &series,
                                  const std::tm &today);
 
 //! compute with the measured cash flows: when [measured] is valid (12 bank
-//! months) its expenses and saving replace the automatic ones (MEASURED,
+//! months) its expenses and saving (its months in today's euros) replace the automatic ones (MEASURED,
 //! 12 expense months); an override still wins.
 std::vector<std::string> compute(const FireSettings &settings, double investableEur,
                                  const std::vector<SpendRow> &rows, const std::string &series,

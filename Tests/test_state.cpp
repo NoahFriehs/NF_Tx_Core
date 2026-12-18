@@ -1842,9 +1842,11 @@ void testFire() {
         for (int i = 0; i < 12; ++i) rows.push_back(fireRow(2023 + (i + 1) / 12, (i + 1) % 12 + 1, 200));
         rows.push_back(fireRow(2024, 1, -100));
         rows.push_back(fireRow(2024, 1, 100));
+        // No inflation: the months count as recorded (today's euros: its own section).
         FireSettings s;
+        s.inflationPct = 0;
         auto out = Fire::compute(s, 30000, rows, "", today);
-        CHECK(out[0] == "FI;4;-;-;7.1;15;-;-;2;-;-;-;-");
+        CHECK(out[0] == "FI;4;-;-;7.1;15;-;-;0;-;-;-;-");
         // 2023-02 .. 2024-01: 12 x 200, the refund nets out; 2400 / 4 % = 60000.
         CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;2400;AUTO;12;60000;0.5;-;NONE;", 0) == 0);
 
@@ -1869,7 +1871,7 @@ void testFire() {
     SECTION("fire: the way there, Coast FIRE and the history");
     {
         FireSettings s;
-        CHECK(Fire::parseLine("FI;4;200;1000;0;0;1990;60", 2026, s));
+        CHECK(Fire::parseLine("FI;4;200;1000;0;0;1990;60;0;-;-;-;-", 2026, s));
         // Series: 365 days, 3650 in total inflow -> 304.38 a month (overridden here).
         const std::string series = "R;2026-01-01;100;50|R;2026-01-31;150;0|R;2026-02-10;170;20";
         auto out = Fire::compute(s, 50000, {}, series, today);
@@ -1883,7 +1885,7 @@ void testFire() {
         CHECK(hasLine(out, "AH;2026-01;150"));
         CHECK(hasLine(out, "AH;2026-02;170"));
 
-        CHECK(Fire::parseLine("FI;4;200;-;5;15;1990;60", 2026, s));
+        CHECK(Fire::parseLine("FI;4;200;-;5;15;1990;60;0;-;-;-;-", 2026, s));
         out = Fire::compute(s, 50000, {}, series, today);
         // Auto saving: 70 over the 41 days of the series -> 70 / 41 * 30.4375.
         CHECK(firstWithPrefix(out, "FN;").find(";51.97;AUTO;") != std::string::npos);
@@ -2002,6 +2004,64 @@ void testFire() {
         }
         CHECK(banded);
         CHECK(Fire::compute(s, 250000, {}, "", today) == out);
+    }
+
+    SECTION("fire: past inputs count in today's euros");
+    {
+        FireSettings s;
+        CHECK(Fire::parseLine("FI;4;-;-;7.1;15;-;-;2;-;-;-;-", 2026, s));
+        // 100 a month in 2025-03 .. 2026-02: each month grown by 2 % a year to 2026-03.
+        std::vector<SpendRow> rows;
+        for (int i = 0; i < 12; ++i) rows.push_back(fireRow(2025 + (i + 2) / 12, (i + 2) % 12 + 1, 100));
+        auto out = Fire::compute(s, 30000, rows, "", today);
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;1212.96;AUTO;12;30324.02;", 0) == 0);
+        // The saving and the history: a 1000 inflow and value twelve months back are 1020 today.
+        const std::string series = "R;2025-03-31;1000;1000|R;2026-03-10;500;0";
+        out = Fire::compute(s, 30000, {}, series, today);
+        CHECK(firstWithPrefix(out, "FN;").find(";89.99;AUTO;") != std::string::npos);
+        CHECK(hasLine(out, "AH;2025-03;1020"));
+        CHECK(hasLine(out, "AH;2026-03;500"));
+        // The measured months, the same way.
+        Flow::Measured m;
+        m.valid = true;
+        m.months = 12;
+        m.expensesMonthly = 100;
+        m.savingsMonthly = 50;
+        for (int i = 0; i < 12; ++i) m.monthly.push_back({2025 * 12 + 2 + i, 100, 50});
+        out = Fire::compute(s, 30000, {}, "", today, m);
+        CHECK(firstWithPrefix(out, "FN;").rfind("FN;30000;1212.96;MEASURED;12;30324.02;", 0) == 0);
+        CHECK(firstWithPrefix(out, "FN;").find(";50.54;MEASURED;") != std::string::npos);
+        // No inflation: as recorded.
+        CHECK(Fire::parseLine("FI;4;-;-;7.1;15;-;-;0;-;-;-;-", 2026, s));
+        CHECK(firstWithPrefix(Fire::compute(s, 30000, rows, "", today), "FN;").rfind("FN;30000;1200;AUTO;12;30000;", 0) == 0);
+    }
+
+    SECTION("fire: a flat saving loses value, an indexed one keeps it");
+    {
+        FireSettings s;
+        CHECK(Fire::parseLine("FI;4;1000;500;2;0;1990;60;2;-;-;-;-", 2026, s));
+        CHECK(s.savingsIndexed);
+        CHECK(Fire::lineOf(s) == "FI;4;1000;500;2;0;1990;60;2;-;-;-;-");
+        auto out = Fire::compute(s, 250000, {}, "", today);
+        CHECK(firstWithPrefix(out, "FN;") == "FN;250000;12000;MANUAL;0;300000;0.8333333333;500;MANUAL;100;2034-07");
+        CHECK(firstWithPrefix(Fire::compute(s, 10000, {}, "", today), "CO;") == "CO;36;60;300000;0;1006.94");
+
+        CHECK(Fire::parseLine("FI;4;1000;500;2;0;1990;60;2;-;-;-;-;flat", 2026, s));
+        CHECK(!s.savingsIndexed);
+        CHECK(Fire::lineOf(s) == "FI;4;1000;500;2;0;1990;60;2;-;-;-;-;flat");
+        CHECK(Fire::parseLine("FI;4;1000;500;2;0;1990;60;2;-;-;-;-;indexed", 2026, s) && s.savingsIndexed);
+        FireSettings untouched;
+        CHECK(!Fire::parseLine("FI;4;1000;500;2;0;1990;60;2;-;-;-;-;x", 2026, untouched));
+        CHECK(Fire::parseLine("FI;4;1000;500;2;0;1990;60;2;-;-;-;-;flat", 2026, s));
+        // 500 a month losing 2 % a year: 110 months instead of 100.
+        out = Fire::compute(s, 250000, {}, "", today);
+        CHECK(firstWithPrefix(out, "FN;") == "FN;250000;12000;MANUAL;0;300000;0.8333333333;500;MANUAL;110;2035-05");
+        CHECK(std::stod(SheetSerde::splitLine(firstWithPrefix(out, "PJ;1;"))[2]) < 256000);
+        CHECK(SheetSerde::splitLine(firstWithPrefix(out, "PJ;1;"))[2] ==
+              SheetSerde::splitLine(firstWithPrefix(out, "WP;1;"))[2]);
+        CHECK(firstWithPrefix(out, "WD;").rfind("WD;2035-05;", 0) == 0);
+        // The first month's saving that closes the gap when it does not grow.
+        CHECK(firstWithPrefix(Fire::compute(s, 10000, {}, "", today), "CO;") == "CO;36;60;300000;0;1264.07");
     }
 }
 

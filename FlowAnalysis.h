@@ -46,11 +46,19 @@ std::string rowKey(const BaseTransaction &tx);
 
 //! The figures the FIRE tracker takes from measured flows: the monthly
 //! averages of the last 12 months the bank data covers.
+struct MeasuredMonth {
+    int month = 0;                // year * 12 + month - 1
+    double expenses = 0;
+    double savings = 0;
+};
+
 struct Measured {
     bool valid = false;
     double expensesMonthly = 0;   // spend + fees + cash
     double savingsMonthly = 0;    // income - expenses
     int months = 0;               // bank months available
+    //! The averaged months, in the euros of their month.
+    std::vector<MeasuredMonth> monthly;
 };
 
 struct Input {
