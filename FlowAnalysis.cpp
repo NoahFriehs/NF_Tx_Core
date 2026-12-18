@@ -417,6 +417,7 @@ Analysis analyze(const Input &in) {
     for (const auto &tx: card)
         if (tx.getSource() != RowSourceTag::kBank) cardOnly.push_back(tx);
     a.cardSpend = Spending::rowsFrom(cardOnly);
+    Spending::applyAliases(a.cardSpend, in.aliases);
 
     applyTaught(a, in.taught);
     for (auto &r: a.bank)
@@ -575,6 +576,67 @@ void monthLines(const Analysis &a, std::vector<std::string> &out) {
         out.push_back("FM;" + monthText(i) + ";" + money(m.income) + ";" + money(m.spend) + ";" + money(m.fees) + ";" +
                       money(m.cash) + ";" + money(m.invest) + ";" + money(m.internal) + ";" + money(saveOf(m)) + ";" +
                       (bank ? "1" : "0"));
+    }
+}
+
+//! One kind's amounts of a month as FS lines, the largest first.
+void flowLines(const std::string &head, const std::map<std::string, long long> &byLabel,
+               std::vector<std::string> &out) {
+    std::vector<std::pair<std::string, long long>> sorted(byLabel.begin(), byLabel.end());
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto &x, const auto &y) { return x.second > y.second; });
+    for (const auto &[label, cents]: sorted)
+        if (cents != 0) out.push_back(head + esc(label) + ";" + money(cents));
+}
+
+void sankeyLines(const Analysis &a, const Input &in, std::vector<std::string> &out) {
+    int bankFirst, bankLast;
+    const auto months = monthsOf(a, bankFirst, bankLast);
+    if (bankFirst < 0) return;
+    // A partner is named as on its newest row (the bank rows are by day).
+    std::map<std::string, std::string> nameOf;
+    for (const auto &r: a.bank) nameOf[r.partnerKey.empty() ? r.partner : r.partnerKey] = r.partner;
+    auto label = [&nameOf](const BankRow &r) { return nameOf[r.partnerKey.empty() ? r.partner : r.partnerKey]; };
+    struct Split {
+        std::map<std::string, long long> income, spend, invest, internal;
+        std::map<SpendCategory, long long> card;
+        long long fees = 0, cash = 0;
+    };
+    std::map<int, Split> split;
+    for (const auto &r: a.bank) {
+        if (r.foreign) continue;
+        Split &x = split[monthIndexOfDay(r.day)];
+        switch (r.kind) {
+            case Kind::Income: x.income[label(r)] += r.cents; break;
+            case Kind::Spend:
+                if (!r.settled) x.spend[label(r)] -= r.cents;
+                break;
+            case Kind::Fee: x.fees -= r.cents; break;
+            case Kind::Cash: x.cash -= r.cents; break;
+            case Kind::Invest: x.invest[r.destination] -= r.cents; break;
+            case Kind::Internal: x.internal[label(r)] -= r.cents; break;
+            case Kind::Unknown: break;
+        }
+    }
+    for (const auto &s: a.cardSpend) {
+        const int m = s.year * 12 + s.month - 1;
+        if (m >= bankFirst && m <= bankLast) split[m].card[Spending::categoryOf(s, in.categoryOverrides)] += centsOf(s.eur);
+    }
+    for (const auto &[m, x]: split) {
+        const std::string head = "FS;" + monthText(m) + ";";
+        flowLines(head + "IN;INCOME;", x.income, out);
+        for (SpendCategory c: allSpendCategories()) {
+            const auto it = x.card.find(c);
+            if (it != x.card.end() && it->second != 0)
+                out.push_back(head + "OUT;CARD;" + spendCategoryToken(c) + ";" + money(it->second));
+        }
+        flowLines(head + "OUT;SPEND;", x.spend, out);
+        if (x.fees != 0) out.push_back(head + "OUT;FEE;-;" + money(x.fees));
+        if (x.cash != 0) out.push_back(head + "OUT;CASH;-;" + money(x.cash));
+        flowLines(head + "OUT;INVEST;", x.invest, out);
+        const auto it = months.find(m);
+        const long long save = it == months.end() ? 0 : saveOf(it->second);
+        if (save != 0) out.push_back(head + "OUT;SAVE;-;" + money(save));
+        flowLines(head + "OWN;INTERNAL;", x.internal, out);
     }
 }
 
@@ -762,6 +824,7 @@ std::vector<std::string> lines(const Input &input) {
     const Analysis a = analyze(input);
     std::vector<std::string> out;
     monthLines(a, out);
+    sankeyLines(a, input, out);
     destinationLines(a, out);
     linkLines(a, out);
     std::map<std::string, std::vector<const BankRow *>> outByPartner, inByPartner;

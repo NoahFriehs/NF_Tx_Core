@@ -313,6 +313,8 @@ Flow::Input DataHolder::flowInputLocked(const std::string &ownIbans) const {
         in.taught.push_back(std::move(t));
     }
     for (const auto &a: sheet_.getOwnAccounts()) in.ownIbans.insert(a.iban);
+    in.categoryOverrides = sheet_.overrideMap();
+    in.aliases = sheet_.aliasMap();
     for (const auto &iban: TextUtil::splitRaw(ownIbans, '|'))
         if (!iban.empty()) in.ownIbans.insert(iban);
     in.today = DateUtil::epochDay(SheetSerde::todayWallClock());

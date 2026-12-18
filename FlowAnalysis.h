@@ -10,10 +10,12 @@
 #ifndef NF_TX_CORE_FLOWANALYSIS_H
 #define NF_TX_CORE_FLOWANALYSIS_H
 
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "Spending.h"
 #include "Transaction/BaseTransaction.h"
 
 namespace Flow {
@@ -67,6 +69,9 @@ struct Input {
     std::vector<Taught> taught;
     //! The user's other own IBANs (the imported own IBAN column adds itself).
     std::set<std::string> ownIbans;
+    //! The user's merchant categories and merges (the card spend's categories).
+    std::map<std::string, SpendCategory> categoryOverrides;
+    std::map<std::string, std::string> aliases;
     long long today = 0;   // days since 1970-01-01
 };
 
@@ -79,6 +84,14 @@ struct Input {
 //!       less from them, save = income - spend - fees - cash - invest (not
 //!       clamped; internal is part of it); bank = the month lies inside the
 //!       bank data's span (else income and save are unknown, not 0)
+//!   "FS;<YYYY-MM>;<IN|OUT|OWN>;<kind>;<label|->;<eur>"
+//!       a bank month's money split for the Sankey, signed (a negative OUT
+//!       amount is money in: a refund over the month's spend, a payout over
+//!       the deposits, a negative save); IN sums to OUT per month. IN INCOME
+//!       per partner; OUT CARD per spend category token, SPEND per bank
+//!       partner (refunds netted), FEE, CASH, INVEST per destination, SAVE
+//!       (FM's save); OWN INTERNAL per own account, outside the balance (the
+//!       save holds it). Only months inside the bank span; 0 amounts left out
 //!   "FD;<INVEST|INTERNAL|INCOME>;<destination>;<eur>;<rows>;<firstDay>;<lastDay>"
 //!       per destination, the largest first: a broker's source tag
 //!       ("tr", "kraken", "mapped:<profile>" ...), else the partner

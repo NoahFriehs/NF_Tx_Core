@@ -370,10 +370,96 @@ static void testFlowLinkedFixture() {
     clearAll();
 }
 
+//! Sum of the signed FS amounts of [month] on [side].
+double sideSum(const std::vector<std::string> &out, const std::string &month, const std::string &side) {
+    double sum = 0;
+    for (const auto &l: withPrefix(out, "FS;" + month + ";" + side + ";")) {
+        double v = 0;
+        SheetSerde::parseDecimal(field(l, 5), v);
+        sum += v;
+    }
+    return sum;
+}
+
+static void testFlowSankey() {
+    SECTION("flows: the per-month money flow (FS) behind the Sankey");
+    loadModel();
+    auto out = coreQuery("FLOWS");
+    // January: income per partner; card spend per category, bank spend per
+    // partner (the refund netted, the card settlement left out); invest per
+    // broker; the saved rest. Money in = money out.
+    CHECK((withPrefix(out, "FS;2025-01;") == std::vector<std::string>{
+            "FS;2025-01;IN;INCOME;Employer GmbH;3000",
+            "FS;2025-01;IN;INCOME;Bank;0.12",
+            "FS;2025-01;OUT;CARD;DINING;42.5",
+            "FS;2025-01;OUT;SPEND;Me Savings;1000",
+            "FS;2025-01;OUT;SPEND;Supermarkt;45",
+            "FS;2025-01;OUT;SPEND;Streaming AG;9.99",
+            "FS;2025-01;OUT;FEE;-;4.9",
+            "FS;2025-01;OUT;CASH;-;100",
+            "FS;2025-01;OUT;INVEST;tr;750",
+            "FS;2025-01;OUT;SAVE;-;1047.73"}));
+    // March: the payout back from the broker nets against its transfer.
+    CHECK(withPrefix(out, "FS;2025-03;OUT;INVEST;") == std::vector<std::string>{"FS;2025-03;OUT;INVEST;tr;400"});
+    for (const char *m: {"2025-01", "2025-02", "2025-03", "2025-04", "2025-05"})
+        CHECK_NEAR(sideSum(out, m, "IN"), sideSum(out, m, "OUT"), 0.001);
+
+    // A user's category for a card merchant moves its band.
+    CHECK(sheetSet("CM;o1;Bistro;TRAVEL"));
+    out = coreQuery("FLOWS");
+    CHECK(withPrefix(out, "FS;2025-01;OUT;CARD;") == std::vector<std::string>{"FS;2025-01;OUT;CARD;TRAVEL;42.5"});
+    CHECK(sheetDelete("CMo1"));
+
+    // An own account: the transfer leaves the spend and is named apart; the
+    // saved rest keeps it (it is still the user's money).
+    const auto own = coreQuery("FLOWS;AT000000000000000055");
+    CHECK(withPrefix(own, "FS;2025-01;OWN;") == std::vector<std::string>{"FS;2025-01;OWN;INTERNAL;Me Savings;1000"});
+    CHECK(withPrefix(own, "FS;2025-01;OUT;SAVE;") == std::vector<std::string>{"FS;2025-01;OUT;SAVE;-;2047.73"});
+    CHECK(withPrefix(own, "FS;2025-01;OUT;SPEND;Me Savings;").empty());
+    CHECK_NEAR(sideSum(own, "2025-01", "IN"), sideSum(own, "2025-01", "OUT"), 0.001);
+    clearAll();
+
+    // A month spending more than came in: the saved rest is negative.
+    const std::vector<std::string> bank = {
+            kStmkHeader,
+            bankRow("01.06.2025", "Employer GmbH", "AT000000000000000011", "1.000,00", "Gehalt", "N01"),
+            bankRow("10.06.2025", "Car Dealer", "AT000000000000000088", "-1.600,00", "Auto", "N02"),
+    };
+    CHECK(initWithData(bank, Mode::Custom, "tests.log", 0));
+    out = coreQuery("FLOWS");
+    CHECK(withPrefix(out, "FS;2025-06;OUT;SAVE;") == std::vector<std::string>{"FS;2025-06;OUT;SAVE;-;-600"});
+    CHECK_NEAR(sideSum(out, "2025-06", "IN"), sideSum(out, "2025-06", "OUT"), 0.001);
+    clearAll();
+
+    // Card rows only: no income known, no money flow.
+    CHECK(initWithData(curveLines(), Mode::CurveCard, "tests.log", 0));
+    CHECK(withPrefix(coreQuery("FLOWS"), "FS;").empty());
+    clearAll();
+
+    // The twin: every bank month balances, and only bank months carry FS.
+    const auto twin = loadFixture("stmk_umsaetze.csv");
+    if (twin.empty()) return;
+    CHECK(initWithData(twin, Mode::Custom, "tests.log", 0));
+    out = coreQuery("FLOWS");
+    size_t months = 0;
+    for (const auto &l: withPrefix(out, "FM;")) {
+        const std::string m = field(l, 1);
+        if (field(l, 9) != "1") {
+            CHECK(withPrefix(out, "FS;" + m + ";").empty());
+            continue;
+        }
+        CHECK_NEAR(sideSum(out, m, "IN"), sideSum(out, m, "OUT"), 0.001);
+        if (!withPrefix(out, "FS;" + m + ";").empty()) ++months;
+    }
+    CHECK(months > 12);
+    clearAll();
+}
+
 void testFlows() {
     testFlowClassification();
     testFlowTaught();
     testFlowEdges();
     testFlowCoincidence();
     testFlowLinkedFixture();
+    testFlowSankey();
 }
