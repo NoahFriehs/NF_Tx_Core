@@ -211,8 +211,9 @@ std::string exportCsv();
 //! see BalanceSheet::alertCheck for the state machine): evaluates the
 //! sheet's price alerts against the core's current EUR prices (the
 //! same hierarchy the valuation uses) and the goal-achieved state
-//! against the snapshot's GP condition; returns the FIRED lines
-//! ("FIRED;PRICE;..." / "FIRED;GOAL;...") for the caller to deliver as
+//! against the snapshot's GP condition, the budgets and the recent
+//! subscription raises; returns the FIRED lines ("FIRED;PRICE;...",
+//! "FIRED;GOAL;...", "FIRED;BUDGET;...", "FIRED;RAISE;...") for the caller to deliver as
 //! notifications. The app renders; the core owns the state, the
 //! thresholds and the math, and persists any latch flip itself - the
 //! fired list is the ONLY thing that crosses the C boundary. Empty

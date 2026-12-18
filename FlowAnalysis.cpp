@@ -704,24 +704,36 @@ void unmatchedLines(const Analysis &a, const std::map<std::string, std::vector<c
     }
 }
 
-void mandateLines(const Analysis &a, std::vector<std::string> &out) {
-    std::map<std::pair<std::string, std::string>, std::vector<const BankRow *>> mandates;
+std::vector<Mandate> mandatesOf(const Analysis &a) {
+    std::map<std::pair<std::string, std::string>, std::vector<const BankRow *>> groups;
     for (const auto &r: a.bank)
-        if (!r.foreign && r.cents < 0 && !r.mandate.empty()) mandates[{r.creditor, r.mandate}].push_back(&r);
-    std::vector<std::pair<long long, std::string>> subs;
-    for (const auto &[id, rows]: mandates) {
-        const BankRow *last = rows.back();
-        const long long lastCents = -last->cents;
-        const long long prevCents = rows.size() > 1 ? -rows[rows.size() - 2]->cents : lastCents;
-        const bool raised = static_cast<double>(lastCents) > 1.01 * static_cast<double>(prevCents) &&
-                            lastCents - prevCents > 50;
-        subs.emplace_back(last->day, "FA;" + esc(id.first) + ";" + esc(id.second) + ";" + esc(last->partner) + ";" +
-                                     std::to_string(rows.size()) + ";" + money(lastCents) + ";" + money(prevCents) +
-                                     ";" + DateUtil::isoDay(rows.front()->day) + ";" + DateUtil::isoDay(last->day) +
-                                     ";" + (raised ? "1" : "0"));
+        if (!r.foreign && r.cents < 0 && !r.mandate.empty()) groups[{r.creditor, r.mandate}].push_back(&r);
+    std::vector<Mandate> out;
+    for (const auto &[id, rows]: groups) {
+        Mandate m;
+        m.creditor = id.first;
+        m.mandate = id.second;
+        m.partner = rows.back()->partner;
+        m.payments = static_cast<int>(rows.size());
+        m.lastCents = -rows.back()->cents;
+        m.prevCents = rows.size() > 1 ? -rows[rows.size() - 2]->cents : m.lastCents;
+        m.firstDay = rows.front()->day;
+        m.lastDay = rows.back()->day;
+        m.raised = static_cast<double>(m.lastCents) > 1.01 * static_cast<double>(m.prevCents) &&
+                   m.lastCents - m.prevCents > 50;
+        out.push_back(std::move(m));
     }
-    std::stable_sort(subs.begin(), subs.end(), [](const auto &x, const auto &y) { return x.first > y.first; });
-    for (auto &s: subs) out.push_back(std::move(s.second));
+    std::stable_sort(out.begin(), out.end(), [](const Mandate &x, const Mandate &y) { return x.lastDay > y.lastDay; });
+    return out;
+}
+
+void mandateLines(const Analysis &a, std::vector<std::string> &out) {
+    for (const auto &m: mandatesOf(a)) {
+        out.push_back("FA;" + esc(m.creditor) + ";" + esc(m.mandate) + ";" + esc(m.partner) + ";" +
+                      std::to_string(m.payments) + ";" + money(m.lastCents) + ";" + money(m.prevCents) + ";" +
+                      DateUtil::isoDay(m.firstDay) + ";" + DateUtil::isoDay(m.lastDay) + ";" +
+                      (m.raised ? "1" : "0"));
+    }
 }
 
 void salaryLines(const std::map<std::string, std::vector<const BankRow *>> &inByPartner,
@@ -867,6 +879,8 @@ std::vector<std::string> candidates(const Input &input, const std::string &bankK
     }
     return out;
 }
+
+std::vector<Mandate> mandates(const Input &input) { return mandatesOf(analyze(input)); }
 
 Measured measured(const Input &input) { return measuredOf(analyze(input)); }
 

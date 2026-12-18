@@ -604,6 +604,27 @@ std::vector<std::string> DataHolder::budgetCheckLocked(const std::tm &today, boo
     return fired;
 }
 
+//! A raise older than this many days stays silent: the first pass after an
+//! import would otherwise post every raise of the past years at once.
+static constexpr long long kRaiseRecentDays = 45;
+
+std::vector<std::string> DataHolder::raiseCheckLocked(const std::tm &today, bool &changed) {
+    const long long day = DateUtil::epochDay(today);
+    auto esc = [](const std::string &s) { return s.empty() ? std::string("-") : SheetSerde::escapeField(s); };
+    std::vector<std::string> fired;
+    for (const auto &m: Flow::mandates(flowInputLocked(""))) {
+        if (!m.raised || day - m.lastDay > kRaiseRecentDays) continue;
+        const std::string lastDay = DateUtil::isoDay(m.lastDay);
+        if (sheet_.raiseLatch(m.creditor, m.mandate) == lastDay) continue;
+        sheet_.setRaiseLatch(m.creditor, m.mandate, lastDay);
+        changed = true;
+        fired.push_back("FIRED;RAISE;" + esc(m.creditor) + ";" + esc(m.mandate) + ";" + esc(m.partner) + ";" +
+                        SheetSerde::formatCents(static_cast<double>(m.prevCents) / 100.0) + ";" +
+                        SheetSerde::formatCents(static_cast<double>(m.lastCents) / 100.0) + ";" + lastDay);
+    }
+    return fired;
+}
+
 std::vector<std::string> DataHolder::alertCheck() {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     if (!transactionManager) return {};
@@ -619,6 +640,9 @@ std::vector<std::string> DataHolder::alertCheck() {
             },
             SheetSerde::todayWallClock(), stateChanged);
     for (auto &line: budgetCheckLocked(SheetSerde::todayWallClock(), stateChanged)) {
+        firedLines.push_back(std::move(line));
+    }
+    for (auto &line: raiseCheckLocked(SheetSerde::todayWallClock(), stateChanged)) {
         firedLines.push_back(std::move(line));
     }
     if (stateChanged) {

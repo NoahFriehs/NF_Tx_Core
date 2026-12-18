@@ -79,6 +79,14 @@ public:
     //! Drops latches of other months and of deleted budgets; true = any dropped.
     bool pruneBudgetLatches(const std::string &month);
 
+    //! The core-owned subscription-raise latches: creditor + mandate -> the
+    //! day ("YYYY-MM-DD") of the raised payment already notified. Never
+    //! user-editable (setLine rejects "RX"); persisted as
+    //! "RX;<creditor>;<mandate>;<day>", kept out of the own export (a
+    //! restore re-notifies at most the raises of the last weeks).
+    std::string raiseLatch(const std::string &creditor, const std::string &mandate) const;
+    void setRaiseLatch(const std::string &creditor, const std::string &mandate, const std::string &day);
+
     //! The core-owned goal-achieved latches (goal id -> latch). A latch
     //! EXISTS only while its goal is latched as reached (the fired state
     //! is the only non-default state; it re-arms automatically when the
@@ -387,6 +395,7 @@ private:
     FireSettings fire_;
     bool fireSet_ = false;
     std::map<std::string, int> budgetLatches_;
+    std::map<std::pair<std::string, std::string>, std::string> raiseLatches_;
     std::map<std::string, double> sheetValues_;
 };
 

@@ -455,6 +455,57 @@ static void testFlowSankey() {
     clearAll();
 }
 
+//! [daysAgo] days before today as the statement's "dd.mm.yyyy".
+static std::string statementDay(long long daysAgo) {
+    const std::string iso = DateUtil::isoDay(DateUtil::epochDay(SheetSerde::todayWallClock()) - daysAgo);
+    return iso.substr(8, 2) + "." + iso.substr(5, 2) + "." + iso.substr(0, 4);
+}
+
+static void testFlowRaiseAlert() {
+    SECTION("flows: a subscription raise notifies once per raise, recent raises only");
+    const std::vector<std::string> base = {
+            kStmkHeader,
+            bankRow(statementDay(70), "Streaming AG", "DE000000000000000044", "-9,99", "Abo", "R01", "EUR", "MD1", "CR1"),
+            bankRow(statementDay(40), "Streaming AG", "DE000000000000000044", "-9,99", "Abo", "R02", "EUR", "MD1", "CR1"),
+            bankRow(statementDay(10), "Streaming AG", "DE000000000000000044", "-12,99", "Abo", "R03", "EUR", "MD1", "CR1"),
+            // An old raise (the newest payment 100 days ago) stays silent.
+            bankRow(statementDay(160), "Gym", "", "-30,00", "", "R04", "EUR", "MD2", "CR2"),
+            bankRow(statementDay(130), "Gym", "", "-30,00", "", "R05", "EUR", "MD2", "CR2"),
+            bankRow(statementDay(100), "Gym", "", "-35,00", "", "R06", "EUR", "MD2", "CR2"),
+            // A cent-level rise is no raise.
+            bankRow(statementDay(35), "Strom AG", "", "-60,00", "", "R07", "EUR", "MD3", "CR3"),
+            bankRow(statementDay(5), "Strom AG", "", "-60,20", "", "R08", "EUR", "MD3", "CR3"),
+    };
+    CHECK(initWithData(base, Mode::Custom, "tests.log", 0));
+    const std::string raised = "FIRED;RAISE;CR1;MD1;Streaming AG;9.99;12.99;" +
+                               DateUtil::isoDay(DateUtil::epochDay(SheetSerde::todayWallClock()) - 10);
+    CHECK((alertCheck() == std::vector<std::string>{raised}));
+    CHECK(alertCheck().empty());
+
+    // The latch is core-owned sheet state: saved, kept out of the own export.
+    const std::tm today = SheetSerde::todayWallClock();
+    const std::string text = DataHolder::getInstance().getSheet().serialize(today);
+    CHECK(text.find("RX;CR1;MD1;") != std::string::npos);
+    CHECK(DataHolder::getInstance().getSheet().serialize(today, false).find("RX;") == std::string::npos);
+    BalanceSheet copy;
+    CHECK(copy.parse(text) == 0);
+    CHECK(copy.serialize(today) == text);
+    CHECK(!sheetSet("RX;CR1;MD1;2025-01-01"));
+
+    // A later raise of the same mandate notifies again.
+    auto more = base;
+    more.push_back(bankRow(statementDay(2), "Streaming AG", "DE000000000000000044", "-14,99", "Abo", "R09", "EUR",
+                           "MD1", "CR1"));
+    CHECK(appendWithData({kStmkHeader, more.back()}, Mode::Custom, "tests.log", 0));
+    const auto again = alertCheck();
+    CHECK(again.size() == 1 && field(again.front(), 5) == "12.99" && field(again.front(), 6) == "14.99");
+    CHECK(alertCheck().empty());
+    // The delete-all wipe drops the latches with the sheet.
+    clearAll();
+    sheetClear();
+    CHECK(DataHolder::getInstance().getSheet().serialize(today).find("RX;") == std::string::npos);
+}
+
 void testFlows() {
     testFlowClassification();
     testFlowTaught();
@@ -462,4 +513,5 @@ void testFlows() {
     testFlowCoincidence();
     testFlowLinkedFixture();
     testFlowSankey();
+    testFlowRaiseAlert();
 }

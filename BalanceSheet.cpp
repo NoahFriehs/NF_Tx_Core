@@ -73,6 +73,15 @@ void BalanceSheet::setBudgetLatch(const std::string &budgetId, const std::string
     budgetLatches_[budgetId + ";" + month] = level;
 }
 
+std::string BalanceSheet::raiseLatch(const std::string &creditor, const std::string &mandate) const {
+    const auto it = raiseLatches_.find({creditor, mandate});
+    return it == raiseLatches_.end() ? std::string() : it->second;
+}
+
+void BalanceSheet::setRaiseLatch(const std::string &creditor, const std::string &mandate, const std::string &day) {
+    raiseLatches_[{creditor, mandate}] = day;
+}
+
 bool BalanceSheet::pruneBudgetLatches(const std::string &month) {
     bool dropped = false;
     for (auto it = budgetLatches_.begin(); it != budgetLatches_.end();) {
@@ -578,6 +587,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
         text += "BX;" + key + ";" + std::to_string(level);
     }
     if (withSheetValues) {
+        for (const auto &[key, day]: raiseLatches_) {
+            if (!text.empty()) text += '\n';
+            text += "RX;" + SheetSerde::escapeField(key.first) + ";" + SheetSerde::escapeField(key.second) + ";" + day;
+        }
         for (const auto &[day, eur]: sheetValues_) {
             if (!text.empty()) text += '\n';
             text += "SV;" + day + ";" + SheetSerde::formatDecimalSigned(eur);
@@ -644,6 +657,13 @@ bool BalanceSheet::loadLine(const std::string &line) {
         int level = 0;
         if (!parseBudgetLatchLine(line, id, level)) return false;
         budgetLatches_[id] = level;
+        return true;
+    }
+    if (kind == "RX") {
+        const std::vector<std::string> f = SheetSerde::splitLine(line);
+        int y, m, d;
+        if (f.size() != 4 || f[2].empty() || !SheetSerde::parseDate(f[3], y, m, d)) return false;
+        raiseLatches_[{f[1], f[2]}] = f[3];
         return true;
     }
     if (kind == "SV") {

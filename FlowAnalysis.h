@@ -63,6 +63,21 @@ struct Measured {
     std::vector<MeasuredMonth> monthly;
 };
 
+//! A direct-debit mandate (the subscription key: creditor + mandate id)
+//! and its last two payments; the FA line's record.
+struct Mandate {
+    std::string creditor;
+    std::string mandate;
+    std::string partner;          // the newest payment's partner
+    int payments = 0;
+    long long lastCents = 0;      // the newest payment, positive
+    long long prevCents = 0;      // the one before (= last with one payment)
+    long long firstDay = 0;
+    long long lastDay = 0;
+    //! The newest payment is over 1 % and over 0.50 EUR above the one before.
+    bool raised = false;
+};
+
 struct Input {
     const std::vector<BaseTransaction> *card = nullptr;     // the card ledger (bank rows included)
     const std::vector<BaseTransaction> *ledger = nullptr;   // the exchange / broker rows
@@ -125,6 +140,9 @@ std::vector<std::string> lines(const Input &input);
 //! 14 days, the closest amount first, at most 20:
 //! "FO;<otherKey>;<day>;<eur>;<source>;<text>".
 std::vector<std::string> candidates(const Input &input, const std::string &bankKey);
+
+//! The direct-debit mandates of [input], the newest payment first.
+std::vector<Mandate> mandates(const Input &input);
 
 //! The measured FIRE figures of [input] (valid with 12+ bank months).
 Measured measured(const Input &input);

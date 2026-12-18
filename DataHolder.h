@@ -260,6 +260,9 @@ private:
     // budget, month and level (only the highest new level of a pass);
     // [changed] = a latch was set or pruned.
     std::vector<std::string> budgetCheckLocked(const std::tm &today, bool &changed);
+    //! "FIRED;RAISE;<creditor>;<mandate>;<partner>;<prevEur>;<lastEur>;<lastDay>"
+    //! per raised mandate whose raised payment is recent and not notified yet.
+    std::vector<std::string> raiseCheckLocked(const std::tm &today, bool &changed);
 
     bool initialized_ = false;
     mutable std::mutex mutexData; // mutable allows locking in const functions
