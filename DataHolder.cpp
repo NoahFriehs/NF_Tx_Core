@@ -432,7 +432,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     }
     if (head == "BANK") {
         const auto &card = transactionManager->getCardTransactions();
-        auto lines = Bank::lines(Bank::accounts(card, bankAnchorsLocked()));
+        auto lines = Bank::lines(Bank::accounts(card, bankAnchorsLocked(), Flow::spentByAccount(flowInputLocked(""))));
         // The card rows that are no bank rows: whether a card scope exists.
         const auto cardRows = std::count_if(card.begin(), card.end(), [](const BaseTransaction &tx) {
             return tx.getSource() != RowSourceTag::kBank;

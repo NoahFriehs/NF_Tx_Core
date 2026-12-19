@@ -70,6 +70,7 @@ struct CardPay {
 
 struct BankRow {
     std::string key;
+    std::string account;      // the bank account (the row's wallet)
     long long day = 0;
     long long cents = 0;
     std::string partner;      // the name, else the text
@@ -228,6 +229,7 @@ std::vector<BankRow> bankRowsOf(const std::vector<BaseTransaction> &card, std::s
         const TransactionData d = tx.getTransactionData();
         BankRow r;
         r.key = rowKey(tx);
+        r.account = d.transactionTypeString;
         r.day = dayOf(d.transactionDate);
         r.cents = centsOf(d.amount);
         r.purpose = d.description;
@@ -916,6 +918,18 @@ std::vector<std::string> candidates(const Input &input, const std::string &bankK
 std::vector<Mandate> mandates(const Input &input) { return mandatesOf(analyze(input)); }
 
 std::vector<SpendRow> spendRows(const Input &input) { return bankSpendOf(analyze(input)); }
+
+std::map<std::string, double> spentByAccount(const Input &input) {
+    const Analysis a = analyze(input);
+    std::map<std::string, double> out;
+    for (const auto &r: a.bank) {
+        if (!countsAsSpend(r)) continue;
+        const SpendRow s = spendRowOf(r);
+        if (s.year < Spending::kFirstSpendYear || s.year > Spending::kLastSpendYear) continue;
+        out[r.account] += s.eur;
+    }
+    return out;
+}
 
 Measured measured(const Input &input) { return measuredOf(analyze(input)); }
 

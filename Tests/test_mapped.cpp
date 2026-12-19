@@ -3,6 +3,7 @@
 #include "test_util.h"
 #include <algorithm>
 #include <sstream>
+#include "../FlowAnalysis.h"
 #include "../MappedCsv.h"
 
 using MappedCsv::Kind;
@@ -590,10 +591,20 @@ static void testBankAccount() {
     CHECK(tagged == 1004);
     tm->calculateWalletBalances();
     CHECK_NEAR(tm->getTotalMoneySpentCard(), 0.0, 1e-9);
-    // Balance = the net flow without a known balance; spent = the Spending rule.
+    // Balance = the net flow without a known balance; spent = the classified spend.
     CHECK((coreQuery("BANK") == std::vector<std::string>{
-            "BANK;Sparkasse Stmk;60188.28;200305.01;260493.29;200305.01;0;2023-01-02", "CARDROWS;0"}));
+            "BANK;Sparkasse Stmk;60188.28;178987.55;260493.29;200305.01;0;2023-01-02", "CARDROWS;0"}));
     CHECK(sheetSnapshot().front() == "NW;60188.28;0;0;60188.28");
+    // The account's spent = the Spending views' bank rows (no broker or own-account moves).
+    Flow::Input flowIn;
+    flowIn.card = &tm->getCardTransactions();
+    flowIn.ledger = &tm->getTransactions();
+    double bankSpend = 0.0;
+    for (const auto &r: Flow::spendRows(flowIn)) bankSpend += r.eur;
+    CHECK(bankSpend > 1.0 && bankSpend < 200305.01 - 1.0);
+    const auto bankLine = coreQuery("BANK").front();
+    const auto spentField = bankLine.substr(bankLine.find(';', bankLine.find(';', 5) + 1) + 1);
+    CHECK_NEAR(std::stod(spentField.substr(0, spentField.find(';'))), bankSpend, 0.005);
     auto series = coreQuery("BANKSERIES");
     CHECK(series.size() == 563);
     CHECK(!series.empty() && series.front() == "BD;2023-01-02;-84.52");
@@ -602,7 +613,7 @@ static void testBankAccount() {
     // A known balance on a day anchors the account: before and after it.
     CHECK(sheetSet("BK;bk-1;Sparkasse Stmk;2024-12-31;10000"));
     CHECK((coreQuery("BANK") == std::vector<std::string>{
-            "BANK;Sparkasse Stmk;41475.23;200305.01;260493.29;200305.01;1;2023-01-02", "CARDROWS;0"}));
+            "BANK;Sparkasse Stmk;41475.23;178987.55;260493.29;200305.01;1;2023-01-02", "CARDROWS;0"}));
     CHECK(sheetSnapshot().front() == "NW;41475.23;0;0;41475.23");
     series = coreQuery("BANKSERIES");
     std::string lastOf2024;

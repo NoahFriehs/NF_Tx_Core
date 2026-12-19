@@ -1,6 +1,7 @@
 #ifndef NF_TX_CORE_BANK_H
 #define NF_TX_CORE_BANK_H
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,7 @@ struct Account {
     //! Without an anchor the statement's net flow (as if it opened at 0),
     //! else anchored: anchor - the flows up to its day + all flows.
     double balance = 0;
-    //! Payments less refunds, the Spending rule.
+    //! The account's share of the spending views (Flow::spentByAccount).
     double spent = 0;
     double in = 0;
     double out = 0;
@@ -31,9 +32,11 @@ struct Account {
     std::string firstDay;
 };
 
-//! One entry per bank account (by name), EUR rows only.
+//! One entry per bank account (by name), EUR rows only; [spentByAccount]
+//! = the classified spend per account (absent = 0).
 std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactions,
-                              const std::vector<Anchor> &anchors);
+                              const std::vector<Anchor> &anchors,
+                              const std::map<std::string, double> &spentByAccount = {});
 
 //! The sum of the accounts' balances (the net-worth part).
 double total(const std::vector<Account> &accounts);

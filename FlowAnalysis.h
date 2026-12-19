@@ -150,6 +150,9 @@ std::vector<std::string> candidates(const Input &input, const std::string &bankK
 //! the card rows).
 std::vector<SpendRow> spendRows(const Input &input);
 
+//! The spendRows() total per bank account (the row's wallet name).
+std::map<std::string, double> spentByAccount(const Input &input);
+
 //! The direct-debit mandates of [input], the newest payment first.
 std::vector<Mandate> mandates(const Input &input);
 

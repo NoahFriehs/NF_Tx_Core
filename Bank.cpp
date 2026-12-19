@@ -8,7 +8,6 @@
 #include "FileLog.h"
 #include "RowSource.h"
 #include "SheetSerde.h"
-#include "Spending.h"
 
 namespace Bank {
 namespace {
@@ -62,7 +61,8 @@ std::map<std::string, const Anchor *> anchorsByAccount(const std::vector<Anchor>
 } // namespace
 
 std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactions,
-                              const std::vector<Anchor> &anchors) {
+                              const std::vector<Anchor> &anchors,
+                              const std::map<std::string, double> &spentByAccount) {
     const auto flows = flowsOf(cardTransactions);
     const auto anchorOf = anchorsByAccount(anchors);
     std::vector<Account> out;
@@ -83,9 +83,8 @@ std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactio
         }
         a.in = static_cast<double>(in);
         a.out = static_cast<double>(out_);
-        long double spent = 0.0L;
-        for (const auto &r: Spending::rowsFrom(f.rows)) spent += r.eur;
-        a.spent = static_cast<double>(spent);
+        const auto spent = spentByAccount.find(name);
+        a.spent = spent == spentByAccount.end() ? 0.0 : spent->second;
         a.firstDay = f.byDay.empty() ? "" : f.byDay.begin()->first;
         out.push_back(a);
     }
