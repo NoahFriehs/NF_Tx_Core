@@ -210,6 +210,29 @@ void testStateV6() {
         CHECK(rowKeys(loaded.getCardTransactions()) == rowKeys(tm.getCardTransactions()));
     }
 
+    SECTION("export: a multi-line description with ';' and '%' comes back as it was");
+    {
+        const std::vector<std::string> lines = {
+                "Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,To Amount,Native Currency,"
+                "Native Amount,Native Amount (in USD),Transaction Kind,Transaction Hash",
+                "2024-03-01 10:00:00,\"Buy BTC; 100% first",
+                "second line\",BTC,0.01,,,EUR,500,540,crypto_purchase,",
+        };
+        auto tm = buildTmFromCdcLines(lines);
+        const std::string text = "Buy BTC; 100% first\nsecond line";
+        bool live = false;
+        for (const auto &tx: tm->getTransactions()) live = live || tx.getTransactionData().description == text;
+        CHECK(live);
+        BalanceSheet empty;
+        std::tm now{};
+        TransactionManager restored;
+        std::string section;
+        CHECK(restored.restoreOwnExport(fileLines(CsvExport::buildCsvFile(*tm, empty, now)), section) > 0);
+        bool back = false;
+        for (const auto &tx: restored.getTransactions()) back = back || tx.getTransactionData().description == text;
+        CHECK(back);
+    }
+
     SECTION("state v6: the restored-base flag survives a load (no double rows on append)");
     {
         const auto lines = loadFixture("cdc_crypto.csv");
