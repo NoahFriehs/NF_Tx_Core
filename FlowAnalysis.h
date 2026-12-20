@@ -113,9 +113,11 @@ struct Input {
 //!       ("tr", "kraken", "mapped:<profile>" ...), else the partner
 //!   "FK;<bankKey>;<kind>;<how>;<day>;<eur>;<text>;<otherKey|->;<otherDay|->;
 //!    <otherEur>;<otherSource|->;<taughtId|->"
-//!       a bank row with a link or a ruling; how = EXACT, COVER (98 % or
-//!       more of the amount), PARTNER (2+ of the partner's other rows are
-//!       linked, one exact or taught), SETTLED (a card payment),
+//!       a bank row with a link or a ruling; how = EXACT (the closest
+//!       pair first), COVER (98 % or more of the amount), PARTNER (2+ of
+//!       the partner's other rows are linked, one exact or taught, and half
+//!       or more of its outflows inside the linked accounts' spans), SETTLED
+//!       (a card payment),
 //!       BATCH (a day's card payments), TOPUP (a card top-up), TAUGHT
 //!   "FU;<bankKey>;<day>;<eur>;<partner>;<purpose>;<recurring 0|1>"
 //!       the outflows classified as plain spend (no link, no rule), the
@@ -137,6 +139,10 @@ struct Input {
 //!   "FW;NOBANK" no bank rows at all
 std::vector<std::string> lines(const Input &input);
 
+//! The broker rows: EUR deposits / payouts (BlockPit's EUR transfers by
+//! their label), and EUR-priced buys of an account no EUR deposit funds; a
+//! BlockPit withdrawal and an equal deposit within 2 days (EUR moved between
+//! two exchanges) are neither.
 //! The rows a user may link [bankKey] to: deposits, buys and payouts within
 //! 14 days, the closest amount first, at most 20:
 //! "FO;<otherKey>;<day>;<eur>;<source>;<text>".

@@ -350,6 +350,131 @@ static void testFlowCoincidence() {
     clearAll();
 }
 
+//! One BlockPit export row (13 columns).
+std::string blockPitRow(const std::string &stamp, const std::string &integration, const std::string &label,
+                        const std::string &outAsset, const std::string &outAmount, const std::string &inAsset,
+                        const std::string &inAmount, const std::string &id) {
+    return stamp + ";" + integration + ";" + label + ";" + outAsset + ";" + outAmount + ";" + inAsset + ";" +
+           inAmount + ";;;;" + id + ";API;" + integration;
+}
+
+static void testFlowBlockPitPools() {
+    SECTION("flows: a BlockPit export links its EUR deposits, not the buys they paid for");
+    const std::string friendIban = "AT000000000000000088";
+    const std::vector<std::string> bank = {
+            kStmkHeader,
+            bankRow("03.01.2025", "Bitpanda GmbH", "AT000000000000000091", "-50,00", "Sparplan", "P01"),
+            bankRow("03.02.2025", "Bitpanda GmbH", "AT000000000000000091", "-50,00", "Sparplan", "P02"),
+            bankRow("10.01.2025", "Payward Ltd", "AT000000000000000092", "-500,00", "Kraken", "P03"),
+            // 50 EUR to a friend, each a few days from a Kraken recurring buy of 50 EUR.
+            bankRow("05.01.2025", "Friend", friendIban, "-50,00", "Essen", "P04"),
+            bankRow("07.02.2025", "Friend", friendIban, "-50,00", "Konzert", "P05"),
+            bankRow("01.03.2025", "Friend", friendIban, "-80,00", "Urlaub", "P06"),
+            // A bill on the day EUR moved from one exchange to another.
+            bankRow("09.03.2025", "Shop", "AT000000000000000093", "-100,00", "Rechnung", "P07"),
+    };
+    const std::string bp = "Bitpanda Depot - Main", kr = "Kraken _";
+    const std::vector<std::string> blockPit = {
+            "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;Incoming Amount;"
+            "Fee Asset (optional);Fee Amount (optional);Comment (optional);Trx. ID (optional);Source Type;Source Name",
+            blockPitRow("04.01.2025 08:00:00", bp, "Non-Taxable In", "", "", "EUR", "50", "b01"),
+            blockPitRow("04.01.2025 09:00:00", bp, "Trade", "EUR", "50", "BTC", "0.0005", "b02"),
+            blockPitRow("04.02.2025 08:00:00", bp, "Non-Taxable In", "", "", "EUR", "50", "b03"),
+            blockPitRow("04.02.2025 09:00:00", bp, "Trade", "EUR", "50", "BTC", "0.0005", "b04"),
+            blockPitRow("11.01.2025 08:00:00", kr, "Non-Taxable In", "", "", "EUR", "500", "k01"),
+            blockPitRow("06.01.2025 10:00:00", kr, "Trade", "EUR", "50", "ETH", "0.01", "k02"),
+            blockPitRow("13.01.2025 10:00:00", kr, "Trade", "EUR", "50", "ETH", "0.01", "k03"),
+            blockPitRow("08.02.2025 10:00:00", kr, "Trade", "EUR", "50", "ETH", "0.01", "k04"),
+            blockPitRow("15.02.2025 10:00:00", kr, "Trade", "EUR", "50", "ETH", "0.01", "k05"),
+            blockPitRow("10.03.2025 10:00:00", "Binance Depot", "Withdrawal", "EUR", "100", "", "", "n01"),
+            blockPitRow("10.03.2025 12:00:00", "FTX", "Non-Taxable In", "", "", "EUR", "100", "x01"),
+    };
+    CHECK(initWithData(bank, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(blockPit, Mode::BlockPit, "tests.log", 0));
+    const auto out = coreQuery("FLOWS");
+    // The savings-plan debits and the Kraken transfer meet their deposits.
+    CHECK(field(rowLine(out, "FK;", "2025-01-03", "-50"), 3) == "EXACT");
+    CHECK(field(rowLine(out, "FK;", "2025-02-03", "-50"), 3) == "EXACT");
+    CHECK(field(rowLine(out, "FK;", "2025-01-10", "-500"), 3) == "EXACT");
+    // The friend's 50s are no buys' money, so the friend is no broker.
+    CHECK(rowLine(out, "FK;", "2025-01-05", "-50").empty());
+    CHECK(rowLine(out, "FK;", "2025-02-07", "-50").empty());
+    CHECK(rowLine(out, "FK;", "2025-03-01", "-80").empty());
+    // EUR moved between two exchanges is no bank money.
+    CHECK(rowLine(out, "FK;", "2025-03-09", "-100").empty());
+    CHECK((withPrefix(out, "FD;INVEST;") ==
+           std::vector<std::string>{"FD;INVEST;blockpit;600;3;2025-01-03;2025-02-03"}));
+    clearAll();
+
+    SECTION("flows: the closest bank row gets an exact match");
+    // The friend's 50 comes first by day, but the debit is one day from the deposit.
+    const std::vector<std::string> bank2 = {
+            kStmkHeader,
+            bankRow("01.01.2025", "Friend", friendIban, "-50,00", "Essen", "Q01"),
+            bankRow("05.01.2025", "Bitpanda GmbH", "AT000000000000000091", "-50,00", "Sparplan", "Q02"),
+    };
+    const std::vector<std::string> blockPit2 = {
+            blockPit.front(),
+            blockPitRow("06.01.2025 08:00:00", bp, "Non-Taxable In", "", "", "EUR", "50", "c01"),
+    };
+    CHECK(initWithData(bank2, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(blockPit2, Mode::BlockPit, "tests.log", 0));
+    const auto out2 = coreQuery("FLOWS");
+    CHECK(field(rowLine(out2, "FK;", "2025-01-05", "-50"), 3) == "EXACT");
+    CHECK(rowLine(out2, "FK;", "2025-01-01", "-50").empty());
+    clearAll();
+
+    SECTION("flows: a partner with few matches among its payments is no broker");
+    const std::vector<std::string> bank3 = {
+            kStmkHeader,
+            bankRow("01.01.2025", "Friend", friendIban, "-50,00", "A", "R01"),
+            bankRow("01.02.2025", "Friend", friendIban, "-50,00", "B", "R02"),
+            bankRow("01.03.2025", "Friend", friendIban, "-60,00", "C", "R03"),
+            bankRow("01.04.2025", "Friend", friendIban, "-70,00", "D", "R04"),
+            bankRow("01.05.2025", "Friend", friendIban, "-80,00", "E", "R05"),
+    };
+    const std::vector<std::string> tr = {
+            trLines().front(),
+            trRow("2025-01-02", "CUSTOMER_INPAYMENT", "50.000000", "t01"),
+            trRow("2025-02-02", "CUSTOMER_INPAYMENT", "50.000000", "t02"),
+            trRow("2025-06-30", "CUSTOMER_INPAYMENT", "300.000000", "t03"),
+    };
+    CHECK(initWithData(bank3, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(tr, Mode::TradeRepublic, "tests.log", 0));
+    const auto out3 = coreQuery("FLOWS");
+    // Two of the five payments inside the export's span matched: no spread.
+    CHECK(rowLine(out3, "FK;", "2025-03-01", "-60").empty());
+    CHECK(rowLine(out3, "FK;", "2025-05-01", "-80").empty());
+    clearAll();
+
+    SECTION("flows: a short-lived exchange account does not vouch for a partner alone");
+    // A monthly 100 EUR to savings meets a one-day account's deposit and,
+    // months later, one savings-plan account's deposit: 2 of 12 inside the latter.
+    std::vector<std::string> bank4 = {kStmkHeader};
+    for (int m = 1; m <= 12; ++m) {
+        char day[16];
+        std::snprintf(day, sizeof day, "03.%02d.2025", m);
+        bank4.push_back(bankRow(day, "Sparkonto", "AT000000000000000089", "-100,00", "Sparen", "S" + std::to_string(m)));
+    }
+    bank4.push_back(bankRow("09.01.2025", "Bitpanda GmbH", "AT000000000000000091", "-50,00", "Sparplan", "S20"));
+    bank4.push_back(bankRow("19.12.2025", "Bitpanda GmbH", "AT000000000000000091", "-50,00", "Sparplan", "S21"));
+    const std::vector<std::string> blockPit4 = {
+            blockPit.front(),
+            blockPitRow("03.01.2025 12:00:00", "FTX", "Non-Taxable In", "", "", "EUR", "100", "d01"),
+            blockPitRow("10.01.2025 08:00:00", bp, "Non-Taxable In", "", "", "EUR", "50", "d02"),
+            blockPitRow("03.06.2025 12:00:00", bp, "Non-Taxable In", "", "", "EUR", "100", "d03"),
+            blockPitRow("20.12.2025 08:00:00", bp, "Non-Taxable In", "", "", "EUR", "50", "d04"),
+    };
+    CHECK(initWithData(bank4, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(blockPit4, Mode::BlockPit, "tests.log", 0));
+    const auto out4 = coreQuery("FLOWS");
+    CHECK(field(rowLine(out4, "FK;", "2025-01-03", "-100"), 3) == "EXACT");
+    CHECK(field(rowLine(out4, "FK;", "2025-06-03", "-100"), 3) == "EXACT");
+    CHECK(rowLine(out4, "FK;", "2025-02-03", "-100").empty());
+    CHECK(rowLine(out4, "FK;", "2025-12-03", "-100").empty());
+    clearAll();
+}
+
 static void testFlowLinkedFixture() {
     SECTION("flows: the twin with its linked synthetic broker export");
     const auto twin = loadFixture("stmk_umsaetze.csv");
@@ -569,6 +694,7 @@ void testFlows() {
     testFlowTaught();
     testFlowEdges();
     testFlowCoincidence();
+    testFlowBlockPitPools();
     testFlowLinkedFixture();
     testFlowSankey();
     testFlowRaiseAlert();

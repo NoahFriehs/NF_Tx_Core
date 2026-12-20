@@ -34,6 +34,13 @@ constexpr double kMinCover = 0.98;
 //! links to it (one of them exact or taught): one coincidental match must
 //! not turn a landlord's every rent into an investment.
 constexpr int kPartnerLinks = 2;
+//! ... and only when at least this share of its outflows inside the linked
+//! account's span were linked directly: a friend paid 50 EUR now and then
+//! meets a savings plan's 50 EUR by chance, a broker meets it every time.
+constexpr double kPartnerShare = 0.5;
+//! An EUR deposit and an equal withdrawal this close are money moved between
+//! two exchange accounts (or a manual balancing pair), not bank money.
+constexpr long long kHopDays = 2;
 constexpr size_t kMaxUnmatched = 200;
 constexpr size_t kMaxCandidates = 20;
 
@@ -50,6 +57,9 @@ struct Other {
     long long day = 0;
     long long cents = 0;   // signed: a deposit / buy > 0, a payout < 0
     std::string source;
+    //! The account the row sits in: the source, a BlockPit row's integration
+    //! apart (one export holds several exchanges).
+    std::string pool;
     std::string text;
     Role role = Role::Deposit;
     size_t order = 0;
@@ -167,13 +177,21 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
         Other o;
         o.order = order;
         o.source = sourceOf(tx, false);
+        const bool blockPit = o.source == RowSourceTag::kBlockPit;
+        o.pool = blockPit ? o.source + ":" + d.description : o.source;
         o.text = d.description;
         o.day = dayOf(d.transactionDate);
         const std::string stamp = stampOf(d.transactionDate, o.source);
+        // BlockPit's EUR transfers carry no native amount: the label says
+        // money in or out, the sign which.
+        const bool blockPitTransfer =
+                blockPit && (d.transactionTypeOrdinal == crypto_transfer || d.transactionTypeOrdinal == crypto_deposit ||
+                             d.transactionTypeOrdinal == crypto_withdrawal);
         if (d.currencyType == "EUR") {
             if (tradeStamps.count(stamp) > 0) continue;   // a trade's cash leg
             // Earnings put no money in (their "spent" is 0).
-            if (d.amount > 0 && d.nativeAmount > 0) o.role = Role::Deposit;
+            if (blockPitTransfer) o.role = d.amount > 0 ? Role::Deposit : Role::Payout;
+            else if (d.amount > 0 && d.nativeAmount > 0) o.role = Role::Deposit;
             else if (d.amount < 0 && d.nativeAmount < 0) o.role = Role::Payout;
             else continue;
             o.cents = centsOf(d.amount);
@@ -191,7 +209,31 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
         o.key = rowKey(tx);
         out.push_back(std::move(o));
     }
-    return out;
+    // An account the bank pays EUR into buys from that cash: its buys are
+    // the deposits' money, not more of it.
+    std::set<std::string> funded;
+    for (const auto &o: out)
+        if (o.role == Role::Deposit) funded.insert(o.pool);
+    out.erase(std::remove_if(out.begin(), out.end(),
+                             [&](const Other &o) { return o.role == Role::Buy && funded.count(o.pool) > 0; }),
+              out.end());
+    // BlockPit EUR hops: a withdrawal and an equal deposit within days.
+    std::vector<bool> hop(out.size(), false);
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (out[i].role != Role::Payout || out[i].source != RowSourceTag::kBlockPit) continue;
+        for (size_t j = 0; j < out.size(); ++j) {
+            const Other &in = out[j];
+            if (hop[j] || in.role != Role::Deposit || in.source != RowSourceTag::kBlockPit ||
+                in.cents != -out[i].cents || std::llabs(in.day - out[i].day) > kHopDays)
+                continue;
+            hop[i] = hop[j] = true;
+            break;
+        }
+    }
+    std::vector<Other> kept;
+    for (size_t i = 0; i < out.size(); ++i)
+        if (!hop[i]) kept.push_back(std::move(out[i]));
+    return kept;
 }
 
 std::vector<CardPay> cardPaysOf(const std::vector<BaseTransaction> &card) {
@@ -297,24 +339,40 @@ void applyTaught(Analysis &a, const std::vector<Taught> &taught) {
     }
 }
 
+//! Equal amounts within the window, the closest pair first (then the earlier
+//! bank row, then file order): a payment days away must not take the row
+//! that the next day's transfer belongs to.
 void linkExact(Analysis &a) {
-    for (auto &r: a.bank) {
+    struct Pair {
+        long long gap;
+        size_t bank;
+        size_t other;
+    };
+    std::vector<Pair> pairs;
+    for (size_t i = 0; i < a.bank.size(); ++i) {
+        const BankRow &r = a.bank[i];
         if (!linkable(r)) continue;
-        Other *best = nullptr;
-        for (auto &o: a.others) {
+        for (size_t j = 0; j < a.others.size(); ++j) {
+            const Other &o = a.others[j];
             if (o.used || o.cents != -r.cents) continue;
             const long long gap = std::llabs(o.day - r.day);
-            if (gap > kMatchDays) continue;
-            if (best == nullptr || gap < std::llabs(best->day - r.day) ||
-                (gap == std::llabs(best->day - r.day) && o.order < best->order))
-                best = &o;
+            if (gap <= kMatchDays) pairs.push_back({gap, i, j});
         }
-        if (best == nullptr) continue;
-        best->used = true;
+    }
+    std::stable_sort(pairs.begin(), pairs.end(), [&](const Pair &x, const Pair &y) {
+        if (x.gap != y.gap) return x.gap < y.gap;
+        if (x.bank != y.bank) return x.bank < y.bank;
+        return a.others[x.other].order < a.others[y.other].order;
+    });
+    for (const Pair &p: pairs) {
+        BankRow &r = a.bank[p.bank];
+        Other &o = a.others[p.other];
+        if (o.used || !r.how.empty()) continue;
+        o.used = true;
         link(r, Kind::Invest, "EXACT");
-        r.others.push_back(best);
-        r.otherCents = best->cents;
-        r.destination = best->source;
+        r.others.push_back(&o);
+        r.otherCents = o.cents;
+        r.destination = o.source;
     }
 }
 
@@ -374,7 +432,7 @@ void linkCover(Analysis &a) {
         std::map<std::string, std::vector<Other *>> bySource;
         for (auto &o: a.others) {
             if (o.used || o.role == Role::Payout || std::llabs(o.day - r.day) > kMatchDays) continue;
-            bySource[o.source].push_back(&o);
+            bySource[o.pool].push_back(&o);
         }
         long long bestSum = 0;
         std::vector<Other *> best;
@@ -436,20 +494,48 @@ Analysis analyze(const Input &in) {
     // A partner the user invests through: its other rows are investments too.
     struct PartnerLinks {
         std::string destination;
+        std::set<std::string> pools;
         int links = 0;
         bool sure = false;   // an exact or taught link among them
+        bool trusted = false;
     };
     std::map<std::string, PartnerLinks> investPartners;
     for (const auto &r: a.bank) {
         if (r.kind != Kind::Invest || r.others.empty() || r.partnerKey.empty()) continue;
         PartnerLinks &p = investPartners[r.partnerKey];
         if (p.links++ == 0) p.destination = r.destination;
+        for (const auto *o: r.others) p.pools.insert(o->pool);
         if (r.how != "COVER") p.sure = true;
+    }
+    std::map<std::string, std::pair<long long, long long>> poolSpan;
+    for (const auto &o: a.others) {
+        auto it = poolSpan.find(o.pool);
+        if (it == poolSpan.end()) poolSpan.emplace(o.pool, std::make_pair(o.day, o.day));
+        else it->second = {std::min(it->second.first, o.day), std::max(it->second.second, o.day)};
+    }
+    for (auto &[key, p]: investPartners) {
+        if (p.links < kPartnerLinks || !p.sure) continue;
+        // Inside any linked account's span: a short-lived account alone
+        // would judge the partner by a handful of its rows.
+        auto inAnySpan = [&](long long day) {
+            return std::any_of(p.pools.begin(), p.pools.end(), [&](const std::string &pool) {
+                const auto span = poolSpan.find(pool);
+                return span != poolSpan.end() && day >= span->second.first - kMatchDays &&
+                       day <= span->second.second + kMatchDays;
+            });
+        };
+        int inSpan = 0, linked = 0;
+        for (const auto &r: a.bank) {
+            if (r.partnerKey != key || r.foreign || r.cents >= 0 || !inAnySpan(r.day)) continue;
+            ++inSpan;
+            if (r.kind == Kind::Invest && !r.others.empty()) ++linked;
+        }
+        p.trusted = static_cast<double>(linked) >= kPartnerShare * static_cast<double>(inSpan);
     }
     for (auto &r: a.bank) {
         if (!linkable(r)) continue;
         const auto it = investPartners.find(r.partnerKey);
-        if (it == investPartners.end() || it->second.links < kPartnerLinks || !it->second.sure) continue;
+        if (it == investPartners.end() || !it->second.trusted) continue;
         link(r, Kind::Invest, "PARTNER");
         r.destination = it->second.destination;
     }
