@@ -681,6 +681,19 @@ void testBlockPitSwapCarriesCost() {
         CHECK(w.getLedger().size() == w.getTransactions().size());
     }
     std::filesystem::remove_all(dir);
+
+    SECTION("blockpit: a token migration (Merger Crypto) moves the old coin's cost to the new one");
+    const std::vector<std::string> merger{
+            lines.front(),
+            "20.03.2024 10:00:00;Bitpanda;Deposit;;;VSN;490;;;Merger Crypto;m2;API;Bitpanda",
+            "20.03.2024 10:00:00;Bitpanda;Withdrawal;BEST;100;;;;;Merger Crypto;m1;API;Bitpanda",
+            "01.03.2024 10:00:00;Bitpanda;Trade;EUR;50;BEST;100;;;;b2;API;Bitpanda",
+    };
+    auto mtm = buildTmFromBlockPitLines(merger);
+    mtm->calculateWalletBalances();
+    CHECK_NEAR(spent(*mtm, "VSN"), 50.0, 1e-9);
+    CHECK_NEAR(spent(*mtm, "BEST"), 0.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(mtm->getWallets().at("VSN").getBalance()), 490.0, 1e-9);
 }
 
 void testBlockPitForeignFiat() {

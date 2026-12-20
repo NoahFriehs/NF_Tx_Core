@@ -11,6 +11,7 @@
 #include "FileLog.h"
 #include "ParseBudget.h"
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <tuple>
 
@@ -93,6 +94,14 @@ static LedgerDelta sellDelta(const BaseTransaction &tx) {
 // native as the cash wallet always booked it.
 static LedgerDelta proceedsDelta(const BaseTransaction &tx) {
     return {std::fabs(tx.getNativeAmount()), tx.getNativeAmount(), 0.0L};
+}
+
+//! The second a token migration's legs share.
+static std::string migrationStamp(const BaseTransaction &tx) {
+    const std::tm t = tx.getTransactionData().transactionDate;
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%d-%d-%d %d:%d:%d", t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+    return buf;
 }
 
 std::vector<size_t> TransactionManager::oldestFirst(size_t begin, size_t end) const {
@@ -302,7 +311,21 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
     const size_t end = std::min(begin + count, transactions.size());
     // Oldest first (BlockPit exports newest first): a swap moves the cost
     // the coins have at that day.
-    for (size_t i: oldestFirst(begin, end)) {
+    // A token migration's withdrawal before its deposit (one second; the
+    // file order is no guarantee).
+    std::vector<size_t> order = oldestFirst(begin, end);
+    for (size_t k = 1; k < order.size(); ++k) {
+        for (size_t j = k; j > 0; --j) {
+            const auto &prev = transactions[order[j - 1]];
+            const auto &cur = transactions[order[j]];
+            if (cur.getTransactionType() != crypto_wallet_swap_debited ||
+                prev.getTransactionType() != crypto_wallet_swap_credited || migrationStamp(prev) != migrationStamp(cur))
+                break;
+            std::swap(order[j - 1], order[j]);
+        }
+    }
+    std::map<std::string, long double> migratedCost;
+    for (size_t i: order) {
         auto &tx = transactions[i];
         switch (tx.getTransactionType()) {
             case crypto_purchase: {
@@ -361,10 +384,32 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 break;
             }
 
+            case crypto_wallet_swap_debited:
+            case crypto_wallet_swap_credited: {
+                // A token migration's legs (same second, the withdrawal
+                // booked first): the old coin's cost share moves to the new
+                // coin on the wallet copies, like a swap.
+                auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
+                tx.setWalletId(wallet->getWalletId());
+                tx.setFromWalletId(wallet->getWalletId());
+                const std::string stamp = migrationStamp(tx);
+                BaseTransaction copy = tx;
+                if (tx.getTransactionType() == crypto_wallet_swap_debited) {
+                    const long double held = wallet->getBalance();
+                    const long double share = held > 0.0L ? std::min(1.0L, -tx.getAmount() / held) : 0.0L;
+                    const long double cost = std::max(0.0L, wallet->getMoneySpent()) * share;
+                    copy.setNativeAmount(-cost);
+                    migratedCost[stamp] += cost;
+                } else {
+                    copy.setNativeAmount(migratedCost[stamp]);
+                    migratedCost.erase(stamp);
+                }
+                wallet->addTransaction(copy);
+                break;
+            }
+
             case crypto_transfer:
-            case stock_split:
-            case crypto_wallet_swap_credited:
-            case crypto_wallet_swap_debited: {
+            case stock_split: {
                 // Non-Taxable In (credited) / Non-Taxable Out (debited) — the
                 // sign in amount already encodes the direction. A split's new
                 // shares arrive the same way: balance up, nothing spent; so
