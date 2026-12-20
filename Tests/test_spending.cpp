@@ -396,8 +396,8 @@ void testDetectMode() {
                       "2023-05-10 08:00:00,Card purchase,EUR,-5,,,EUR,-5,-5.4,0,"}) == Mode::Card);
     CHECK(detectMode({CDC_HEADER,
                       cdcLine("2023-05-10 08:00:00", "BTC", "2.5", "100", "crypto_purchase")}) == Mode::CDC);
-    // A quoted comma in the description shifts the fields: the kind is
-    // counted from the END of the row.
+    // A quoted comma in the description is one field: the kind stays the
+    // tenth column.
     CHECK(detectMode({CDC_HEADER,
                       "2023-04-01 12:34:56,\"Buy, then sell\",EUR,-5,,,EUR,-5,-5.4,0,"}) == Mode::Card);
     // A header detection accepts (an extra trailing column) is also stripped
@@ -411,6 +411,9 @@ void testDetectMode() {
         CHECK(parser.getTransactions().size() == 1);
         CHECK(parser.getFailedLines() == 0);
     }
+    // A card export with an extra trailing column: the kind is the parser's column, not the second-to-last.
+    CHECK(detectMode({std::string(CDC_HEADER) + ",Note",
+                      "2023-04-01 12:34:56,\"Buy, then sell\",EUR,-5,,,EUR,-5,-5.4,0,,memo"}) == Mode::Card);
     // Header only: the crypto default.
     CHECK(detectMode({CDC_HEADER}) == Mode::CDC);
     // Undecided: empty, blank, unknown header.

@@ -2,6 +2,9 @@
 # Diffs the golden dump of the working tree against the one of <base-ref>
 # (default HEAD), both built and run now, so wall-clock views agree.
 # Usage: Tests/golden.sh [base-ref] [extra input files...]
+# A base older than the dump target builds from its OWN sources with the
+# target added; the working tree's dump program must still compile there
+# (a base without a query it calls fails to build - pick a later base).
 set -euo pipefail
 CORE="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="${1:-HEAD}"; shift || true
@@ -17,14 +20,28 @@ build() {   # <src dir> <build dir>
 
 rm -rf "$WT"; git -C "$CORE" worktree prune
 git -C "$CORE" worktree add --detach "$WT" "$BASE" >/dev/null 2>&1
-# The base may predate the dump target: run the working tree's dump source there.
+# A failed build or run must not leave the worktree registered.
+trap 'git -C "$CORE" worktree remove --force "$WT" >/dev/null 2>&1 || true' EXIT
+# The base may predate the dump target: run the working tree's dump source
+# there. Its own CMakeLists stays (the working tree's names files a base
+# before a source split lacks); only the target is appended.
 cp "$CORE/Tests/golden_dump.cpp" "$WT/Tests/golden_dump.cpp"
-grep -q NF_Tx_Core_GoldenDump "$WT/CMakeLists.txt" || cp "$CORE/CMakeLists.txt" "$WT/CMakeLists.txt"
+if ! grep -q NF_Tx_Core_GoldenDump "$WT/CMakeLists.txt"; then
+    if ! grep -q 'add_library(NF_Tx_Core_core' "$WT/CMakeLists.txt"; then
+        echo "golden: base $BASE has no NF_Tx_Core_core library to dump" >&2
+        exit 2
+    fi
+    cat >> "$WT/CMakeLists.txt" <<'CMAKE'
+add_executable(NF_Tx_Core_GoldenDump Tests/golden_dump.cpp library.cpp)
+target_link_libraries(NF_Tx_Core_GoldenDump PRIVATE NF_Tx_Core_core)
+target_compile_definitions(NF_Tx_Core_GoldenDump PRIVATE
+    NF_TX_CORE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests/fixtures")
+CMAKE
+fi
 build "$WT" "$OUT/base-build"
 build "$CORE" "$OUT/head-build"
 "$OUT/base-build/NF_Tx_Core_GoldenDump" "$@" > "$OUT/base.txt" 2>/dev/null
 "$OUT/head-build/NF_Tx_Core_GoldenDump" "$@" > "$OUT/head.txt" 2>/dev/null
-git -C "$CORE" worktree remove --force "$WT"
 echo "base $(git -C "$CORE" rev-parse --short "$BASE"): $(wc -l < "$OUT/base.txt") lines"
 if diff -u "$OUT/base.txt" "$OUT/head.txt" > "$OUT/golden.diff"; then
     echo "golden: identical"

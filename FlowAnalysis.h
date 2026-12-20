@@ -58,7 +58,7 @@ struct Measured {
     bool valid = false;
     double expensesMonthly = 0;   // spend + fees + cash
     double savingsMonthly = 0;    // income - expenses
-    int months = 0;               // bank months available
+    int months = 0;               // bank months available; when valid, the averaged ones
     //! The averaged months, in the euros of their month.
     std::vector<MeasuredMonth> monthly;
 };
@@ -134,7 +134,9 @@ struct Input {
 //!   "FE;<year>;<fees>;<rows>" the bank fees per year
 //!   "FF;<source>;<lastDay>;<rows>" per row source: its newest row
 //!   "FR;<expensesMonthly>;<savingsMonthly>;<months>" the measured FIRE
-//!       figures, only with 12 or more bank months
+//!       figures, only with 12 or more bank months: averaged over the last
+//!       12 months that have rows (<months> of them; a month without rows
+//!       is a missing statement)
 //!   "FW;FOREIGN;<n>" bank rows in another currency (left out);
 //!   "FW;NOBANK" no bank rows at all
 std::vector<std::string> lines(const Input &input);

@@ -707,6 +707,40 @@ static void testFlowSpendInSpending() {
     sheetClear();
 }
 
+static void testFlowGapAndAnchor() {
+    SECTION("flows: a month without rows is no zero month; an anchor before the first row opens the series");
+    // Thirteen months of salary and spend, May 2025 without any row (a missing statement).
+    std::vector<std::string> bank = {kStmkHeader};
+    int ref = 0;
+    for (int i = 0; i < 13; ++i) {
+        const int month = i % 12 + 1, year = 2025 + i / 12;
+        if (year == 2025 && month == 5) continue;
+        char mm[3];
+        std::snprintf(mm, sizeof mm, "%02d", month);
+        const std::string tail = std::string(".") + mm + "." + std::to_string(year);
+        bank.push_back(bankRow("02" + tail, "Employer GmbH", "AT000000000000000011", "3.000,00", "Gehalt",
+                               "G" + std::to_string(++ref)));
+        bank.push_back(bankRow("28" + tail, "Supermarkt", "", "-1.000,00", "", "G" + std::to_string(++ref)));
+    }
+    CHECK(initWithData(bank, Mode::Custom, "tests.log", 0));
+    const auto out = coreQuery("FLOWS");
+    // The average is over the eleven months that have rows, not short by a twelfth.
+    const auto fr = withPrefix(out, "FR;");
+    CHECK(fr.size() == 1 && field(fr.front(), 1) == "1000" && field(fr.front(), 2) == "2000" &&
+          field(fr.front(), 3) == "11");
+    CHECK(monthLine(out, "2025-05").empty() || field(monthLine(out, "2025-05"), 9) == "1");
+
+    // A balance asserted before the first imported row is the series' first point.
+    const auto account = coreQuery("BANK").front();
+    const std::string name = account.substr(5, account.find(';', 5) - 5);
+    CHECK(sheetSet("BK;bk-1;" + name + ";2024-11-30;5000"));
+    const auto series = coreQuery("BANKSERIES");
+    CHECK(!series.empty() && series.front() == "BD;2024-11-30;5000");
+    CHECK(series.size() > 1 && series[1] == "BD;2025-01-02;8000");
+    clearAll();
+    sheetClear();
+}
+
 void testFlows() {
     testFlowSpendInSpending();
     testFlowClassification();
@@ -717,4 +751,5 @@ void testFlows() {
     testFlowLinkedFixture();
     testFlowSankey();
     testFlowRaiseAlert();
+    testFlowGapAndAnchor();
 }

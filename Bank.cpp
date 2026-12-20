@@ -113,12 +113,19 @@ std::vector<std::string> series(const std::vector<BaseTransaction> &cardTransact
     const auto anchorOf = anchorsByAccount(anchors);
     long double running = 0.0L;
     std::map<std::string, long double> byDay;
+    std::string openingDay;   // the earliest anchor day of the series' accounts
     for (const auto &[name, f]: flows) {
         const auto it = anchorOf.find(name);
-        running += openingOf(f, it == anchorOf.end() ? nullptr : it->second);
+        const Anchor *anchor = it == anchorOf.end() ? nullptr : it->second;
+        running += openingOf(f, anchor);
+        if (anchor != nullptr && (openingDay.empty() || anchor->day < openingDay)) openingDay = anchor->day;
         for (const auto &[day, flow]: f.byDay) byDay[day] += flow;
     }
     std::vector<std::string> out;
+    // An anchor before the first movement is a known balance on that day:
+    // without its point, a reader asking for an earlier day sees no balance.
+    if (!openingDay.empty() && (byDay.empty() || openingDay < byDay.begin()->first))
+        out.push_back("BD;" + openingDay + ";" + SheetSerde::formatCents(static_cast<double>(running)));
     for (const auto &[day, flow]: byDay) {
         running += flow;
         out.push_back("BD;" + day + ";" + SheetSerde::formatCents(static_cast<double>(running)));

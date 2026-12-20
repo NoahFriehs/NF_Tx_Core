@@ -244,6 +244,8 @@ void upgradeLegacyRow(BaseTransaction &tx, bool card) {
     if (tx.getSource().empty())
         tx.setSource(guessRowSource(tx.getTransactionHash(), tx.getNotes(), tx.getTransactionTypeString(), card));
     std::tm date = tx.getTransactionData().transactionDate;
+    // TR statement rows only: they never hold a time. A flatex note usually
+    // holds its execution time, so a stored 12:00 there may be a real trade.
     if (tx.getTransactionHash().rfind(TrStatement::kStatementTag, 0) == 0 && date.tm_hour == 12 && date.tm_min == 0 &&
         date.tm_sec == 0) {
         date.tm_hour = 0;

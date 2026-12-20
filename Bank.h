@@ -47,7 +47,8 @@ std::vector<std::string> lines(const std::vector<Account> &accounts);
 
 //! BD;<YYYY-MM-DD>;<eur>: the end-of-day balance over all bank accounts,
 //! one line per day with a movement (a stock series), anchored like
-//! accounts().
+//! accounts(); an anchor older than the first movement adds the opening
+//! balance on the anchor's day as the first line.
 std::vector<std::string> series(const std::vector<BaseTransaction> &cardTransactions,
                                 const std::vector<Anchor> &anchors);
 

@@ -46,22 +46,13 @@ bool hasHeader(const std::string &line, const char *header) {
     return cleanCsvLine(line).find(header) != std::string::npos;
 }
 
-// Second-to-last column of a CDC row (the last is the hash): counting
-// from the end stays right when a quoted description holds commas.
+// The row's Transaction Kind ("0" on card exports), read like
+// BaseTransaction::parseCDC reads it: quote-aware, from the front, so a
+// header detection accepts with an extra trailing column decides the same.
 bool looksLikeCardRow(const std::string &line) {
-    std::vector<std::string> fields;
-    std::string field;
-    for (char c: line) {
-        if (c == ',') {
-            fields.push_back(field);
-            field.clear();
-        } else {
-            field += c;
-        }
-    }
-    fields.push_back(field);
+    const auto fields = splitCsvLine(line, ',');
     if (fields.size() < 10) return false;
-    std::string kind = fields[fields.size() - 2];
+    std::string kind = fields[9];
     // Blanks and tabs only: the field is never the line's last, so a CR
     // cannot reach it.
     const auto first = kind.find_first_not_of(" \t");

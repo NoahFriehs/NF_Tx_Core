@@ -672,10 +672,13 @@ Measured measuredOf(const Analysis &a) {
         m.monthly.push_back({i, static_cast<double>(x.spend + x.fees + x.cash) / 100.0,
                              static_cast<double>(x.income - x.spend - x.fees - x.cash) / 100.0});
     }
+    // A month without any row is a missing statement, not a month of zero
+    // spending: the average is over the months that have rows.
+    if (m.monthly.empty()) return m;
     m.valid = true;
-    m.months = 12;
-    m.expensesMonthly = static_cast<double>(expenses) / 100.0 / 12.0;
-    m.savingsMonthly = static_cast<double>(saved) / 100.0 / 12.0;
+    m.months = static_cast<int>(m.monthly.size());
+    m.expensesMonthly = static_cast<double>(expenses) / 100.0 / m.months;
+    m.savingsMonthly = static_cast<double>(saved) / 100.0 / m.months;
     return m;
 }
 
