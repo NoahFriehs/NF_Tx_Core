@@ -473,6 +473,25 @@ static void testFlowBlockPitPools() {
     CHECK(rowLine(out4, "FK;", "2025-02-03", "-100").empty());
     CHECK(rowLine(out4, "FK;", "2025-12-03", "-100").empty());
     clearAll();
+
+    SECTION("flows: money back from an exchange is no refund of spending");
+    const std::vector<std::string> bank5 = {
+            kStmkHeader,
+            bankRow("10.01.2025", "Payward Ltd", "AT000000000000000092", "-500,00", "Kraken", "U01"),
+            bankRow("20.01.2025", "Supermarkt", "", "-40,00", "", "U02"),
+            // A withdrawal the export does not show.
+            bankRow("25.01.2025", "Payward Ltd", "AT000000000000000092", "300,00", "Kraken", "U03"),
+    };
+    const std::vector<std::string> blockPit5 = {
+            blockPit.front(),
+            blockPitRow("11.01.2025 08:00:00", kr, "Non-Taxable In", "", "", "EUR", "500", "e01"),
+    };
+    CHECK(initWithData(bank5, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(blockPit5, Mode::BlockPit, "tests.log", 0));
+    const auto out5 = coreQuery("FLOWS");
+    // income 300, spend 40 (not -260), invest 500
+    CHECK(monthLine(out5, "2025-01") == "FM;2025-01;300;40;0;0;500;0;-240;1");
+    clearAll();
 }
 
 static void testFlowLinkedFixture() {

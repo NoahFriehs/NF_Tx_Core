@@ -540,10 +540,11 @@ Analysis analyze(const Input &in) {
         r.destination = it->second.destination;
     }
     // The rest: outflows are spend; inflows income, or a refund from a
-    // partner the account paid.
+    // partner the account paid as spend (money back from a broker or an own
+    // account refunds no spending).
     std::set<std::string> paidPartners;
     for (const auto &r: a.bank)
-        if (r.cents < 0 && !r.partnerKey.empty()) paidPartners.insert(r.partnerKey);
+        if (r.cents < 0 && !r.partnerKey.empty() && r.kind == Kind::Unknown) paidPartners.insert(r.partnerKey);
     for (auto &r: a.bank) {
         if (r.foreign || r.kind != Kind::Unknown) continue;
         if (r.cents < 0) {
