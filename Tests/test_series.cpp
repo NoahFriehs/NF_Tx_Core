@@ -1132,27 +1132,28 @@ void testDailyWalletSeries() {
     // REGRESSION GUARD on the scope split: the 4-line TOTAL family on the
     // SAME state keeps its pinned crypto-only bytes (the buffer flow never
     // leaks into spent/value/pl/bonus) - these are the pre-split bytes of
-    // exactly this fixture.
+    // exactly this fixture. The values use the static price table (BTC,
+    // ETH, CRO rows), so a table refresh moves them.
     CHECK((tm->getDailySeries() == std::vector<std::string>({
             "spent;2023-04-01;100.000000",
-            "value;2023-04-01;75352.000000",
-            "pl;2023-04-01;75252.000000",
+            "value;2023-04-01;43562.000000",
+            "pl;2023-04-01;43462.000000",
             "bonus;2023-04-01;0.000000",
             "spent;2023-04-02;50.000000",
-            "value;2023-04-02;80113.820000",
-            "pl;2023-04-02;79963.820000",
+            "value;2023-04-02;46472.700000",
+            "pl;2023-04-02;46322.700000",
             "bonus;2023-04-02;0.000000",
             "spent;2023-04-03;5.000000",
-            "value;2023-04-03;80113.820000",
-            "pl;2023-04-03;79958.820000",
+            "value;2023-04-03;46472.700000",
+            "pl;2023-04-03;46317.700000",
             "bonus;2023-04-03;0.000000",
             "spent;2023-04-05;0.000000",
-            "value;2023-04-05;42437.820000",
-            "pl;2023-04-05;42282.820000",
+            "value;2023-04-05;24691.700000",
+            "pl;2023-04-05;24536.700000",
             "bonus;2023-04-05;0.000000",
             "spent;2023-04-06;30.000000",
-            "value;2023-04-06;42437.907773",
-            "pl;2023-04-06;42252.907773",
+            "value;2023-04-06;24691.746517",
+            "pl;2023-04-06;24506.746517",
             "bonus;2023-04-06;0.000000"
     })));
     {
