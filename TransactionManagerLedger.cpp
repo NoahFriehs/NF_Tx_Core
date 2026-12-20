@@ -95,6 +95,22 @@ static LedgerDelta proceedsDelta(const BaseTransaction &tx) {
     return {std::fabs(tx.getNativeAmount()), tx.getNativeAmount(), 0.0L};
 }
 
+std::vector<size_t> TransactionManager::oldestFirst(size_t begin, size_t end) const {
+    // The sort keys once: getTransactionData() copies the whole row.
+    std::vector<std::pair<std::tuple<int, int, int, int, int, int>, size_t>> keyed;
+    keyed.reserve(end - begin);
+    for (size_t i = begin; i < end; ++i) {
+        const std::tm t = transactions[i].getTransactionData().transactionDate;
+        keyed.push_back({{t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec}, i});
+    }
+    std::stable_sort(keyed.begin(), keyed.end(),
+                     [](const auto &a, const auto &b) { return a.first < b.first; });
+    std::vector<size_t> order;
+    order.reserve(keyed.size());
+    for (const auto &k: keyed) order.push_back(k.second);
+    return order;
+}
+
 void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count) {
     const size_t end = std::min(begin + count, transactions.size());
     if (begin == 0) krakenCash.clear();
@@ -102,15 +118,7 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
     // Oldest first: a Kraken buy draws only the cash its EARLIER sales left,
     // so the file's order (newest first, or a buy listed before the sale
     // that funded it) must not decide what counts as new money.
-    std::vector<size_t> order;
-    for (size_t i = begin; i < end; ++i) order.push_back(i);
-    std::stable_sort(order.begin(), order.end(), [this](size_t a, size_t b) {
-        const auto &x = transactions[a].getTransactionData().transactionDate;
-        const auto &y = transactions[b].getTransactionData().transactionDate;
-        return std::tie(x.tm_year, x.tm_mon, x.tm_mday, x.tm_hour, x.tm_min, x.tm_sec) <
-               std::tie(y.tm_year, y.tm_mon, y.tm_mday, y.tm_hour, y.tm_min, y.tm_sec);
-    });
-    for (size_t i: order) {
+    for (size_t i: oldestFirst(begin, end)) {
         auto &tx = transactions[i];
         FileLog::v("TransactionManager", "Adding transaction to wallet: " + tx.getCurrencyType());
         // add transaction to wallet
@@ -267,16 +275,24 @@ void TransactionManager::upgradeLegacyRows() {
 
 void TransactionManager::bookSwap(BaseTransaction &tx) {
     // A credit on the incoming asset's wallet and a matching debit on the
-    // outgoing asset's wallet.
+    // outgoing asset's wallet. The swapped coins' share of the outgoing
+    // wallet's cost moves with them: the copies carry it as their native
+    // amount (the row itself stays as parsed), so a load replays it.
     auto *inWallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
     auto *outWallet = &getOrCreateWallet(wallets, tx.getToCurrencyType());
     tx.setWalletId(inWallet->getWalletId());
     tx.setFromWalletId(outWallet->getWalletId());
-    inWallet->addTransaction(tx);
+    const long double held = outWallet->getBalance();
+    const long double share = held > 0.0L ? std::min(1.0L, tx.getToAmount() / held) : 0.0L;
+    const long double cost = std::max(0.0L, outWallet->getMoneySpent()) * share;
+    BaseTransaction credit = tx;   // stored copy for the incoming wallet
+    credit.setNativeAmount(cost);
+    inWallet->addTransaction(credit);
     BaseTransaction debit = tx;   // stored copy for the outgoing wallet
     debit.setCurrencyType(tx.getToCurrencyType());
     debit.setAmount(-tx.getToAmount());
     debit.setToAmount(0);
+    debit.setNativeAmount(-cost);
     outWallet->addTransaction(debit);   // sets debit.walletId
 }
 
@@ -284,7 +300,9 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
     // Amounts are signed (see BaseTransaction::parseBlockPit): positive values
     // credit, negative values debit the wallet that owns the asset.
     const size_t end = std::min(begin + count, transactions.size());
-    for (size_t i = begin; i < end; ++i) {
+    // Oldest first (BlockPit exports newest first): a swap moves the cost
+    // the coins have at that day.
+    for (size_t i: oldestFirst(begin, end)) {
         auto &tx = transactions[i];
         switch (tx.getTransactionType()) {
             case crypto_purchase: {

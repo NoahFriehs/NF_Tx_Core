@@ -1,6 +1,8 @@
 // Core unit tests: the fixture imports, import state, the dlsym surface, the multi-file append.
 
 #include "test_util.h"
+
+#include <filesystem>
 #include "../E1kv.h"
 #include "../MappedCsv.h"
 
@@ -414,8 +416,10 @@ void testKrakenFixture() {
         CHECK_NEAR(sw.at("SOL").getBalance(), 2.0, 1e-15);
         // Only the EUR buys count as money spent (the USD sale lowers it
         // by its unconverted native until the rate arrives); no EUR moved.
-        CHECK_NEAR(static_cast<double>(sw.at("BTC").getMoneySpent()), 1000.0 - 599.0, 1e-9);
-        CHECK_NEAR(static_cast<double>(sw.at("ETH").getMoneySpent()), 0.0, 1e-12);
+        // The swaps move cost: 0.0101 of 0.02 BTC = 505 to ETH, half the
+        // ETH back = 252.5 to BTC; the total stays 1000 - 599.
+        CHECK_NEAR(static_cast<double>(sw.at("BTC").getMoneySpent()), 1000.0 - 505.0 + 252.5 - 599.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(sw.at("ETH").getMoneySpent()), 505.0 - 252.5, 1e-9);
         CHECK_NEAR(static_cast<double>(sw.at("SOL").getMoneySpent()), 180.45, 1e-9);
         CHECK(sw.count("EUR") == 0);
     }
@@ -641,6 +645,42 @@ void testBlockPitNextToExchange() {
         CHECK_NEAR(static_cast<double>(w.at("ETH").getBalance()), 0.02, 1e-12);
         CHECK(tm.getDuplicateSkips() == 1);
     }
+}
+
+void testBlockPitSwapCarriesCost() {
+    SECTION("blockpit: a coin-to-coin swap moves the swapped coins' cost to the new coin");
+    const std::vector<std::string> lines{
+            "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;Incoming Amount;"
+            "Fee Asset (optional);Fee Amount (optional);Comment (optional);Trx. ID (optional);Source Type;Source Name",
+            // Newest first, as BlockPit exports.
+            "20.03.2024 10:00:00;Kraken;Trade;ETH;0.5;SOL;10;;;;s2;API;Kraken",
+            "10.03.2024 10:00:00;Kraken;Trade;BTC;0.1;ETH;1.5;;;;s1;API;Kraken",
+            "01.03.2024 10:00:00;Kraken;Trade;EUR;6000;BTC;0.2;;;;b1;API;Kraken",
+    };
+    auto tm = buildTmFromBlockPitLines(lines);
+    tm->calculateWalletBalances();
+    const auto spent = [](TransactionManager &m, const char *coin) {
+        return static_cast<double>(m.getWallets().at(coin).getMoneySpent());
+    };
+    // Half the BTC went: half its cost; a third of the ETH went on: a third of that.
+    CHECK_NEAR(spent(*tm, "BTC"), 3000.0, 1e-6);
+    CHECK_NEAR(spent(*tm, "ETH"), 2000.0, 1e-6);
+    CHECK_NEAR(spent(*tm, "SOL"), 1000.0, 1e-6);
+    CHECK_NEAR(static_cast<double>(tm->getTotalMoneySpent()), 6000.0, 1e-6);
+
+    // A save keeps the carried cost and the ledgers agree with it.
+    const auto dir = (std::filesystem::temp_directory_path() / "nf_swap_cost").string();
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(tm->saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+    for (const char *coin: {"BTC", "ETH", "SOL"}) {
+        CHECK_NEAR(spent(loaded, coin), spent(*tm, coin), 1e-6);
+        const Wallet &w = loaded.getWallets().at(coin);
+        CHECK(w.getLedger().size() == w.getTransactions().size());
+    }
+    std::filesystem::remove_all(dir);
 }
 
 void testBlockPitForeignFiat() {

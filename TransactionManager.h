@@ -463,6 +463,9 @@ private:
     //! totals is left without a ledger and logged.
     void rebuildLedgers();
 
+    //! The rows [begin, end) by date, oldest first (file order on a tie).
+    std::vector<size_t> oldestFirst(size_t begin, size_t end) const;
+
     //! The stored copy of a fee paid in a third token (Kraken's KFEE): the
     //! token is its currency, the row's own wallet stays its from-wallet.
     static bool isThirdTokenFeeCopy(const BaseTransaction &tx);
