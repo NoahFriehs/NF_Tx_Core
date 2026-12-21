@@ -29,6 +29,7 @@ void testParserModes();
 void testWalletSemantics();
 void testIdCounters();
 void testRestoredIdsMoveTheCounters();
+void testRestoredRowTextsAreDecoded();
 void testManagerStates();
 void testReferencedQuietWalletKept();
 void testBlockPitParser();
@@ -148,6 +149,7 @@ int main() {
     testWalletSemantics();
     testIdCounters();
     testRestoredIdsMoveTheCounters();
+    testRestoredRowTextsAreDecoded();
     testManagerStates();
     testReferencedQuietWalletKept();
     testBlockPitParser();

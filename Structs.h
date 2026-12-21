@@ -125,6 +125,77 @@ struct TransactionData {
         }
     }
 
+    //! An element's text with its references decoded: the five predefined
+    //! entities and numeric ones (as UTF-8). A '&' that starts none of them
+    //! stays literal - hand-built XML may carry raw text.
+    static std::string decodeXmlText(const std::string &text) {
+        if (text.find('&') == std::string::npos) return text;
+        std::string out;
+        out.reserve(text.size());
+        size_t i = 0;
+        while (i < text.size()) {
+            if (text[i] != '&') {
+                out += text[i++];
+                continue;
+            }
+            const size_t semi = text.find(';', i + 1);
+            if (semi == std::string::npos || semi - i > 10) {
+                out += text[i++];
+                continue;
+            }
+            const std::string name = text.substr(i + 1, semi - i - 1);
+            char single = 0;
+            if (name == "amp") single = '&';
+            else if (name == "lt") single = '<';
+            else if (name == "gt") single = '>';
+            else if (name == "quot") single = '"';
+            else if (name == "apos") single = '\'';
+            if (single != 0) {
+                out += single;
+                i = semi + 1;
+                continue;
+            }
+            unsigned long code = 0;
+            bool numeric = name.size() > 1 && name[0] == '#';
+            if (numeric) {
+                const bool hex = name[1] == 'x' || name[1] == 'X';
+                const size_t start = hex ? 2 : 1;
+                numeric = start < name.size();
+                for (size_t k = start; numeric && k < name.size(); ++k) {
+                    const char c = name[k];
+                    int digit = -1;
+                    if (c >= '0' && c <= '9') digit = c - '0';
+                    else if (hex && c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+                    else if (hex && c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+                    if (digit < 0) numeric = false;
+                    else code = code * (hex ? 16 : 10) + digit;
+                }
+                numeric = numeric && code > 0 && code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF);
+            }
+            if (!numeric) {
+                out += text[i++];
+                continue;
+            }
+            if (code < 0x80) {
+                out += static_cast<char>(code);
+            } else if (code < 0x800) {
+                out += static_cast<char>(0xC0 | (code >> 6));
+                out += static_cast<char>(0x80 | (code & 0x3F));
+            } else if (code < 0x10000) {
+                out += static_cast<char>(0xE0 | (code >> 12));
+                out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (code & 0x3F));
+            } else {
+                out += static_cast<char>(0xF0 | (code >> 18));
+                out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
+                out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (code & 0x3F));
+            }
+            i = semi + 1;
+        }
+        return out;
+    }
+
     //! Utility function to deserialize a TransactionData struct from XML
     void deserializeFromXml(const std::string &xml) {
         size_t pos = 0;
@@ -144,7 +215,7 @@ struct TransactionData {
             }
 
             //pos = endTag + 1; //no double tags but unordered
-            return xmlContent.substr(startTag + tag.length() + 2, endTag - startTag - tag.length() - 2);
+            return decodeXmlText(xmlContent.substr(startTag + tag.length() + 2, endTag - startTag - tag.length() - 2));
         };
 
         transactionId = std::stoi(getTagValue("transactionId"));

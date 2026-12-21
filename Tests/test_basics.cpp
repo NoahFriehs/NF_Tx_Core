@@ -314,6 +314,46 @@ void testRestoredIdsMoveTheCounters() {
     CHECK(tx.getTransactionId() > txHigh + 7);
 }
 
+void testRestoredRowTextsAreDecoded() {
+    SECTION("set*Data: a restored row's XML escapes are decoded (the app's cloud restore)");
+    // What the app writes for a restored row: the serializer's declaration,
+    // & < > escaped, a character beyond the BMP as a numeric reference.
+    const std::string appXml =
+            "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><TransactionData>"
+            "<transactionId>7</transactionId><description>H&amp;M &lt;Shop&gt; \"q\" 'a'</description>"
+            "<walletId>1</walletId><fromWalletId>-1</fromWalletId><currencyType>EUR</currencyType>"
+            "<toCurrencyType></toCurrencyType><amount>-12.5</amount><toAmount>0</toAmount>"
+            "<nativeAmount>-12.5</nativeAmount><amountBonus>0</amountBonus><tTO>1</tTO>"
+            "<tTS>Procter &amp; Gamble</tTS><transactionHash>card:x</transactionHash><outTx>false</outTx>"
+            "<notes>x&#128512;y&#xE9;</notes><source>CDC</source><party>iban=AT1&amp;2</party>"
+            "<transactionDate>2024-05-02 10:00:00</transactionDate></TransactionData>";
+    TransactionData row;
+    row.deserializeFromXml(appXml);
+    CHECK(row.description == "H&M <Shop> \"q\" 'a'");
+    CHECK(row.transactionTypeString == "Procter & Gamble");
+    CHECK(row.notes == "x\xF0\x9F\x98\x80y\xC3\xA9");
+    CHECK(row.party == "iban=AT1&2");
+    CHECK(row.amount == -12.5L);
+
+    // The core's own print (rapidxml escapes all five) reads back unchanged.
+    TransactionData own;
+    own.transactionId = 8;
+    own.description = "A&B <x> \"y\" 'z'";
+    own.notes = "&amp; literal";
+    TransactionData back;
+    back.deserializeFromXml(own.serializeToXml());
+    CHECK(back.description == own.description);
+    CHECK(back.notes == own.notes);
+
+    // A bare '&' or an unknown name is text, not an error.
+    TransactionData loose;
+    loose.deserializeFromXml("<TransactionData><transactionId>9</transactionId><walletId>0</walletId>"
+                             "<fromWalletId>0</fromWalletId><amount>0</amount><toAmount>0</toAmount>"
+                             "<nativeAmount>0</nativeAmount><amountBonus>0</amountBonus><tTO>0</tTO>"
+                             "<description>AT&T &nbsp; &#; &#x110000; 5 & 6</description></TransactionData>");
+    CHECK(loose.description == "AT&T &nbsp; &#; &#x110000; 5 & 6");
+}
+
 void testManagerStates() {
     SECTION("TransactionManager state flags (regression: inverted card condition)");
     {
