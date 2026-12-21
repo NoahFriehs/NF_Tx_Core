@@ -57,6 +57,13 @@ int lastParseBudgetCut(void);
 //! aggregation stopped). Read it together with lastParseBudgetCut.
 int lastParseUnprocessedRows(void);
 
+//! \brief Rows the last parse could not read; -1 when no core is live.
+int getFailedLines(void);
+
+//! \brief Duplicate rows the appends into the live core skipped; 0 when
+//! no core is live.
+long long getDuplicateSkips(void);
+
 //! \brief Resets the library.
 void clearAll();
 

@@ -128,6 +128,7 @@ void testE1kv();
 void testIncome();
 void testLookThrough();
 void testFlows();
+void testNfcore();
 
 int main() {
     FileLog::init("tests.log", true, FileLog::kError);   // quiet: only errors go to file
@@ -246,6 +247,7 @@ int main() {
     testIncome();
     testLookThrough();
     testFlows();
+    testNfcore();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

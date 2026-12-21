@@ -570,6 +570,24 @@ std::vector<std::string> coreQuery(const std::string &query) {
     return DataHolder::getInstance().query(query);
 }
 
+// Plain-C callers get no exception: no live core reads as "nothing known".
+int getFailedLines(void) {
+    try {
+        return static_cast<int>(DataHolder::getInstance().getTransactionManager()->getFailedLines());
+    } catch (...) {
+        return -1;
+    }
+}
+
+long long getDuplicateSkips(void) {
+    try {
+        return static_cast<long long>(
+                DataHolder::getInstance().getTransactionManager()->getDuplicateSkips());
+    } catch (...) {
+        return 0;
+    }
+}
+
 int lastParseBudgetCut(void) {
     return ParseBudget::wasCut() ? 1 : 0;
 }

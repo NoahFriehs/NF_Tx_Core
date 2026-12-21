@@ -65,7 +65,7 @@ set(NF_TX_CORE_SOURCES
 add_library(NF_Tx_Core_core STATIC ${NF_TX_CORE_SOURCES})
 
 # Shared library with the C/JNI API (used by the tester and the Android app)
-add_library(NF_Tx_Core SHARED library.cpp)
+add_library(NF_Tx_Core SHARED library.cpp nfcore.cpp)
 target_link_libraries(NF_Tx_Core PRIVATE NF_Tx_Core_core)
 
 option(NF_TX_CORE_BUILD_TESTS "Build the unit tests" ON)
@@ -91,7 +91,9 @@ if(NF_TX_CORE_BUILD_TESTS)
             Tests/test_lookthrough.cpp
             Tests/test_flatex.cpp
             Tests/test_flow.cpp
-            library.cpp)
+            Tests/test_nfcore.cpp
+            library.cpp
+            nfcore.cpp)
     target_link_libraries(NF_Tx_Core_Tests PRIVATE NF_Tx_Core_core)
     target_compile_definitions(NF_Tx_Core_Tests PRIVATE
         NF_TX_CORE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests/fixtures")
