@@ -96,12 +96,15 @@ static LedgerDelta proceedsDelta(const BaseTransaction &tx) {
     return {std::fabs(tx.getNativeAmount()), tx.getNativeAmount(), 0.0L};
 }
 
-//! The second a token migration's legs share.
+//! The second and the account a token migration's legs share. BlockPit
+//! names no partner leg: two migrations in one second of one account
+//! still share a cost slot.
 static std::string migrationStamp(const BaseTransaction &tx) {
-    const std::tm t = tx.getTransactionData().transactionDate;
+    const TransactionData data = tx.getTransactionData();
+    const std::tm t = data.transactionDate;
     char buf[32];
     std::snprintf(buf, sizeof buf, "%d-%d-%d %d:%d:%d", t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
-    return buf;
+    return std::string(buf) + ";" + data.description;
 }
 
 std::vector<size_t> TransactionManager::oldestFirst(size_t begin, size_t end) const {

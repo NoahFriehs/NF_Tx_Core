@@ -200,6 +200,22 @@ void testBlockPitTokenMigration() {
         checkLedgersSurviveLoad(*tm, "blockpit_merger");
     }
 
+    SECTION("Two mergers in one second in two accounts keep their own cost");
+    {
+        auto tm = buildTmFromBlockPitLines({
+                blockPitHeader(),
+                bpLine("01.06.2023 10:00:00", "Depot A", "Trade", "EUR", "100", "OBT", "18"),
+                bpLine("01.06.2023 10:00:00", "Depot B", "Trade", "EUR", "300", "XAA", "10"),
+                bpLine("27.02.2024 12:46:18", "Depot A", "Withdrawal", "OBT", "18", "", "", "", "", "Merger Crypto", "a1"),
+                bpLine("27.02.2024 12:46:18", "Depot B", "Withdrawal", "XAA", "10", "", "", "", "", "Merger Crypto", "b1"),
+                bpLine("27.02.2024 12:46:18", "Depot A", "Deposit", "", "", "OOB", "90", "", "", "Merger Crypto", "a2"),
+                bpLine("27.02.2024 12:46:18", "Depot B", "Deposit", "", "", "XNN", "10", "", "", "Merger Crypto", "b2"),
+        });
+        const auto &wallets = tm->getWallets();
+        CHECK_NEAR(static_cast<double>(wallets.at("OOB").getMoneySpent()), 100.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(wallets.at("XNN").getMoneySpent()), 300.0, 1e-9);
+    }
+
     SECTION("Tax: the basis carries through a merger; no price needed");
     {
         auto tm = buildTmFromBlockPitLines({blockPitHeader(), buy, out, in, sell});
