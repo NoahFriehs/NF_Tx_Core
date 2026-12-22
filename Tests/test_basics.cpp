@@ -352,6 +352,21 @@ void testRestoredRowTextsAreDecoded() {
                              "<nativeAmount>0</nativeAmount><amountBonus>0</amountBonus><tTO>0</tTO>"
                              "<description>AT&T &nbsp; &#; &#x110000; 5 & 6</description></TransactionData>");
     CHECK(loose.description == "AT&T &nbsp; &#; &#x110000; 5 & 6");
+
+    // A wallet's name (a card wallet is named after its merchant) decodes the same way.
+    WalletData wallet;
+    wallet.walletId = 3;
+    wallet.currencyType = "McDonald's & \"Co\" <AT>";
+    wallet.notes = "a&b";
+    WalletData walletBack;
+    WalletData::deserializeFromXml(wallet.serializeToXml(), walletBack);
+    CHECK(walletBack.currencyType == wallet.currencyType);
+    CHECK(walletBack.notes == wallet.notes);
+    WalletData bare;
+    WalletData::deserializeFromXml("<WalletData><walletId>4</walletId><currencyType>H&M</currencyType>"
+                                   "<balance>0</balance><nativeBalance>0</nativeBalance><bonusBalance>0</bonusBalance>"
+                                   "<moneySpent>0</moneySpent></WalletData>", bare);
+    CHECK(bare.currencyType == "H&M");
 }
 
 void testManagerStates() {

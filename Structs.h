@@ -328,7 +328,8 @@ struct WalletData {
             }
 
             pos = endTag + 1;
-            return xml.substr(startTag + tag.length() + 2, endTag - startTag - tag.length() - 2);
+            return TransactionData::decodeXmlText(
+                    xml.substr(startTag + tag.length() + 2, endTag - startTag - tag.length() - 2));
         };
 
         wallet.walletId = std::stoi(getTagValue("walletId"));
