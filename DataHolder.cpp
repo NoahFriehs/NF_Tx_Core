@@ -357,6 +357,12 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
             const std::string code = leadingNotesCurrency(tx.getNotes());
             if (!code.empty() && code != "EUR" && tx.getCurrencyType() != code) ++rows[code];
         }
+        // A bank row needs its rate too: the amount is no wallet of its own.
+        for (const auto &tx: transactionManager->getCardTransactions()) {
+            if (tx.getSource() != RowSourceTag::kBank) continue;
+            const std::string code = leadingNotesCurrency(tx.getNotes());
+            if (!code.empty() && code != "EUR") ++rows[code];
+        }
         std::vector<std::string> out;
         for (const auto &[currency, n]: rows) out.push_back(currency + ";" + std::to_string(n));
         return out;

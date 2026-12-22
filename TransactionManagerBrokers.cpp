@@ -482,13 +482,20 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         if (at == index.end()) return false;
         BaseTransaction &stored = (card ? cardTransactions : transactions)[at->second];
         const TransactionData now = fresh.getTransactionData();
-        if (stored.getTransactionHash() == fresh.getTransactionHash() &&
+        // Booked while its day had no EUR rate, and the file read again with one.
+        const std::string code = leadingNotesCurrency(stored.getNotes());
+        const bool rated = !code.empty() && code != "EUR" && notesConvertedToEur(now.notes);
+        if (!rated && stored.getTransactionHash() == fresh.getTransactionHash() &&
             stored.getTransactionData().description == now.description && stored.getParty() == fresh.getParty()) {
             return false;
         }
         stored.setTransactionHash(fresh.getTransactionHash());
         stored.setDescription(now.description);
         stored.setParty(fresh.getParty());
+        if (rated) {
+            stored.setNativeAmount(now.nativeAmount);
+            stored.setNotes(now.notes);
+        }
         auto &walletMap = card ? cardWallets : wallets;
         const std::string walletName = card ? stored.getTransactionData().transactionTypeString : stored.getCurrencyType();
         if (const auto w = walletMap.find(walletName); w != walletMap.end()) w->second.updateTransaction(stored);
@@ -576,7 +583,12 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             BaseTransaction card = mappedRow(row.date, row.currency, row.cash, row.cash, 0.0L, profile.name, STRING,
                                              row.description, hash, row.currency);
             card.setParty(row.party);
-            if (profile.target == MappedCsv::Target::Bank) card.setSource(RowSourceTag::kBank);
+            if (profile.target == MappedCsv::Target::Bank) {
+                card.setSource(RowSourceTag::kBank);
+                // Only the EUR value is converted; the amount, which the
+                // duplicate and taught-link keys read, stays the bank's.
+                if (!TransactionParser::convertNativeToEur(card)) ++unconverted;
+            }
             if (beforeCard.count(appendKeyOf(card, restoredBase_)) > 0) {
                 if (rowBooked) ++booked;
                 else if (refresh(true, card)) ++updated;

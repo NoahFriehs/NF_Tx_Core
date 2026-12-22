@@ -8,6 +8,7 @@
 #include "FileLog.h"
 #include "RowSource.h"
 #include "SheetSerde.h"
+#include "Util/Util.h"
 
 namespace Bank {
 namespace {
@@ -19,26 +20,29 @@ std::string dayOf(const std::tm &t) {
 struct Flows {
     //! day -> the day's net flow
     std::map<std::string, long double> byDay;
-    std::vector<BaseTransaction> rows;
+    long double in = 0.0L;
+    long double out = 0.0L;
 };
 
-//! The EUR bank rows per account; other currencies are left out (named in the log).
+//! The bank rows' EUR per account; rows without a rate are left out (named in the log).
 std::map<std::string, Flows> flowsOf(const std::vector<BaseTransaction> &cardTransactions) {
     std::map<std::string, Flows> out;
-    size_t foreign = 0;
+    size_t unrated = 0;
     for (const auto &tx: cardTransactions) {
         if (tx.getSource() != RowSourceTag::kBank) continue;
         const TransactionData d = tx.getTransactionData();
-        if (d.currencyType != "EUR") {
-            ++foreign;
+        const auto eur = eurOf(d);
+        if (!eur) {
+            ++unrated;
             continue;
         }
         Flows &f = out[d.transactionTypeString];
-        f.byDay[dayOf(d.transactionDate)] += d.amount;
-        f.rows.push_back(tx);
+        f.byDay[dayOf(d.transactionDate)] += *eur;
+        if (*eur > 0) f.in += *eur;
+        else f.out -= *eur;
     }
-    if (foreign > 0)
-        FileLog::w("Bank", std::to_string(foreign) + " non-EUR bank row(s) left out of the balances");
+    if (unrated > 0)
+        FileLog::w("Bank", std::to_string(unrated) + " bank row(s) without an EUR rate left out of the balances");
     return out;
 }
 
@@ -60,6 +64,13 @@ std::map<std::string, const Anchor *> anchorsByAccount(const std::vector<Anchor>
 
 } // namespace
 
+std::optional<long double> eurOf(const TransactionData &d) {
+    if (d.currencyType == "EUR") return d.amount;
+    // A converted row's notes read "EUR (USD -20)", an unrated one's "USD".
+    if (notesConvertedToEur(d.notes)) return d.nativeAmount;
+    return std::nullopt;
+}
+
 std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactions,
                               const std::vector<Anchor> &anchors,
                               const std::map<std::string, double> &spentByAccount) {
@@ -75,14 +86,8 @@ std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactio
         long double balance = openingOf(f, anchor);
         for (const auto &[day, flow]: f.byDay) balance += flow;
         a.balance = static_cast<double>(balance);
-        long double in = 0.0L, out_ = 0.0L;
-        for (const auto &tx: f.rows) {
-            const long double v = tx.getAmount();
-            if (v > 0) in += v;
-            else out_ -= v;
-        }
-        a.in = static_cast<double>(in);
-        a.out = static_cast<double>(out_);
+        a.in = static_cast<double>(f.in);
+        a.out = static_cast<double>(f.out);
         const auto spent = spentByAccount.find(name);
         a.spent = spent == spentByAccount.end() ? 0.0 : spent->second;
         a.firstDay = f.byDay.empty() ? "" : f.byDay.begin()->first;

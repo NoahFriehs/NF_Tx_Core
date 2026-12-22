@@ -741,9 +741,76 @@ static void testFlowGapAndAnchor() {
     sheetClear();
 }
 
+//! The stored USD row of bankLines().
+const BaseTransaction *usdRow() {
+    for (const auto &tx: DataHolder::getInstance().getTransactionManager()->getCardTransactions())
+        if (tx.getCurrencyType() == "USD") return &tx;
+    return nullptr;
+}
+
+static void testFlowForeignCurrency() {
+    SECTION("flows: a bank row in another currency counts in EUR at its booking day's rate");
+    TransactionParser::setFxRates({});
+    CHECK(initWithData(bankLines(), Mode::Custom, "tests.log", 0));
+    CHECK(coreQuery("FXNEEDS") == std::vector<std::string>{"USD;1"});
+    CHECK((withPrefix(coreQuery("FLOWS"), "FW;") == std::vector<std::string>{"FW;FOREIGN;1"}));
+    const auto unrated = SheetSerde::splitLine(coreQuery("BANK").front());
+    const auto unratedDays = coreQuery("BANKSERIES");
+    const BaseTransaction *row = usdRow();
+    CHECK(row != nullptr);
+    if (row == nullptr) return;
+    const std::string key = Flow::rowKey(*row);
+
+    // The rate arrives: the same file again converts the stored row in place.
+    TransactionParser::setFxRates({"USD;2025-03-20;0.9"});
+    CHECK(appendWithData(bankLines(), Mode::Custom, "tests.log", 0));
+    CHECK(DataHolder::getInstance().getTransactionManager()->getCardTransactions().size() == bankLines().size() - 1);
+    CHECK(coreQuery("FXNEEDS").empty());
+    CHECK(withPrefix(coreQuery("FLOWS"), "FW;").empty());
+
+    // A fresh parse with the rate at hand.
+    CHECK(initWithData(bankLines(), Mode::Custom, "tests.log", 0));
+    TransactionParser::setFxRates({});
+    row = usdRow();
+    CHECK(row != nullptr);
+    if (row == nullptr) return;
+    // The row keeps its own amount, and with it the key a taught link holds.
+    CHECK_NEAR(static_cast<double>(row->getAmount()), -20.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(row->getNativeAmount()), -18.0, 1e-9);
+    CHECK(row->getNotes() == "EUR (USD -20)");
+    CHECK(Flow::rowKey(*row) == key);
+    CHECK(coreQuery("FXNEEDS").empty());
+    const auto out = coreQuery("FLOWS");
+    CHECK(withPrefix(out, "FW;").empty());
+    CHECK(field(monthLine(out, "2025-03"), 3) == "427.99");   // 9.99 + 400 to TR (no TR file here) + 20 USD * 0.9
+    CHECK(!rowLine(out, "FU;", "2025-03-20", "-18").empty());
+    const auto rated = SheetSerde::splitLine(coreQuery("BANK").front());
+    CHECK_NEAR(std::stod(rated[2]), std::stod(unrated[2]) - 18.0, 1e-6);   // balance
+    CHECK_NEAR(std::stod(rated[3]), std::stod(unrated[3]) + 18.0, 1e-6);   // spent
+    CHECK_NEAR(std::stod(rated[5]), std::stod(unrated[5]) + 18.0, 1e-6);   // out
+    const auto days = coreQuery("BANKSERIES");
+    CHECK(days.size() == unratedDays.size() + 1);
+
+    // The converted row survives a restart.
+    const std::string dir = "flow_fx_save/";
+    std::filesystem::create_directories(dir);
+    CHECK(save(dir));
+    clearAll();
+    loadData(dir);
+    CHECK(coreQuery("BANK").front() == [&] {
+        std::string line = rated[0];
+        for (size_t i = 1; i < rated.size(); ++i) line += ";" + rated[i];
+        return line;
+    }());
+    CHECK(coreQuery("FXNEEDS").empty());
+    std::filesystem::remove_all(dir);
+    clearAll();
+}
+
 void testFlows() {
     testFlowSpendInSpending();
     testFlowClassification();
+    testFlowForeignCurrency();
     testFlowTaught();
     testFlowEdges();
     testFlowCoincidence();

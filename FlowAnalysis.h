@@ -137,7 +137,7 @@ struct Input {
 //!       figures, only with 12 or more bank months: averaged over the last
 //!       12 months that have rows (<months> of them; a month without rows
 //!       is a missing statement)
-//!   "FW;FOREIGN;<n>" bank rows in another currency (left out);
+//!   "FW;FOREIGN;<n>" bank rows in another currency without an EUR rate (left out);
 //!   "FW;NOBANK" no bank rows at all
 std::vector<std::string> lines(const Input &input);
 
@@ -153,7 +153,7 @@ std::vector<std::string> candidates(const Input &input, const std::string &bankK
 //! The bank rows the spending views count, as spend rows (SpendRow::bank,
 //! merchant = the partner, keywordText = the purpose): plain spend (its
 //! refunds negative) and cash (category CASH). Investments, own-account
-//! moves, settled card payments, fees, income and foreign rows are left
+//! moves, settled card payments, fees, income and rows without an EUR rate are left
 //! out. The user's merges are NOT applied (the caller merges them with
 //! the card rows).
 std::vector<SpendRow> spendRows(const Input &input);

@@ -2,6 +2,8 @@
 
 #include "FlowAnalysis.h"
 
+#include "Bank.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -87,7 +89,7 @@ struct BankRow {
     std::string purpose;      // the row's text
     std::string partnerKey;   // the IBAN, else the merchant key of the partner
     std::string iban, mandate, creditor;
-    bool foreign = false;
+    bool unrated = false;   // in another currency, no EUR rate for its day
     Kind kind = Kind::Unknown;
     std::string how;
     bool settled = false;
@@ -264,7 +266,7 @@ std::vector<CardPay> cardPaysOf(const std::vector<BaseTransaction> &card) {
 }
 
 std::vector<BankRow> bankRowsOf(const std::vector<BaseTransaction> &card, std::set<std::string> &own,
-                                size_t &foreign) {
+                                size_t &unrated) {
     std::vector<BankRow> out;
     for (const auto &tx: card) {
         if (tx.getSource() != RowSourceTag::kBank) continue;
@@ -273,7 +275,8 @@ std::vector<BankRow> bankRowsOf(const std::vector<BaseTransaction> &card, std::s
         r.key = rowKey(tx);
         r.account = d.transactionTypeString;
         r.day = dayOf(d.transactionDate);
-        r.cents = centsOf(d.amount);
+        const auto eur = Bank::eurOf(d);
+        r.cents = eur ? centsOf(*eur) : 0;
         r.purpose = d.description;
         const std::string name = MappedCsv::partyValue(d.party, "name");
         r.partner = name.empty() ? d.description : name;
@@ -283,9 +286,9 @@ std::vector<BankRow> bankRowsOf(const std::vector<BaseTransaction> &card, std::s
         r.partnerKey = r.iban.empty() ? Spending::merchantKey(r.partner) : r.iban;
         const std::string account = normalizeIban(MappedCsv::partyValue(d.party, "account"));
         if (!account.empty()) own.insert(account);
-        if (d.currencyType != "EUR") {
-            r.foreign = true;
-            ++foreign;
+        if (!eur) {
+            r.unrated = true;
+            ++unrated;
         }
         out.push_back(std::move(r));
     }
@@ -293,8 +296,8 @@ std::vector<BankRow> bankRowsOf(const std::vector<BaseTransaction> &card, std::s
     return out;
 }
 
-//! Not classified yet (and in EUR).
-bool open(const BankRow &r) { return !r.foreign && r.how.empty() && r.kind == Kind::Unknown; }
+//! Not classified yet (and with an EUR value).
+bool open(const BankRow &r) { return !r.unrated && r.how.empty() && r.kind == Kind::Unknown; }
 
 //! A derived link may still be drawn (the user did not reject one).
 bool linkable(const BankRow &r) { return open(r) && !r.rejected; }
@@ -310,7 +313,7 @@ struct Analysis {
     std::vector<Other> others;
     std::vector<CardPay> cards;
     std::vector<SpendRow> cardSpend;
-    size_t foreign = 0;
+    size_t unrated = 0;
 };
 
 void applyTaught(Analysis &a, const std::vector<Taught> &taught) {
@@ -319,7 +322,7 @@ void applyTaught(Analysis &a, const std::vector<Taught> &taught) {
     std::map<std::string, const Taught *> byKey;
     for (const auto &t: taught) byKey[t.bankKey] = &t;
     for (auto &r: a.bank) {
-        if (r.foreign) continue;
+        if (r.unrated) continue;
         const auto it = byKey.find(r.key);
         if (it == byKey.end()) continue;
         const Taught &t = *it->second;
@@ -470,7 +473,7 @@ Analysis analyze(const Input &in) {
     const auto &ledger = in.ledger ? *in.ledger : kNone;
     std::set<std::string> own;
     for (const auto &iban: in.ownIbans) own.insert(normalizeIban(iban));
-    a.bank = bankRowsOf(card, own, a.foreign);
+    a.bank = bankRowsOf(card, own, a.unrated);
     a.others = othersOf(ledger);
     a.cards = cardPaysOf(card);
     std::vector<BaseTransaction> cardOnly;
@@ -526,7 +529,7 @@ Analysis analyze(const Input &in) {
         };
         int inSpan = 0, linked = 0;
         for (const auto &r: a.bank) {
-            if (r.partnerKey != key || r.foreign || r.cents >= 0 || !inAnySpan(r.day)) continue;
+            if (r.partnerKey != key || r.unrated || r.cents >= 0 || !inAnySpan(r.day)) continue;
             ++inSpan;
             if (r.kind == Kind::Invest && !r.others.empty()) ++linked;
         }
@@ -546,7 +549,7 @@ Analysis analyze(const Input &in) {
     for (const auto &r: a.bank)
         if (r.cents < 0 && !r.partnerKey.empty() && r.kind == Kind::Unknown) paidPartners.insert(r.partnerKey);
     for (auto &r: a.bank) {
-        if (r.foreign || r.kind != Kind::Unknown) continue;
+        if (r.unrated || r.kind != Kind::Unknown) continue;
         if (r.cents < 0) {
             r.kind = Kind::Spend;
         } else if (paidPartners.count(r.partnerKey) > 0) {
@@ -563,7 +566,7 @@ Analysis analyze(const Input &in) {
 
 //! A bank row the spending views count (see Flow::spendRows).
 bool countsAsSpend(const BankRow &r) {
-    return !r.foreign && ((r.kind == Kind::Spend && !r.settled) || r.kind == Kind::Cash);
+    return !r.unrated && ((r.kind == Kind::Spend && !r.settled) || r.kind == Kind::Cash);
 }
 
 SpendRow spendRowOf(const BankRow &r) {
@@ -604,7 +607,7 @@ std::map<int, Month> monthsOf(const Analysis &a, int &bankFirst, int &bankLast) 
         if (bankFirst < 0 || m < bankFirst) bankFirst = m;
         if (m > bankLast) bankLast = m;
         Month &x = months[m];
-        if (r.foreign) continue;
+        if (r.unrated) continue;
         switch (r.kind) {
             case Kind::Income: x.income += r.cents; break;
             case Kind::Spend:
@@ -724,7 +727,7 @@ void sankeyLines(const Analysis &a, const Input &in, std::vector<std::string> &o
     };
     std::map<int, Split> split;
     for (const auto &r: a.bank) {
-        if (r.foreign) continue;
+        if (r.unrated) continue;
         Split &x = split[monthIndexOfDay(r.day)];
         switch (r.kind) {
             case Kind::Income: x.income[label(r)] += r.cents; break;
@@ -774,7 +777,7 @@ void destinationLines(const Analysis &a, std::vector<std::string> &out) {
     for (Kind kind: {Kind::Invest, Kind::Internal, Kind::Income}) {
         std::map<std::string, Dest> dests;
         for (const auto &r: a.bank) {
-            if (r.foreign || r.kind != kind) continue;
+            if (r.unrated || r.kind != kind) continue;
             Dest &d = dests[r.destination];
             d.cents += kind == Kind::Income ? r.cents : -r.cents;
             if (d.rows == 0 || r.day < d.first) d.first = r.day;
@@ -832,7 +835,7 @@ void unmatchedLines(const Analysis &a, const std::map<std::string, std::vector<c
 std::vector<Mandate> mandatesOf(const Analysis &a) {
     std::map<std::pair<std::string, std::string>, std::vector<const BankRow *>> groups;
     for (const auto &r: a.bank)
-        if (!r.foreign && r.cents < 0 && !r.mandate.empty()) groups[{r.creditor, r.mandate}].push_back(&r);
+        if (!r.unrated && r.cents < 0 && !r.mandate.empty()) groups[{r.creditor, r.mandate}].push_back(&r);
     std::vector<Mandate> out;
     for (const auto &[id, rows]: groups) {
         Mandate m;
@@ -898,7 +901,7 @@ void salaryLines(const std::map<std::string, std::vector<const BankRow *>> &inBy
 void feeLines(const Analysis &a, std::vector<std::string> &out) {
     std::map<int, std::pair<long long, size_t>> fees;
     for (const auto &r: a.bank) {
-        if (r.foreign || r.kind != Kind::Fee) continue;
+        if (r.unrated || r.kind != Kind::Fee) continue;
         auto &f = fees[monthIndexOfDay(r.day) / 12];
         f.first -= r.cents;
         ++f.second;
@@ -966,7 +969,7 @@ std::vector<std::string> lines(const Input &input) {
     linkLines(a, out);
     std::map<std::string, std::vector<const BankRow *>> outByPartner, inByPartner;
     for (const auto &r: a.bank) {
-        if (r.foreign || r.partnerKey.empty()) continue;
+        if (r.unrated || r.partnerKey.empty()) continue;
         (r.cents < 0 ? outByPartner : inByPartner)[r.partnerKey].push_back(&r);
     }
     unmatchedLines(a, outByPartner, out);
@@ -979,7 +982,7 @@ std::vector<std::string> lines(const Input &input) {
         out.push_back("FR;" + SheetSerde::formatCents(m.expensesMonthly) + ";" +
                       SheetSerde::formatCents(m.savingsMonthly) + ";" + std::to_string(m.months));
     }
-    if (a.foreign > 0) out.push_back("FW;FOREIGN;" + std::to_string(a.foreign));
+    if (a.unrated > 0) out.push_back("FW;FOREIGN;" + std::to_string(a.unrated));
     if (a.bank.empty()) out.emplace_back("FW;NOBANK");
     return out;
 }

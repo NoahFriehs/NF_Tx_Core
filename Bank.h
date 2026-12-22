@@ -2,6 +2,7 @@
 #define NF_TX_CORE_BANK_H
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,10 @@ struct Anchor {
     double eur = 0;
 };
 
+//! The EUR a bank row moves: its amount, or for a row in another currency
+//! the value converted at its booking day's rate; nullopt without a rate.
+std::optional<long double> eurOf(const TransactionData &d);
+
 struct Account {
     std::string name;
     //! Without an anchor the statement's net flow (as if it opened at 0),
@@ -32,7 +37,7 @@ struct Account {
     std::string firstDay;
 };
 
-//! One entry per bank account (by name), EUR rows only; [spentByAccount]
+//! One entry per bank account (by name), rows without an EUR value left out; [spentByAccount]
 //! = the classified spend per account (absent = 0).
 std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactions,
                               const std::vector<Anchor> &anchors,

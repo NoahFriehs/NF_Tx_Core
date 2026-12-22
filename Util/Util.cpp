@@ -282,6 +282,8 @@ std::string leadingNotesCurrency(const std::string &notes) {
     return isCode ? code : std::string();
 }
 
+bool notesConvertedToEur(const std::string &notes) { return notes.rfind("EUR (", 0) == 0; }
+
 namespace {
 const std::string kFeeTag = " | Fee: ";
 }

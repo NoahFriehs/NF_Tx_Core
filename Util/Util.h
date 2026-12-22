@@ -65,6 +65,9 @@ std::pair<std::string, std::string> splitKrakenPair(const std::string &pair);
 //! a user's note). Only the text up to " | " counts, and only 3 capitals.
 std::string leadingNotesCurrency(const std::string &notes);
 
+//! True for the notes of a row converted to EUR at import: "EUR (USD -12.5)".
+bool notesConvertedToEur(const std::string &notes);
+
 //! A broker trade's order fee kept in its notes ("EUR | Fee: 1"): the tax
 //! pass leaves it out of a security's cost and proceeds. 0 = none kept.
 double notesFee(const std::string &notes);
