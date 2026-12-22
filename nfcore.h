@@ -5,8 +5,9 @@
 //
 // Framing (RS = the record separator 0x1E):
 // - multi-field payloads join their fields with RS; a list payload is
-//   "<count>" followed by RS + element per element; a double goes in as
-//   its IEEE-754 bits in hex and comes out as "%.17g", "NaN" or
+//   "<count>" followed by RS + element per element; doubles go in
+//   as their IEEE-754 bits, 16 hex digits each without a separator, and
+//   come out as "%.17g", "NaN" or
 //   "[-]Infinity";
 // - results: "OK" (void), "1"/"0" (bool), a decimal number, "L" RS <count>
 //   (RS element)* (list), "S" RS <text> or "NULL" (nullable text);

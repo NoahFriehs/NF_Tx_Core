@@ -47,10 +47,17 @@ T integer(std::string_view text, int base = 10) {
     return value;
 }
 
-// A double sent as its IEEE-754 bits in hex: exact for every value, no
-// locale, no decimal parse (std::from_chars(double) is missing in the NDK).
-double bits(std::string_view text) {
-    return std::bit_cast<double>(integer<std::uint64_t>(text, 16));
+// Doubles as their IEEE-754 bits, 16 hex digits each and nothing between:
+// exact for every value, no locale, no decimal parse
+// (std::from_chars(double) is missing in the NDK).
+std::vector<double> doubles(std::string_view text) {
+    constexpr size_t kDigits = 16;
+    if (text.size() % kDigits != 0) throw BadPayload{};
+    std::vector<double> out;
+    out.reserve(text.size() / kDigits);
+    for (size_t at = 0; at < text.size(); at += kDigits)
+        out.push_back(std::bit_cast<double>(integer<std::uint64_t>(text.substr(at, kDigits), 16)));
+    return out;
 }
 
 // "<count>" RS element... starting at field [at]; the count must match.
@@ -179,9 +186,7 @@ const std::unordered_map<std::string_view, Verb> &verbs() {
              }},
             {"GET_CURRENCIES", [](std::string_view) { return lines(getCurrencies()); }},
             {"SET_PRICE", [](std::string_view p) {
-                 std::vector<double> prices;
-                 for (const auto &value : list(fields(p), 0)) prices.push_back(bits(value));
-                 setPrice(prices);
+                 setPrice(doubles(p));
                  return ok();
              }},
             {"GET_TOTAL_SPENT", [](std::string_view) { return number(getTotalMoneySpent()); }},

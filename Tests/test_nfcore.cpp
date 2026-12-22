@@ -48,9 +48,16 @@ double decimal(const std::string &result) { return std::strtod(result.c_str(), n
 
 std::string bits(double value) {
     char buffer[24];
-    std::snprintf(buffer, sizeof buffer, "%llx",
+    std::snprintf(buffer, sizeof buffer, "%016llx",
                   static_cast<unsigned long long>(std::bit_cast<std::uint64_t>(value)));
     return buffer;
+}
+
+//! The SET_PRICE payload: 16 hex digits per price, nothing between.
+std::string joined(const std::vector<std::string> &prices) {
+    std::string out;
+    for (const auto &p : prices) out += p;
+    return out;
 }
 
 } // namespace
@@ -98,7 +105,7 @@ void testNfcore() {
     CHECK(call("INIT_WITH_DATA", cdc + RS + "0" + RS + log + RS + "3" + RS + "a") == "ERR;BAD_PAYLOAD");
     CHECK(call("SUB_DAILY_SPENT", "900") == "ERR;BAD_PAYLOAD");
     CHECK(call("GET_WALLET_VALUE", "1x") == "ERR;BAD_PAYLOAD");
-    CHECK(call("SET_PRICE", "") == "ERR;BAD_PAYLOAD");
+    CHECK(call("SET_PRICE", "3ff800000000000") == "ERR;BAD_PAYLOAD");
     CHECK(call("INIT", "only-one-field") == "ERR;BAD_PAYLOAD");
 
     SECTION("nfcore: import, append and the read verbs match library.h");
@@ -146,17 +153,17 @@ void testNfcore() {
             if (currencies[i] == "BTC") prices[i] = bits(12345.678901234567);
             if (currencies[i] == "ETH") prices[i] = bits(1e-300);
         }
-        CHECK(call("SET_PRICE", framed({}, prices)) == "OK");
+        CHECK(call("SET_PRICE", joined(prices)) == "OK");
         const double value = getTotalValueOfAssets();
         CHECK(decimal(call("GET_TOTAL_VALUE")) == value);
         CHECK_NEAR(value, 4 * 12345.678901234567, 1e-6);
         std::vector<std::string> special(currencies.size(), bits(std::nan("")));
         special[0] = bits(HUGE_VAL);
         if (special.size() > 1) special[1] = bits(-0.0);
-        CHECK(call("SET_PRICE", framed({}, special)) == "OK");
-        CHECK(call("SET_PRICE", framed({}, {"1.5"})) == "ERR;BAD_PAYLOAD");
-        CHECK(call("SET_PRICE", framed({}, {"10000000000000000"})) == "ERR;BAD_PAYLOAD");
-        CHECK(call("SET_PRICE", framed({}, prices)) == "OK");
+        CHECK(call("SET_PRICE", joined(special)) == "OK");
+        CHECK(call("SET_PRICE", "3ff800000000000g") == "ERR;BAD_PAYLOAD");
+        CHECK(call("SET_PRICE", "+3ff80000000000 ") == "ERR;BAD_PAYLOAD");
+        CHECK(call("SET_PRICE", joined(prices)) == "OK");
     }
 
     SECTION("nfcore: sheet text crosses intact, separators in results become spaces");
