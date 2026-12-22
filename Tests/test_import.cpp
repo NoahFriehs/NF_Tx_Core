@@ -1,7 +1,11 @@
 // Core unit tests: the fixture imports, import state, the dlsym surface, the multi-file append.
 
+#include "../BalanceSheet.h"
+#include "../BinaryUtil.h"
+#include "../ExportCsv.h"
 #include "test_util.h"
 
+#include <sstream>
 #include <filesystem>
 #include "../E1kv.h"
 #include "../MappedCsv.h"
@@ -694,6 +698,76 @@ void testBlockPitSwapCarriesCost() {
     CHECK_NEAR(spent(*mtm, "VSN"), 50.0, 1e-9);
     CHECK_NEAR(spent(*mtm, "BEST"), 0.0, 1e-9);
     CHECK_NEAR(static_cast<double>(mtm->getWallets().at("VSN").getBalance()), 490.0, 1e-9);
+}
+
+void testSwapRowsKeepTheirParsedValue() {
+    SECTION("swap rows: the row's EUR value survives a save, the moved cost stays in the wallets");
+    const std::string header = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;"
+                               "Incoming Amount;Fee Asset (optional);Fee Amount (optional);Comment (optional);"
+                               "Trx. ID (optional);Source Type;Source Name";
+    const std::vector<std::string> lines{
+            header,
+            "20.03.2024 10:00:00;Bitpanda;Deposit;;;VSN;490;;;Merger Crypto;m2;API;Bitpanda",
+            "20.03.2024 10:00:00;Bitpanda;Withdrawal;BEST;100;;;;;Merger Crypto;m1;API;Bitpanda",
+            "10.03.2024 10:00:00;Kraken;Trade;BTC;0.1;ETH;1.5;;;;s1;API;Kraken",
+            "02.03.2024 10:00:00;Bitpanda;Trade;EUR;50;BEST;100;;;;b2;API;Bitpanda",
+            "01.03.2024 10:00:00;Kraken;Trade;EUR;6000;BTC;0.2;;;;b1;API;Kraken",
+    };
+    auto tm = buildTmFromBlockPitLines(lines);
+    const auto values = [](TransactionManager &m) {
+        std::multiset<std::string> out;
+        for (const auto &tx: m.getTransactions())
+            out.insert(tx.getTransactionHash() + "|" + tx.getCurrencyType() + "|" +
+                       std::to_string(static_cast<double>(tx.getNativeAmount())));
+        return out;
+    };
+    const auto parsed = values(*tm);
+    CHECK(parsed.size() == 5);
+
+    const auto dir = (std::filesystem::temp_directory_path() / "nf_swap_rows").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(tm->saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+    CHECK(values(loaded) == parsed);
+    CHECK_NEAR(static_cast<double>(loaded.getWallets().at("ETH").getMoneySpent()), 3000.0, 1e-6);
+    CHECK_NEAR(static_cast<double>(loaded.getWallets().at("VSN").getMoneySpent()), 50.0, 1e-6);
+    // A second round changes nothing (no row twice).
+    CHECK(loaded.saveData(dir));
+    TransactionManager again;
+    again.loadData(dir);
+    CHECK(values(again) == parsed);
+
+    // A save from before the rows were kept: the moved cost is taken off the BlockPit row.
+    TransactionManagerState state;
+    CHECK(BinaryUtil::readStateFile(dir + "state", state) > 0);
+    CHECK(state.unbookedTransactions.size() == 3);
+    state.unbookedTransactions.clear();
+    CHECK(BinaryUtil::writeStateFile(dir + "state", state, false));
+    TransactionManager old;
+    old.loadData(dir);
+    CHECK(values(old) == parsed);
+    CHECK_NEAR(static_cast<double>(old.getWallets().at("ETH").getMoneySpent()), 3000.0, 1e-6);
+    std::filesystem::remove_all(dir);
+
+    // The app's own export carries the parsed row too.
+    std::tm now{};
+    now.tm_year = 124;
+    now.tm_mday = 1;
+    std::vector<std::string> file;
+    std::istringstream text(CsvExport::buildCsvFile(*tm, BalanceSheet(), now));
+    for (std::string line; std::getline(text, line);) file.push_back(line);
+    TransactionManager restored;
+    std::string sheet;
+    CHECK(restored.restoreOwnExport(file, sheet) > 0);
+    CHECK(values(restored) == parsed);
+    CHECK_NEAR(static_cast<double>(restored.getWallets().at("ETH").getMoneySpent()), 3000.0, 1e-6);
+    // Every row still names its coin's wallet (the app lists a wallet's rows by it).
+    for (TransactionManager *m: {&loaded, &restored}) {
+        for (const auto &tx: m->getTransactions())
+            CHECK(tx.getWalletId() == m->getWallets().at(tx.getCurrencyType()).getWalletId());
+    }
 }
 
 void testBlockPitForeignFiat() {

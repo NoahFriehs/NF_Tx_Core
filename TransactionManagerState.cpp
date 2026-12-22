@@ -7,6 +7,7 @@
 #include "TransactionManager.h"
 #include "FileLog.h"
 #include "BinaryUtil.h"
+#include "RowSource.h"
 #include <cstdio>
 #include <map>
 
@@ -29,13 +30,20 @@ bool TransactionManager::saveData(const std::string &dirPath) {
 
     auto state = getTransactionManagerState();
     state.restoredBase = restoredBase_;
+    // Also the rows whose wallet copies all differ from them (a swap's copies
+    // carry the moved cost as their EUR value): the load cannot rebuild those.
     auto collectUnbooked = [](const std::vector<BaseTransaction> &bucket,
                               std::initializer_list<const std::map<std::string, Wallet> *> stores,
                               std::vector<TransactionStruct> &out) {
+        std::unordered_map<int, const BaseTransaction *> rowById;
+        for (const auto &tx: bucket) rowById.emplace(tx.getTransactionId(), &tx);
         std::unordered_set<int> booked;
         for (const auto *store: stores)
             for (const auto &[key, wallet]: *store)
-                for (const auto &tx: wallet.getTransactions()) booked.insert(tx.getTransactionId());
+                for (const auto &tx: wallet.getTransactions()) {
+                    const auto row = rowById.find(tx.getTransactionId());
+                    if (row != rowById.end() && tx.hasSameAmounts(*row->second)) booked.insert(tx.getTransactionId());
+                }
         for (const auto &tx: bucket) {
             if (booked.count(tx.getTransactionId()) == 0) {
                 BaseTransaction row = tx;
@@ -178,15 +186,31 @@ void TransactionManager::loadData(const std::string &dirPath) {
 
     // Rows no wallet books (lockups, Earn program events, card types
     // without a wallet) exist only in the bucket; the state file keeps
-    // them so the lists and the export do not lose them on a load.
+    // them so the lists and the export do not lose them on a load. A row a
+    // wallet copy already stands for (a swap) replaces that copy.
     auto restoreUnbooked = [](std::vector<BaseTransaction> &bucket,
                               const std::vector<TransactionStruct> &rows) {
+        if (rows.empty()) return;
+        std::unordered_map<int, size_t> indexById;
+        for (size_t i = 0; i < bucket.size(); ++i) indexById.emplace(bucket[i].getTransactionId(), i);
         for (const auto &row: rows) {
             BaseTransaction tx;
             tx.fromTransactionStruct(row);
-            bucket.push_back(tx);
+            const auto at = indexById.find(tx.getTransactionId());
+            if (at != indexById.end()) bucket[at->second] = tx;
+            else bucket.push_back(tx);
         }
     };
+    // Saves that did not keep the swap rows: BlockPit names no EUR value for
+    // a swap or a migration, so what stands there is the moved cost.
+    for (auto &tx: transactions) {
+        const auto type = tx.getTransactionType();
+        if (tx.getSource() == RowSourceTag::kBlockPit &&
+            (type == crypto_wallet_swap_credited || type == crypto_wallet_swap_debited ||
+             (type == STRING && tx.getToAmount() > 0.0L))) {
+            tx.setNativeAmount(0.0L);
+        }
+    }
     if (hasTxData) restoreUnbooked(transactions, state.unbookedTransactions);
     if (hasCardTxData) restoreUnbooked(cardTransactions, state.unbookedCardTransactions);
 

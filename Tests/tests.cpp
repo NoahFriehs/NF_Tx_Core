@@ -79,6 +79,7 @@ void testCurveCard();
 void testKrakenFixture();
 void testBlockPitForeignFiat();
 void testBlockPitSwapCarriesCost();
+void testSwapRowsKeepTheirParsedValue();
 void testKrakenCashReinvested();
 void testKrakenCashIsKrakensOwn();
 void testKrakenCashFileOrder();
@@ -199,6 +200,7 @@ int main() {
     testKrakenFixture();
     testBlockPitForeignFiat();
     testBlockPitSwapCarriesCost();
+    testSwapRowsKeepTheirParsedValue();
     testKrakenCashReinvested();
     testKrakenCashIsKrakensOwn();
     testKrakenCashFileOrder();

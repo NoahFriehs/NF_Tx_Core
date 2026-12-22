@@ -154,6 +154,12 @@ public:
 
     void setParty(const std::string &party_) { party = party_; }
 
+    //! The same coin and amounts: a wallet's copy that is the row as parsed.
+    bool hasSameAmounts(const BaseTransaction &other) const {
+        return currencyType == other.currencyType && amount == other.amount && toAmount == other.toAmount &&
+               nativeAmount == other.nativeAmount && amountBonus == other.amountBonus;
+    }
+
     //! Set the to amount
     void setToAmount(long double toAmount_);
 

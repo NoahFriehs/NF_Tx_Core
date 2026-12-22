@@ -115,9 +115,11 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
         int id;
         bool inBucket;
         bool card;
+        bool booked;   // a wallet holds a copy
         BaseTransaction first;
     };
     std::map<int, Group> groups;
+    std::vector<std::pair<size_t, int>> listedApart;   // "unbooked" rows: index in `transactions`, group
 
     size_t restored = 0;
     size_t failed = 0;
@@ -157,6 +159,7 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
                 BaseTransaction::setTxIdCounter(group.id + 1);
                 group.inBucket = false;
                 group.card = card;
+                group.booked = false;
             }
             BaseTransaction tx;
             tx.fromTransactionStruct(v3Struct(row, group.id, card));
@@ -167,6 +170,9 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
                 Wallet &wallet = getOrCreateWallet(target, row.wallet);
                 if (outside) wallet.setIsOutWallet(true);
                 wallet.restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta});
+                group.booked = true;
+            } else if (!card && row.primary && !group.inBucket) {
+                listedApart.emplace_back(transactions.size(), row.group);
             }
             if (fresh) group.first = tx;
             if (row.primary && !group.inBucket) {
@@ -221,6 +227,13 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
         ++restored;
     }
 
+    // A row listed beside its wallet copies (a swap) names its coin's wallet
+    // like they do; a row no wallet holds stays without one.
+    for (const auto &[index, group]: listedApart) {
+        if (!groups.at(group).booked) continue;
+        const auto wallet = wallets.find(transactions[index].getCurrencyType());
+        if (wallet != wallets.end()) transactions[index].setWalletId(wallet->second.getWalletId());
+    }
     for (auto &[exported, group]: groups) {
         if (group.inBucket) continue;
         (group.card ? cardTransactions : transactions).push_back(group.first);

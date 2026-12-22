@@ -219,8 +219,8 @@ void appendWalletRows(const std::map<std::string, Wallet> &wallets, const char *
     }
 }
 
-//! The bucket rows no wallet holds (lockups, Earn program events, card
-//! types without a wallet): listed under their currency with no ledger.
+//! The bucket rows no wallet holds as parsed (lockups, Earn program events,
+//! card types without a wallet, swaps): listed under their currency with no ledger.
 void appendUnbookedRows(const std::vector<BaseTransaction> &bucket, const char *kind,
                         const std::set<int> &booked, std::vector<CsvRow> &out) {
     for (const auto &tx: bucket) {
@@ -275,10 +275,14 @@ std::string buildCsvFile(TransactionManager &tm, const BalanceSheet &sheet,
         auto [it, fresh] = best.emplace(rows[i].group, i);
         if (!fresh && rows[i].score > rows[it->second].score) it->second = i;
     }
-    for (const auto &[group, index]: best) rows[index].primary = true;
-
+    // A row none of its copies equals (a swap's carry the moved cost as
+    // their EUR value) is listed itself, like a row no wallet holds.
     std::set<int> booked;
-    for (const auto &[group, index]: best) booked.insert(group);
+    for (const auto &[group, index]: best) {
+        if (rows[index].score < 2 && bucketById.count(group) > 0 && !isManual(*bucketById.at(group))) continue;
+        rows[index].primary = true;
+        booked.insert(group);
+    }
     appendUnbookedRows(tm.getTransactions(), "unbooked", booked, rows);
     appendUnbookedRows(tm.getCardTransactions(), "unbooked-card", booked, rows);
 
