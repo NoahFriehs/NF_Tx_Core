@@ -27,6 +27,8 @@ struct Result {
 //! Reads the export. The lines above the header (name, e-mail) are
 //! dropped, never stored or logged. Times become UTC.
 //!  - buy / sell: a trade against cash; the fee is inside the fiat amount.
+//!  - a sale and a purchase of coins in one second for the same money: one
+//!    coin swap.
 //!  - an incoming coin "transfer" is something Bitpanda gave (an airdrop, a
 //!    bonus); an outgoing one a fee paid in a coin or a coin taken back.
 //!  - an outgoing and an incoming one of different coins in one second: a

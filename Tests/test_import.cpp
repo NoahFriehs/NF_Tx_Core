@@ -1485,6 +1485,63 @@ void testBitpandaExport() {
     CHECK_NEAR(static_cast<double>(w.at("VSN").getBonusBalance()), 50.0, 1e-9);
     checkLedgersSurviveLoad(*tm, "bitpanda");
 
+    SECTION("bitpanda: a sale and a purchase of coins in one second for the same money is a swap");
+    const std::string head = "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,Asset class";
+    const std::vector<std::string> swaps{
+            head,
+            "b1,2024-01-01T10:00:00+01:00,buy,outgoing,100.00,EUR,10,ADA,Cryptocurrency",
+            "b2,2024-01-01T10:00:00+01:00,buy,outgoing,60.00,EUR,1,Gold,Metal",
+            // Two swaps within one second, worth the same.
+            "s1,2024-02-01T10:00:00+01:00,sell,incoming,30.00,EUR,2,ADA,Cryptocurrency",
+            "s2,2024-02-01T10:00:00+01:00,buy,outgoing,30.00,EUR,0.01,ETH,Cryptocurrency",
+            "s3,2024-02-01T10:00:00+01:00,sell,incoming,30.00,EUR,3,ADA,Cryptocurrency",
+            "s4,2024-02-01T10:00:00+01:00,buy,outgoing,30.00,EUR,0.001,BTC,Cryptocurrency",
+            // Trades: another amount, another second, no coin.
+            "t1,2024-03-01T10:00:00+01:00,sell,incoming,20.00,EUR,1,ADA,Cryptocurrency",
+            "t2,2024-03-01T10:00:00+01:00,buy,outgoing,19.00,EUR,0.01,ETH,Cryptocurrency",
+            "t3,2024-03-02T10:00:00+01:00,sell,incoming,20.00,EUR,1,ADA,Cryptocurrency",
+            "t4,2024-03-02T10:00:09+01:00,buy,outgoing,20.00,EUR,0.01,ETH,Cryptocurrency",
+            "t5,2024-03-03T10:00:00+01:00,sell,incoming,70.00,EUR,1,Gold,Metal",
+            "t6,2024-03-03T10:00:00+01:00,buy,outgoing,70.00,EUR,0.03,ETH,Cryptocurrency",
+    };
+    auto stm = buildTmFromBitpanda(swaps);
+    CHECK(stm->getTransactions().size() == 10);
+    std::map<std::string, TransactionData> swapped;   // by the coin that came in
+    for (const auto &tx: stm->getTransactions())
+        if (tx.getTransactionTypeString() == "Swap") swapped[tx.getCurrencyType()] = tx.getTransactionData();
+    CHECK(swapped.size() == 2);
+    // The id is the sale's: the one BlockPit names for its swap.
+    CHECK(swapped["ETH"].transactionHash == "bpa:s1" && swapped["ETH"].toCurrencyType == "ADA");
+    CHECK_NEAR(static_cast<double>(swapped["ETH"].toAmount), 2.0, 1e-12);
+    CHECK(swapped["BTC"].transactionHash == "bpa:s3");
+    CHECK_NEAR(static_cast<double>(swapped["BTC"].toAmount), 3.0, 1e-12);
+    // 10 ADA cost 100: the swaps carry 20 and 30 over, the two sales pay out 40.
+    CHECK_NEAR(static_cast<double>(stm->getWallets().at("BTC").getMoneySpent()), 30.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(stm->getWallets().at("ADA").getMoneySpent()), 10.0, 1e-9);
+    CHECK_NEAR(heldOf(*stm, "ADA"), 3.0, 1e-12);
+    CHECK_NEAR(heldOf(*stm, "EUR"), -159.0, 1e-9);   // -160 + 20 - 19 + 20 - 20 + 70 - 70
+    checkLedgersSurviveLoad(*stm, "bitpanda_swaps");
+
+    SECTION("bitpanda next to blockpit: a swap both hold counts once, in either order");
+    for (const bool blockPitFirst: {false, true}) {
+        TransactionParser own({head, swaps[1], swaps[3], swaps[4]});
+        TransactionParser copy({blockPitHeader(),
+                                bpLine("01.02.2024 09:00:00", "Bitpanda Depot - Main", "Trade", "ADA", "2", "ETH",
+                                       "0.01", "", "", "", "s1")});
+        own.parseFromCsv(Mode::BitpandaCsv);
+        copy.parseFromCsv(Mode::BlockPit);
+        TransactionManager both;
+        both.setTransactions((blockPitFirst ? copy : own).getTransactions(),
+                             blockPitFirst ? Mode::BlockPit : Mode::BitpandaCsv);
+        both.processTransactions();
+        both.appendTransactions((blockPitFirst ? own : copy).getTransactions(),
+                                blockPitFirst ? Mode::BitpandaCsv : Mode::BlockPit);
+        CHECK(both.getDuplicateSkips() == 1);
+        CHECK_NEAR(heldOf(both, "ADA"), 8.0, 1e-12);
+        CHECK_NEAR(heldOf(both, "ETH"), 0.01, 1e-12);
+        CHECK_NEAR(heldOf(both, "EUR"), -100.0, 1e-9);
+    }
+
     SECTION("bitpanda: importing the file again adds nothing");
     TransactionParser again(lines);
     again.parseFromCsv(Mode::BitpandaCsv);

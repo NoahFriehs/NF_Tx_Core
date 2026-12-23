@@ -24,7 +24,7 @@ struct Columns {
         assetClass = -1, fee = -1, feeAsset = -1;
 };
 
-enum class Role { Plain, Internal, Migration, Split, Fee };
+enum class Role { Plain, Internal, Migration, Split, Fee, Swap, SwapSale };
 
 struct Row {
     std::string id, type, fiat, asset, assetClass, feeAsset;
@@ -32,7 +32,11 @@ struct Row {
     long long time = 0;   // UTC seconds
     long double cash = 0.0L, quantity = 0.0L, fee = 0.0L;
     Role role = Role::Plain;
+    // A swap (the purchase row): the coin that went, under the sale's id.
+    std::string fromAsset, fromId;
+    long double fromQuantity = 0.0L;
 
+    [[nodiscard]] bool isCoin() const { return assetClass == "Cryptocurrency"; }
     [[nodiscard]] bool isCash() const { return assetClass == "Fiat"; }
     [[nodiscard]] bool isTransfer() const { return type == "transfer"; }
     [[nodiscard]] bool isTrade() const { return type == "buy" || type == "sell"; }
@@ -175,6 +179,25 @@ void assignRoles(std::vector<Row> &rows) {
             return true;
         });
     }
+    // A coin swap: Bitpanda writes the sale and the purchase it paid for as
+    // two rows of one second and one amount. Metals and shares are no coins:
+    // selling them for a coin stays a sale.
+    for (size_t i = 0; i < rows.size(); ++i) {
+        Row &sale = rows[i];
+        if (sale.type != "sell" || !sale.isCoin()) continue;
+        for (size_t j = i + 1; j < rows.size() && rows[j].time == sale.time; ++j) {
+            Row &buy = rows[j];
+            if (buy.type != "buy" || buy.role != Role::Plain || !buy.isCoin() || buy.asset == sale.asset ||
+                buy.cash != sale.cash || buy.fiat != sale.fiat)
+                continue;
+            sale.role = Role::SwapSale;
+            buy.role = Role::Swap;
+            buy.fromAsset = sale.asset;
+            buy.fromQuantity = sale.quantity;
+            buy.fromId = sale.id;
+            break;
+        }
+    }
     struct Holding {
         long double held = 0.0L, base = 0.0L;
         long long splitTime = 0;
@@ -222,6 +245,14 @@ BaseTransaction book(const Row &r) {
         else kind("crypto_wallet_swap_debited", crypto_wallet_swap_debited);
     } else if (r.role == Role::Split) {
         kind("stock_split", stock_split);
+    } else if (r.role == Role::Swap) {
+        // Like a BlockPit swap: the coin that arrived, the to-side what went.
+        s.description = "Bitpanda swap";
+        s.transactionHash = kHashPrefix + r.fromId;
+        kind("Swap", STRING);
+        s.amount = r.quantity;
+        s.toCurrencyType = r.fromAsset;
+        s.toAmount = r.fromQuantity;
     } else if (r.isTrade()) {
         // Signed like a BlockPit trade: a sale is a negative purchase.
         const bool buy = r.type == "buy";
@@ -286,7 +317,7 @@ Result parse(const std::vector<std::string> &lines) {
     assignRoles(rows);
     for (const Row &r: rows) {
         if (r.role == Role::Internal) ++result.internal;
-        else result.rows.push_back(book(r));
+        else if (r.role != Role::SwapSale) result.rows.push_back(book(r));   // its purchase row is the swap
     }
     return result;
 }
