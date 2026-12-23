@@ -406,6 +406,24 @@ static void testFlowBlockPitPools() {
            std::vector<std::string>{"FD;INVEST;blockpit;600;3;2025-01-03;2025-02-03"}));
     clearAll();
 
+    SECTION("flows: Bitpanda's own export links its deposits and payouts, not cash it set aside");
+    const std::vector<std::string> bitpanda = {
+            "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,Asset class",
+            "b1,2025-01-04T09:00:00+01:00,deposit,incoming,50.00,EUR,-,EUR,Fiat",
+            "b2,2025-01-04T10:00:00+01:00,buy,outgoing,50.00,EUR,0.0005,BTC,Cryptocurrency",
+            "b3,2025-02-04T09:00:00+01:00,deposit,incoming,50.00,EUR,-,EUR,Fiat",
+            "b4,2025-03-02T09:00:00+01:00,transfer,incoming,80.00,EUR,-,EUR,Fiat",
+    };
+    CHECK(initWithData(bank, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(bitpanda, Mode::BitpandaCsv, "tests.log", 0));
+    const auto own = coreQuery("FLOWS");
+    CHECK(field(rowLine(own, "FK;", "2025-01-03", "-50"), 3) == "EXACT");
+    CHECK(field(rowLine(own, "FK;", "2025-02-03", "-50"), 3) == "EXACT");
+    CHECK(rowLine(own, "FK;", "2025-03-01", "-80").empty());
+    CHECK((withPrefix(own, "FD;INVEST;") ==
+           std::vector<std::string>{"FD;INVEST;bitpanda;100;2;2025-01-03;2025-02-03"}));
+    clearAll();
+
     SECTION("flows: the closest bank row gets an exact match");
     // The friend's 50 comes first by day, but the debit is one day from the deposit.
     const std::vector<std::string> bank2 = {

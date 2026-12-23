@@ -12,6 +12,7 @@
 #include "ParseBudget.h"
 #include "FlatexNote.h"
 #include "TradeRepublic.h"
+#include "Transaction/Bitpanda.h"
 #include "TransactionManager.h"
 #include "FileLog.h"
 #include "Util/Util.h"
@@ -94,6 +95,7 @@ int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     if (header.rfind(CsvExport::kHeaderLineV1, 0) == 0) return OwnExport;
     if (TrStatement::looksLikeStatement(lines) || TrStatement::looksLikeCsv(lines)) return Mode::TradeRepublic;
     if (FlatexNote::looksLikeNote(lines)) return Mode::Flatex;
+    if (Bitpanda::looksLikeExport(lines)) return BitpandaCsv;
     if (header.find("Date (UTC)") != std::string::npos) return BlockPit;
     if (hasHeader(header, kKrakenTradesHeader)) return Kraken;
     if (BaseTransaction::KrakenLedgerColumns ledger; BaseTransaction::KrakenLedgerColumns::fromHeader(header, ledger))
@@ -134,6 +136,9 @@ void TransactionParser::parseFromCsv(Mode mode) {
             break;
         case BlockPit:
             parseBlockPit();
+            break;
+        case BitpandaCsv:
+            parseBitpanda();
             break;
         case Custom:
             throw std::invalid_argument("Custom mode not implemented");
@@ -421,6 +426,25 @@ void TransactionParser::parseBlockPit() {
                             ? ", " + std::to_string(failedLines) + " line(s) failed"
                             : ""));
 
+    data.clear();
+    hasData = false;
+}
+
+void TransactionParser::parseBitpanda() {
+    auto parsed = Bitpanda::parse(data);
+    failedLines += parsed.failed;
+    size_t unconverted = 0;
+    for (auto &tx: parsed.rows) {
+        if (!convertNativeToEur(tx)) ++unconverted;
+        transactions.push_back(std::move(tx));
+    }
+    if (unconverted > 0) {
+        FileLog::w("TransactionParser", std::to_string(unconverted) +
+                                                " Bitpanda trade(s) kept in their fiat currency: no EUR rate yet");
+    }
+    FileLog::i("TransactionParser", "Parsed " + std::to_string(transactions.size()) + " Bitpanda rows, " +
+                                            std::to_string(parsed.internal) + " staking move legs not booked, " +
+                                            std::to_string(failedLines) + " line(s) failed");
     data.clear();
     hasData = false;
 }

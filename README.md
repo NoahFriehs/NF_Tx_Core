@@ -2,7 +2,7 @@
 
 C++20 core library behind the **CDCsvParser** Android app: the single
 parser + wallet engine for bank / card / crypto CSV exports (Crypto.com
-family, BlockPit, Kraken, custom and default formats). The Android app
+family, BlockPit, Bitpanda, Kraken, custom and default formats). The Android app
 compiles these same sources directly (JNI bridge in `library.cpp`); the
 standalone build serves the unit-test suite and the CLI tester.
 

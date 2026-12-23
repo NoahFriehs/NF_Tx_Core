@@ -43,6 +43,7 @@ set(NF_TX_CORE_SOURCES
         SheetSerde.cpp
         TradeRepublic.cpp
         Transaction/BaseTransaction.cpp
+        Transaction/ParseBitpanda.cpp
         Transaction/ParseBlockPit.cpp
         Transaction/ParseCDC.cpp
         Transaction/ParseCurve.cpp

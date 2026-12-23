@@ -79,6 +79,8 @@ void testCurveCard();
 void testKrakenFixture();
 void testBlockPitForeignFiat();
 void testBlockPitSwapCarriesCost();
+void testBitpandaExport();
+void testBitpandaNextToBlockPit();
 void testSwapRowsKeepTheirParsedValue();
 void testKrakenCashReinvested();
 void testKrakenCashIsKrakensOwn();
@@ -200,6 +202,8 @@ int main() {
     testKrakenFixture();
     testBlockPitForeignFiat();
     testBlockPitSwapCarriesCost();
+    testBitpandaExport();
+    testBitpandaNextToBlockPit();
     testSwapRowsKeepTheirParsedValue();
     testKrakenCashReinvested();
     testKrakenCashIsKrakensOwn();

@@ -54,7 +54,7 @@ void TransactionManager::addTransactionsToWallets() {
         return;
     }
     if (hasTxData) {
-        if (currentMode == Mode::BlockPit) {
+        if (currentMode == Mode::BlockPit || currentMode == Mode::BitpandaCsv) {
             addBlockPitTransactionsToWallets(0, transactions.size());
         } else {
             addCDCTransactionsToWallets(0, transactions.size());

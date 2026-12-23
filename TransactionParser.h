@@ -67,6 +67,8 @@ private:
     void parseKrakenLedgerRows(const BaseTransaction::KrakenLedgerColumns &columns);
 
     void parseBlockPit();
+
+    void parseBitpanda();
 };
 
 

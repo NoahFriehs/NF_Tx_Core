@@ -11,6 +11,7 @@ namespace RowSourceTag {
     inline const char *const kCdc = "cdc";
     inline const char *const kBlockPit = "blockpit";
     inline const char *const kKraken = "kraken";
+    inline const char *const kBitpanda = "bitpanda";
     inline const char *const kCard = "card";
     inline const char *const kCurve = "curve";
     inline const char *const kTradeRepublic = "tr";
@@ -38,7 +39,7 @@ namespace RowHash {
 
 //! The source of a row without one, from the marks the rows already carry:
 //! the hash prefix (manual / mapped / Trade Republic / Kraken ledger /
-//! flatex), BlockPit's "Source: " notes, the Kraken trade history's type
+//! Bitpanda / flatex), BlockPit's "Source: " notes, the Kraken trade history's type
 //! strings; a card row without a hash is a CDC card row, with one a Curve
 //! row; any other exchange row is a CDC row.
 inline std::string guessRowSource(const std::string &hash, const std::string &notes,
@@ -49,6 +50,7 @@ inline std::string guessRowSource(const std::string &hash, const std::string &no
     if (starts("trs:") || starts("trc:")) return RowSourceTag::kTradeRepublic;
     if (starts("flx:")) return RowSourceTag::kFlatex;
     if (starts("krl:")) return RowSourceTag::kKraken;
+    if (starts("bpa:")) return RowSourceTag::kBitpanda;
     if (card) return hash.empty() ? RowSourceTag::kCard : RowSourceTag::kCurve;
     if (notes.rfind("Source: ", 0) == 0 || notes.find(" | Source: ") != std::string::npos)
         return RowSourceTag::kBlockPit;

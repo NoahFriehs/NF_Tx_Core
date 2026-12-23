@@ -1,0 +1,27 @@
+"Disclaimer: All data is without guarantee, errors and changes are reserved."
+"Test Person, 1990-01-01"
+test@example.com
+"Account opened at: 2021-01-01T00:00:00+01:00"
+Venue: Bitpanda
+"Provided by Bitpanda GmbH"
+"Transaction ID",Timestamp,"Transaction Type",In/Out,"Amount Fiat",Fiat,"Amount Asset",Asset,"Asset market price","Asset market price currency","Asset class","Product ID",Fee,"Fee asset","Fee percent",Spread,"Spread Currency","Tax Fiat"
+F00000001-0000-4000-8000-000000000001,2022-01-03T10:00:00+01:00,deposit,incoming,500.00,EUR,-,EUR,-,-,Fiat,1,-,-,-,-,-,0.00
+T00000002-0000-4000-8000-000000000002,2022-01-03T10:05:00+01:00,buy,outgoing,200.00,EUR,0.10000000,ETH,-,-,Cryptocurrency,1,2.00000000,EUR,-,-,-,0.00
+T00000003-0000-4000-8000-000000000003,2022-01-03T10:06:00+01:00,buy,outgoing,50.00,EUR,1.00000000,Gold,-,-,Metal,1,-,-,-,-,-,0.00
+00000004-0000-4000-8000-000000000004,2022-01-03T10:07:00+01:00,transfer,incoming,5,EUR,0.00200000,AMZN,-,-,"Stock (derivative)",1,-,-,-,-,-,0.00
+00000005-0000-4000-8000-000000000005,2022-01-04T10:00:00+01:00,transfer,incoming,4.00,EUR,10.00000000,BEST,-,-,Cryptocurrency,1,-,-,-,-,-,0.00
+00000006-0000-4000-8000-000000000006,2022-06-03T22:00:00+02:00,transfer,incoming,80.00,EUR,0.03600000,AMZN,-,-,"Stock (derivative)",1,-,-,-,-,-,0.00
+00000007-0000-4000-8000-000000000007,2022-06-08T19:00:00+02:00,transfer,incoming,0.20,EUR,0.00200000,AMZN,-,-,"Stock (derivative)",1,-,-,-,-,-,0.00
+00000008-0000-4000-8000-000000000008,2022-07-01T12:00:01+02:00,transfer,outgoing,100.00,EUR,0.05000000,ETH,-,-,Cryptocurrency,1,-,-,-,-,-,0.00
+00000009-0000-4000-8000-000000000009,2022-07-01T12:00:00+02:00,transfer(stake),incoming,100.00,EUR,0.05000000,ETH,-,-,Cryptocurrency,1,-,-,-,-,-
+00000010-0000-4000-8000-000000000010,2022-07-08T12:00:00+02:00,reward,incoming,0.10,EUR,0.00010000,ETH,-,-,Cryptocurrency,1,-,-,-,-,-
+00000011-0000-4000-8000-000000000011,2022-07-15T12:00:00+02:00,reward,incoming,0.10,EUR,0.00020000,ETH,-,-,Cryptocurrency,1,-,-,-,-,-
+00000012-0000-4000-8000-000000000012,2022-08-01T12:00:00+02:00,transfer,outgoing,4.00,EUR,10.00000000,BEST,-,-,Cryptocurrency,1,-,-,-,-,-,0.00
+00000013-0000-4000-8000-000000000013,2022-08-01T12:00:00+02:00,transfer,incoming,4.00,EUR,50.00000000,VSN,-,-,Cryptocurrency,1,-,-,-,-,-,0.00
+T00000014-0000-4000-8000-000000000014,2022-08-02T12:00:00+02:00,buy,outgoing,40.00,EUR,0.00200000,BTC,-,-,Cryptocurrency,1,0.50000000,EUR,-,-,-,0.00
+00000015-0000-4000-8000-000000000015,2022-08-02T12:00:00+02:00,transfer,outgoing,0.50,EUR,5.00000000,VSN,-,-,Cryptocurrency,1,-,-,-,-,-,0.00
+T00000016-0000-4000-8000-000000000016,2022-08-03T12:00:00+02:00,sell,incoming,30.00,EUR,0.50000000,Gold,-,-,Metal,1,-,-,-,-,-,0.00
+00000017-0000-4000-8000-000000000017,2022-08-04T12:00:00+02:00,transfer,outgoing,0.10,EUR,1.00000000,VSN,-,-,Cryptocurrency,1,-,-,-,-,-,0.00
+F00000018-0000-4000-8000-000000000018,2022-08-05T12:00:00+02:00,transfer,outgoing,60.00,EUR,-,EUR,-,-,Fiat,1,-,-,-,-,-,0.00
+F00000019-0000-4000-8000-000000000019,2022-08-06T12:00:00+02:00,transfer,incoming,60.00,EUR,-,EUR,-,-,Fiat,1,-,-,-,-,-,0.00
+F00000020-0000-4000-8000-000000000020,2022-08-07T12:00:00+02:00,withdrawal,outgoing,100.00,EUR,-,EUR,-,-,Fiat,1,-,-,-,-,-,0.00

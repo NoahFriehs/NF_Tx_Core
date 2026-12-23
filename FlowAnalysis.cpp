@@ -193,6 +193,10 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
             if (tradeStamps.count(stamp) > 0) continue;   // a trade's cash leg
             // Earnings put no money in (their "spent" is 0).
             if (blockPitTransfer) o.role = d.amount > 0 ? Role::Deposit : Role::Payout;
+            // Bitpanda's own rows carry none either; only a deposit or a
+            // withdrawal touches the bank (a transfer stays at Bitpanda).
+            else if (o.source == RowSourceTag::kBitpanda && d.transactionTypeOrdinal == crypto_deposit) o.role = Role::Deposit;
+            else if (o.source == RowSourceTag::kBitpanda && d.transactionTypeOrdinal == crypto_withdrawal) o.role = Role::Payout;
             else if (d.amount > 0 && d.nativeAmount > 0) o.role = Role::Deposit;
             else if (d.amount < 0 && d.nativeAmount < 0) o.role = Role::Payout;
             else continue;

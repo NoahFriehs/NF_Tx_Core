@@ -56,7 +56,9 @@ enum Mode {
     // Trade Republic's account statement (the PDF's text, content order)
     TradeRepublic,
     // flatex's trade confirmations (one order per PDF, the text in content order)
-    Flatex
+    Flatex,
+    // Bitpanda's own transaction export (CSV)
+    BitpandaCsv
 };
 
 

@@ -31,8 +31,8 @@
 // The 10k-row fixture is NOT fuzzed here: a full wallet build per mutated
 // case is disproportionately expensive; it is covered by the dedicated
 // budget/perf check instead.
-static const char *FIXTURES[4] = {
-        "blockpit_export.csv", "cdc_card.csv", "cdc_crypto.csv",
+static const char *FIXTURES[5] = {
+        "bitpanda_export.csv", "blockpit_export.csv", "cdc_card.csv", "cdc_crypto.csv",
         "kraken_trades.csv"};
 
 static std::vector<std::string> loadLines(const std::string &path) {
@@ -51,25 +51,17 @@ static void driveOnce(const std::vector<std::string> &lines) {
     // empty transaction set refused by setTransactions) are the DESIGNED
     // abort paths - the JNI entry catches them and surfaces a clean parse
     // failure. Only a CRASH (memory error) matters here: ASan/UBSan.
-    try {
-        TransactionParser p(lines);
-        p.parseFromCsv(Mode::CDC);
-        auto tm = std::make_unique<TransactionManager>();
-        if (!p.getTransactions().empty()) {
-            tm->setTransactions(p.getTransactions(), Mode::CDC);
-            tm->processTransactions();
+    for (const Mode mode: {Mode::CDC, Mode::BlockPit, Mode::BitpandaCsv}) {
+        try {
+            TransactionParser p(lines);
+            p.parseFromCsv(mode);
+            auto tm = std::make_unique<TransactionManager>();
+            if (!p.getTransactions().empty()) {
+                tm->setTransactions(p.getTransactions(), mode);
+                tm->processTransactions();
+            }
+        } catch (const std::exception &) {
         }
-    } catch (const std::exception &) {
-    }
-    try {
-        TransactionParser p(lines);
-        p.parseFromCsv(Mode::BlockPit);
-        auto tm = std::make_unique<TransactionManager>();
-        if (!p.getTransactions().empty()) {
-            tm->setTransactions(p.getTransactions(), Mode::BlockPit);
-            tm->processTransactions();
-        }
-    } catch (const std::exception &) {
     }
 }
 

@@ -8,6 +8,7 @@
 #include <ctime>
 #include "TransactionManager.h"
 #include "RowSource.h"
+#include "Transaction/Bitpanda.h"
 #include "FileLog.h"
 #include "ParseBudget.h"
 #include <cmath>
@@ -24,6 +25,7 @@ void TransactionManager::setTransactions(std::vector<BaseTransaction> &transacti
         case CDC:
         case Kraken:
         case BlockPit:
+        case BitpandaCsv:
         case Default:
             transactions = transactions_;
             hasTxData = true;
@@ -148,7 +150,7 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
     createWallets();
     if (card) {
         addCardTransactionsToWallets(begin, fresh.size());
-    } else if (mode == Mode::BlockPit) {
+    } else if (mode == Mode::BlockPit || mode == Mode::BitpandaCsv) {
         addBlockPitTransactionsToWallets(begin, fresh.size());
     } else {
         addCDCTransactionsToWallets(begin, fresh.size());
@@ -184,9 +186,21 @@ std::string laterTicker(const std::string &coin, long long time) {
     return time < kTerraRename ? "LUNC" : "LUNA2";
 }
 
-// The coin movements of a row (fiat sides left out): the row's own coin,
-// and the to-side of a swap (out) or a fiat purchase into a coin (in).
-std::vector<Leg> coinLegs(const BaseTransaction &tx) {
+// The exchange an own export and BlockPit's copy of it can both hold rows
+// of beyond the coins they trade; "" = none.
+std::string sharedExchange(const BaseTransaction &tx) {
+    if (tx.getSource() == RowSourceTag::kBitpanda) return "bitpanda";
+    if (!isBlockPitRow(tx)) return "";
+    // A row entered by hand in BlockPit names no source, only its account.
+    const bool bitpanda = tx.getNotes().find("Source: Bitpanda") != std::string::npos ||
+                          tx.getTransactionData().description.find("Bitpanda") != std::string::npos;
+    return bitpanda ? "bitpanda" : "";
+}
+
+// The movements of a row: its own coin, and the to-side of a swap (out) or
+// a fiat purchase into a coin (in). The cash side of a trade is left out; a
+// row that moves nothing but cash is a leg of its exchange.
+std::vector<Leg> legsOf(const BaseTransaction &tx) {
     std::tm date = tx.getTransactionData().transactionDate;
     const long long time = static_cast<long long>(timegm(&date));
     std::vector<Leg> legs;
@@ -197,60 +211,179 @@ std::vector<Leg> coinLegs(const BaseTransaction &tx) {
         if (tx.getTransactionType() == STRING) legs.push_back({laterTicker(to, time), -tx.getToAmount(), time});
         else if (tx.getTransactionType() == viban_purchase) legs.push_back({laterTicker(to, time), tx.getToAmount(), time});
     }
+    if (legs.empty() && to.empty() && tx.getAmount() != 0.0L) {
+        const std::string exchange = sharedExchange(tx);
+        if (!exchange.empty()) legs.push_back({tx.getCurrencyType() + "@" + exchange, tx.getAmount(), time});
+    }
     return legs;
 }
 
-bool sameLeg(const Leg &a, const Leg &b) {
-    const long double tolerance = std::max(1e-8L, std::fabs(a.amount) * 1e-6L);
-    return a.coin == b.coin && std::llabs(a.time - b.time) <= 60 && std::fabs(a.amount - b.amount) <= tolerance;
+bool sameAmount(long double a, long double b) {
+    return std::fabs(a - b) <= std::max(1e-8L, std::fabs(a) * 1e-6L);
 }
+
+bool sameLeg(const Leg &a, const Leg &b) {
+    return a.coin == b.coin && std::llabs(a.time - b.time) <= 60 && sameAmount(a.amount, b.amount);
+}
+
+// The exchange's own id of a row, which BlockPit copies; "" = none kept.
+std::string exchangeId(const BaseTransaction &tx) {
+    const std::string &hash = tx.getTransactionHash();
+    const std::string prefix = Bitpanda::kHashPrefix;
+    return hash.rfind(prefix, 0) == 0 ? hash.substr(prefix.size()) : "";
+}
+
+// The movements BlockPit holds, each to be matched once.
+class BlockPitLegs {
+public:
+    void add(const BaseTransaction &tx) {
+        const std::string &id = tx.getTransactionHash();
+        for (const auto &leg: legsOf(tx)) {
+            if (!id.empty()) byId[id].push_back(legs.size());
+            legs.push_back({leg, sharedExchange(tx), tx.getTransactionType()});
+        }
+    }
+
+    [[nodiscard]] bool empty() const { return legs.empty(); }
+
+    //! The row BlockPit copied under the exchange's own id: the ticker may
+    //! differ (BlockPit renames coins), so its amounts tell the legs.
+    bool takeById(const BaseTransaction &tx) {
+        const auto hit = byId.find(exchangeId(tx));
+        if (hit == byId.end()) return false;
+        for (const auto &leg: legsOf(tx)) {
+            for (size_t i: hit->second) {
+                if (legs[i].used || !sameAmount(leg.amount, legs[i].leg.amount)) continue;
+                legs[i].used = true;
+                if (legs[i].leg.coin != leg.coin) renamed[leg.coin] = legs[i].leg.coin;
+                break;
+            }
+        }
+        return true;
+    }
+
+    //! Every leg of the row has one here; a row only partly matched takes none.
+    bool takeByLegs(const BaseTransaction &tx) {
+        std::vector<size_t> taken;
+        for (const auto &leg: legsOf(tx)) {
+            size_t hit = 0;
+            while (hit < legs.size() && (legs[hit].used || !sameLeg(leg, legs[hit].leg) ||
+                                         std::find(taken.begin(), taken.end(), hit) != taken.end()))
+                ++hit;
+            if (hit == legs.size()) return false;
+            taken.push_back(hit);
+        }
+        for (size_t i: taken) legs[i].used = true;
+        return !taken.empty();
+    }
+
+    //! A stock split BlockPit dates some days off.
+    bool takeSplit(const BaseTransaction &tx) {
+        constexpr long long kSplitReach = 7 * 86400LL;
+        if (tx.getTransactionType() != stock_split) return false;
+        const auto own = legsOf(tx);
+        if (own.size() != 1) return false;
+        for (auto &held: legs) {
+            if (held.used || held.type != stock_split || held.leg.coin != own[0].coin ||
+                std::llabs(held.leg.time - own[0].time) > kSplitReach || !sameAmount(own[0].amount, held.leg.amount))
+                continue;
+            return held.used = true;
+        }
+        return false;
+    }
+
+    //! A coin BlockPit carries under its later name from the start: the
+    //! exchange's rename of it (both legs, the same amount) moves nothing.
+    void takeRenames(const std::vector<const BaseTransaction *> &rows, std::vector<bool> &gone) const {
+        for (size_t out = 0; out < rows.size(); ++out) {
+            if (gone[out] || rows[out]->getTransactionType() != crypto_wallet_swap_debited) continue;
+            const auto to = renamed.find(rows[out]->getCurrencyType());
+            if (to == renamed.end() || exchangeId(*rows[out]).empty()) continue;
+            const auto time = legsOf(*rows[out]).front().time;
+            for (size_t in = 0; in < rows.size(); ++in) {
+                if (gone[in] || rows[in]->getTransactionType() != crypto_wallet_swap_credited ||
+                    exchangeId(*rows[in]).empty() || rows[in]->getCurrencyType() != to->second ||
+                    !sameAmount(rows[in]->getAmount(), -rows[out]->getAmount()) ||
+                    legsOf(*rows[in]).front().time != time)
+                    continue;
+                gone[out] = gone[in] = true;
+                break;
+            }
+        }
+    }
+
+    //! BlockPit's collective staking rows: one row over the exchange's many
+    //! small payouts. The payouts up to its time that nothing matched go
+    //! when their sum is exactly its amount.
+    void takeCollected(const std::vector<const BaseTransaction *> &rows, std::vector<bool> &gone) {
+        std::vector<size_t> collective;
+        for (size_t i = 0; i < legs.size(); ++i)
+            if (!legs[i].used && legs[i].type == crypto_earn_interest_paid && !legs[i].exchange.empty() && legs[i].leg.amount > 0.0L)
+                collective.push_back(i);
+        std::stable_sort(collective.begin(), collective.end(),
+                         [&](size_t a, size_t b) { return legs[a].leg.time < legs[b].leg.time; });
+        for (size_t c: collective) {
+            const Leg &whole = legs[c].leg;
+            std::vector<size_t> parts;
+            long double sum = 0.0L;
+            for (size_t r = 0; r < rows.size(); ++r) {
+                if (gone[r] || rows[r]->getTransactionType() != crypto_earn_interest_paid ||
+                    sharedExchange(*rows[r]) != legs[c].exchange)
+                    continue;
+                const auto own = legsOf(*rows[r]);
+                if (own.size() != 1 || own[0].coin != whole.coin || own[0].time > whole.time + 60) continue;
+                parts.push_back(r);
+                sum += own[0].amount;
+            }
+            if (parts.size() < 2 || std::fabs(sum - whole.amount) > 5e-9L) continue;
+            legs[c].used = true;
+            for (size_t r: parts) gone[r] = true;
+        }
+    }
+
+private:
+    struct Held {
+        Leg leg;
+        std::string exchange;
+        TransactionType type = NONE;
+        bool used = false;
+    };
+    std::vector<Held> legs;
+    std::map<std::string, std::vector<size_t>> byId;
+    std::map<std::string, std::string> renamed;   // the exchange's ticker -> BlockPit's
+};
 
 } // namespace
 
 size_t TransactionManager::dropBlockPitOverlaps(std::vector<BaseTransaction> &fresh, bool freshIsBlockPit) {
     // BlockPit gathers the exchanges' rows: next to an exchange's own
     // export every trade would count twice. An exchange row goes when
-    // every coin leg of it has a BlockPit leg of the same coin and signed
-    // amount within a minute (each BlockPit leg matches once); a row only
-    // partly matched stays whole.
-    std::vector<Leg> blockPit;
+    // BlockPit names its id, or when every leg of it has a BlockPit leg of
+    // the same coin and signed amount within a minute.
+    BlockPitLegs blockPit;
     for (const auto &tx: freshIsBlockPit ? fresh : transactions)
-        if (freshIsBlockPit || isBlockPitRow(tx))
-            for (const auto &leg: coinLegs(tx)) blockPit.push_back(leg);
+        if (freshIsBlockPit || isBlockPitRow(tx)) blockPit.add(tx);
     if (blockPit.empty()) return 0;
-    std::vector<bool> used(blockPit.size(), false);
-    auto covered = [&](const BaseTransaction &tx) {
-        const auto legs = coinLegs(tx);
-        if (legs.empty()) return false;
-        std::vector<size_t> taken;
-        for (const auto &leg: legs) {
-            size_t hit = blockPit.size();
-            for (size_t i = 0; i < blockPit.size(); ++i) {
-                if (used[i] || std::find(taken.begin(), taken.end(), i) != taken.end()) continue;
-                if (sameLeg(leg, blockPit[i])) {
-                    hit = i;
-                    break;
-                }
-            }
-            if (hit == blockPit.size()) return false;
-            taken.push_back(hit);
-        }
-        for (size_t i: taken) used[i] = true;
-        return true;
-    };
+    std::vector<const BaseTransaction *> rows;
+    for (const auto &tx: freshIsBlockPit ? transactions : fresh)
+        if (!freshIsBlockPit || !isBlockPitRow(tx)) rows.push_back(&tx);
+    // The ids first: a match by amount must not take a leg an id names.
+    std::vector<bool> gone(rows.size(), false);
+    for (size_t i = 0; i < rows.size(); ++i) gone[i] = blockPit.takeById(*rows[i]);
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (!gone[i]) gone[i] = blockPit.takeByLegs(*rows[i]) || blockPit.takeSplit(*rows[i]);
+    blockPit.takeRenames(rows, gone);
+    blockPit.takeCollected(rows, gone);
+    std::set<int> ids;
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (gone[i]) ids.insert(rows[i]->getTransactionId());
+    const auto matched = [&](const BaseTransaction &tx) { return ids.count(tx.getTransactionId()) > 0; };
     size_t dropped = 0;
     if (freshIsBlockPit) {
-        std::set<int> ids;
-        for (const auto &tx: transactions)
-            if (!isBlockPitRow(tx) && covered(tx)) ids.insert(tx.getTransactionId());
-        if (!ids.empty()) {
-            dropped = removeTransactionsWhere(
-                    [&](const BaseTransaction &tx) { return ids.count(tx.getTransactionId()) > 0; },
-                    "already in the BlockPit export");
-        }
+        if (!ids.empty()) dropped = removeTransactionsWhere(matched, "already in the BlockPit export");
     } else {
         const auto before = fresh.size();
-        fresh.erase(std::remove_if(fresh.begin(), fresh.end(), covered), fresh.end());
+        fresh.erase(std::remove_if(fresh.begin(), fresh.end(), matched), fresh.end());
         dropped = before - fresh.size();
     }
     if (dropped > 0) {

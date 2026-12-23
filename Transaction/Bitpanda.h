@@ -1,0 +1,39 @@
+#ifndef NF_TX_CORE_BITPANDA_H
+#define NF_TX_CORE_BITPANDA_H
+
+#include <string>
+#include <vector>
+#include "BaseTransaction.h"
+
+//! Bitpanda's own transaction export: a few lines about the account, then
+//! a header row, then one row per movement. The columns are found by name
+//! (Bitpanda has shipped 16- and 18-column layouts; short rows lack the
+//! last ones).
+namespace Bitpanda {
+
+//! The hash prefix of a row: "bpa:" + Bitpanda's transaction id without
+//! its leading T / F, the form other exports of the account carry.
+inline constexpr const char *kHashPrefix = "bpa:";
+
+//! True when one of the first lines is the export's header row.
+bool looksLikeExport(const std::vector<std::string> &lines);
+
+struct Result {
+    std::vector<BaseTransaction> rows;
+    size_t failed = 0;     //!< lines that could not be read
+    size_t internal = 0;   //!< legs of moves into or out of staking, not booked
+};
+
+//! Reads the export. The lines above the header (name, e-mail) are
+//! dropped, never stored or logged. Times become UTC.
+//!  - buy / sell: a trade against cash; the fee is inside the fiat amount.
+//!  - an incoming coin "transfer" is something Bitpanda gave (an airdrop, a
+//!    bonus); an outgoing one a fee paid in a coin or a coin taken back.
+//!  - an outgoing and an incoming one of different coins in one second: a
+//!    coin migration.
+//!  - shares arriving as a whole multiple of those held: a split.
+Result parse(const std::vector<std::string> &lines);
+
+} // namespace Bitpanda
+
+#endif //NF_TX_CORE_BITPANDA_H
