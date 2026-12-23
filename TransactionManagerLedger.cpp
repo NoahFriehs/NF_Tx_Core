@@ -107,6 +107,41 @@ static std::string migrationStamp(const BaseTransaction &tx) {
     return std::string(buf) + ";" + data.description;
 }
 
+//! A token migration's debit before its credit (one second; the file order
+//! is no guarantee).
+static void debitLegsFirst(std::vector<size_t> &order, const std::vector<BaseTransaction> &rows) {
+    for (size_t k = 1; k < order.size(); ++k) {
+        for (size_t j = k; j > 0; --j) {
+            const auto &prev = rows[order[j - 1]];
+            const auto &cur = rows[order[j]];
+            if (cur.getTransactionType() != crypto_wallet_swap_debited ||
+                prev.getTransactionType() != crypto_wallet_swap_credited || migrationStamp(prev) != migrationStamp(cur))
+                break;
+            std::swap(order[j - 1], order[j]);
+        }
+    }
+}
+
+//! Books one leg of a token migration: the old coin's cost share moves to
+//! the new coin on the wallet copies, like a swap; the row keeps its value.
+//! A credit without a debit keeps what the export names.
+static void bookMigrationLeg(Wallet &wallet, const BaseTransaction &tx,
+                             std::map<std::string, long double> &migratedCost) {
+    const std::string stamp = migrationStamp(tx);
+    BaseTransaction copy = tx;
+    if (tx.getTransactionType() == crypto_wallet_swap_debited) {
+        const long double held = wallet.getBalance();
+        const long double share = held > 0.0L ? std::min(1.0L, std::fabs(tx.getAmount()) / held) : 0.0L;
+        const long double cost = std::max(0.0L, wallet.getMoneySpent()) * share;
+        copy.setNativeAmount(-cost);
+        migratedCost[stamp] += cost;
+    } else if (const auto moved = migratedCost.find(stamp); moved != migratedCost.end()) {
+        copy.setNativeAmount(moved->second);
+        migratedCost.erase(moved);
+    }
+    wallet.addTransaction(copy);
+}
+
 std::vector<size_t> TransactionManager::oldestFirst(size_t begin, size_t end) const {
     // The sort keys once: getTransactionData() copies the whole row.
     std::vector<std::pair<std::tuple<int, int, int, int, int, int>, size_t>> keyed;
@@ -130,7 +165,10 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
     // Oldest first: a Kraken buy draws only the cash its EARLIER sales left,
     // so the file's order (newest first, or a buy listed before the sale
     // that funded it) must not decide what counts as new money.
-    for (size_t i: oldestFirst(begin, end)) {
+    std::vector<size_t> order = oldestFirst(begin, end);
+    debitLegsFirst(order, transactions);
+    std::map<std::string, long double> migratedCost;
+    for (size_t i: order) {
         auto &tx = transactions[i];
         FileLog::v("TransactionManager", "Adding transaction to wallet: " + tx.getCurrencyType());
         // add transaction to wallet
@@ -162,7 +200,6 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
             case reimbursement:
             case card_cashback_reverted:
             case admin_wallet_credited:
-            case crypto_wallet_swap_credited:
             case crypto_airdrop_credited:
             case crypto_bounty_credited:
             case crypto_gift_received:
@@ -170,8 +207,9 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                 wallet->addTransaction(tx);
                 break;
             case crypto_wallet_swap_debited:
+            case crypto_wallet_swap_credited:
                 tx.setAmountToAmountBonus();
-                wallet->addTransaction(tx);
+                bookMigrationLeg(*wallet, tx, migratedCost);
                 break;
             case viban_purchase:
                 vibianPurchase(tx);
@@ -314,19 +352,8 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
     const size_t end = std::min(begin + count, transactions.size());
     // Oldest first (BlockPit exports newest first): a swap moves the cost
     // the coins have at that day.
-    // A token migration's withdrawal before its deposit (one second; the
-    // file order is no guarantee).
     std::vector<size_t> order = oldestFirst(begin, end);
-    for (size_t k = 1; k < order.size(); ++k) {
-        for (size_t j = k; j > 0; --j) {
-            const auto &prev = transactions[order[j - 1]];
-            const auto &cur = transactions[order[j]];
-            if (cur.getTransactionType() != crypto_wallet_swap_debited ||
-                prev.getTransactionType() != crypto_wallet_swap_credited || migrationStamp(prev) != migrationStamp(cur))
-                break;
-            std::swap(order[j - 1], order[j]);
-        }
-    }
+    debitLegsFirst(order, transactions);
     std::map<std::string, long double> migratedCost;
     for (size_t i: order) {
         auto &tx = transactions[i];
@@ -389,25 +416,10 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
 
             case crypto_wallet_swap_debited:
             case crypto_wallet_swap_credited: {
-                // A token migration's legs (same second, the withdrawal
-                // booked first): the old coin's cost share moves to the new
-                // coin on the wallet copies, like a swap.
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());
-                const std::string stamp = migrationStamp(tx);
-                BaseTransaction copy = tx;
-                if (tx.getTransactionType() == crypto_wallet_swap_debited) {
-                    const long double held = wallet->getBalance();
-                    const long double share = held > 0.0L ? std::min(1.0L, -tx.getAmount() / held) : 0.0L;
-                    const long double cost = std::max(0.0L, wallet->getMoneySpent()) * share;
-                    copy.setNativeAmount(-cost);
-                    migratedCost[stamp] += cost;
-                } else {
-                    copy.setNativeAmount(migratedCost[stamp]);
-                    migratedCost.erase(stamp);
-                }
-                wallet->addTransaction(copy);
+                bookMigrationLeg(*wallet, tx, migratedCost);
                 break;
             }
 

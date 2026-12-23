@@ -45,7 +45,7 @@ void testCdcCryptoFixture() {
             bonus += wc.second.getBonusBalance();
             bal += wc.second.getBalance();
         }
-    CHECK_NEAR(spent, 357.95738, 1e-9); // 372.14738 - 14.19 (withdrawal native)
+    CHECK_NEAR(spent, 357.957, 1e-9); // 372.147 - 14.19 (withdrawal native); a migration spends nothing
     CHECK_NEAR(bonus, 105.0147, 1e-9);
     CHECK_NEAR(bal, 768.415, 1e-9);
     const auto &out = tm->getOutWallets();
@@ -698,6 +698,33 @@ void testBlockPitSwapCarriesCost() {
     CHECK_NEAR(spent(*mtm, "VSN"), 50.0, 1e-9);
     CHECK_NEAR(spent(*mtm, "BEST"), 0.0, 1e-9);
     CHECK_NEAR(static_cast<double>(mtm->getWallets().at("VSN").getBalance()), 490.0, 1e-9);
+
+    SECTION("cdc: a coin migration moves the old coin's cost; both legs name a positive native");
+    // The export's shape: newest first, the credit above the debit.
+    const std::vector<std::string> cdc{
+            CDC_HEADER,
+            cdcLine("2022-05-29 10:39:40", "LUNC", "30", "7", "crypto_wallet_swap_credited"),
+            cdcLine("2022-05-29 10:39:40", "LUNA", "-30", "8", "crypto_wallet_swap_debited"),
+            cdcLine("2022-01-01 10:00:00", "LUNA", "40", "100", "crypto_purchase"),
+    };
+    auto ctm = buildTmFromCdcLines(cdc);
+    CHECK_NEAR(spent(*ctm, "LUNA"), 25.0, 1e-9);
+    CHECK_NEAR(spent(*ctm, "LUNC"), 75.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(ctm->getWallets().at("LUNA").getBalance()), 10.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(ctm->getWallets().at("LUNC").getBalance()), 30.0, 1e-9);
+    // The rows keep the export's values.
+    for (const auto &tx: ctm->getTransactions()) {
+        if (tx.getTransactionType() == crypto_wallet_swap_debited)
+            CHECK_NEAR(static_cast<double>(tx.getNativeAmount()), 8.0, 1e-9);
+        if (tx.getTransactionType() == crypto_wallet_swap_credited)
+            CHECK_NEAR(static_cast<double>(tx.getNativeAmount()), 7.0, 1e-9);
+    }
+    checkLedgersSurviveLoad(*ctm, "cdc_migration");
+
+    SECTION("cdc: a migration credit without its debit keeps the export's value");
+    auto lone = buildTmFromCdcLines(
+            {CDC_HEADER, cdcLine("2022-05-29 10:39:40", "LUNC", "30", "7", "crypto_wallet_swap_credited")});
+    CHECK_NEAR(spent(*lone, "LUNC"), 7.0, 1e-9);
 }
 
 void testSwapRowsKeepTheirParsedValue() {
