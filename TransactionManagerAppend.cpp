@@ -175,6 +175,15 @@ struct Leg {
     long long time;
 };
 
+// Terra's tickers moved on 2022-05-28: the old coin went from LUNA to LUNC,
+// the new one took LUNA (Crypto.com: LUNA2). BlockPit names old rows by the
+// later tickers, an exchange export by those of the day.
+std::string laterTicker(const std::string &coin, long long time) {
+    constexpr long long kTerraRename = 1653696000;   // 2022-05-28 00:00 UTC
+    if (coin != "LUNA") return coin;
+    return time < kTerraRename ? "LUNC" : "LUNA2";
+}
+
 // The coin movements of a row (fiat sides left out): the row's own coin,
 // and the to-side of a swap (out) or a fiat purchase into a coin (in).
 std::vector<Leg> coinLegs(const BaseTransaction &tx) {
@@ -182,11 +191,11 @@ std::vector<Leg> coinLegs(const BaseTransaction &tx) {
     const long long time = static_cast<long long>(timegm(&date));
     std::vector<Leg> legs;
     if (!BaseTransaction::isFiatCurrency(tx.getCurrencyType()) && tx.getAmount() != 0.0L)
-        legs.push_back({tx.getCurrencyType(), tx.getAmount(), time});
+        legs.push_back({laterTicker(tx.getCurrencyType(), time), tx.getAmount(), time});
     const std::string &to = tx.getToCurrencyType();
     if (!to.empty() && !BaseTransaction::isFiatCurrency(to) && tx.getToAmount() > 0.0L) {
-        if (tx.getTransactionType() == STRING) legs.push_back({to, -tx.getToAmount(), time});
-        else if (tx.getTransactionType() == viban_purchase) legs.push_back({to, tx.getToAmount(), time});
+        if (tx.getTransactionType() == STRING) legs.push_back({laterTicker(to, time), -tx.getToAmount(), time});
+        else if (tx.getTransactionType() == viban_purchase) legs.push_back({laterTicker(to, time), tx.getToAmount(), time});
     }
     return legs;
 }

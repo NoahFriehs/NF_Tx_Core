@@ -649,6 +649,32 @@ void testBlockPitNextToExchange() {
         CHECK_NEAR(static_cast<double>(w.at("ETH").getBalance()), 0.02, 1e-12);
         CHECK(tm.getDuplicateSkips() == 1);
     }
+
+    SECTION("blockpit next to an exchange export: a coin under its later ticker is the same coin");
+    // Terra Classic was LUNA until 2022-05-28; BlockPit names it LUNC throughout.
+    TransactionParser bpLunc({header,
+                              "07.04.2022 11:21:08;CDC;Interest;;;LUNC;0.5;;;;r1;CSV;Crypto.com",
+                              "10.06.2022 11:21:08;CDC;Interest;;;LUNC;0.7;;;;r2;CSV;Crypto.com",
+                              "01.06.2022 11:08:22;CDC;Airdrop;;;LUNA;0.3;;;;r3;CSV;Crypto.com"});
+    bpLunc.parseFromCsv(Mode::BlockPit);
+    TransactionParser cdcLuna({cdcLine("2022-04-07 11:21:08", "LUNA", "0.5", "40", "supercharger_reward_to_app_credited"),
+                               // After the rename LUNA is another coin.
+                               cdcLine("2022-06-10 11:21:08", "LUNA", "0.7", "1", "supercharger_reward_to_app_credited"),
+                               // The new coin: LUNA2 at Crypto.com, LUNA in BlockPit.
+                               cdcLine("2022-06-01 11:08:22", "LUNA2", "0.3", "1", "admin_wallet_credited")});
+    cdcLuna.parseFromCsv(Mode::CDC);
+    for (const bool blockPitFirst: {false, true}) {
+        TransactionManager tm;
+        auto first = blockPitFirst ? bpLunc.getTransactions() : cdcLuna.getTransactions();
+        auto second = blockPitFirst ? cdcLuna.getTransactions() : bpLunc.getTransactions();
+        tm.setTransactions(first, blockPitFirst ? Mode::BlockPit : Mode::CDC);
+        tm.processTransactions();
+        tm.appendTransactions(second, blockPitFirst ? Mode::CDC : Mode::BlockPit);
+        CHECK(tm.getTransactions().size() == 4);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("LUNC").getBalance()), 1.2, 1e-9);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("LUNA").getBalance()), 1.0, 1e-9);
+        CHECK(tm.getWallets().count("LUNA2") == 0);
+    }
 }
 
 void testBlockPitSwapCarriesCost() {
