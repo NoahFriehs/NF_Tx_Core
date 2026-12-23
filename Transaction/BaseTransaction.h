@@ -61,6 +61,8 @@ public:
 
     //! Set the transaction amount to the amount bonus
     void setAmountToAmountBonus();
+    //! Set the amount bonus (a migration moves only a share of it)
+    void setAmountBonus(long double bonus);
 
     //! Set the wallet id
     void setWalletId(int id);

@@ -122,22 +122,40 @@ static void debitLegsFirst(std::vector<size_t> &order, const std::vector<BaseTra
     }
 }
 
-//! Books one leg of a token migration: the old coin's cost share moves to
-//! the new coin on the wallet copies, like a swap; the row keeps its value.
-//! A credit without a debit keeps what the export names.
+//! What a migration's debit took out of the old coin, waiting for its credit.
+struct MigratedShare {
+    long double cost = 0.0L;
+    long double rewards = 0.0L;   // in old coins
+    long double amount = 0.0L;    // the old coins that left
+};
+
+//! Books one leg of a token migration: the old coin's cost and reward
+//! share move to the new coin on the wallet copies; the row keeps its
+//! value. A credit without a debit keeps the cost the export names and is
+//! no reward.
 static void bookMigrationLeg(Wallet &wallet, const BaseTransaction &tx,
-                             std::map<std::string, long double> &migratedCost) {
+                             std::map<std::string, MigratedShare> &migrated) {
     const std::string stamp = migrationStamp(tx);
     BaseTransaction copy = tx;
     if (tx.getTransactionType() == crypto_wallet_swap_debited) {
         const long double held = wallet.getBalance();
-        const long double share = held > 0.0L ? std::min(1.0L, std::fabs(tx.getAmount()) / held) : 0.0L;
+        const long double amount = std::fabs(tx.getAmount());
+        const long double share = held > 0.0L ? std::min(1.0L, amount / held) : 0.0L;
         const long double cost = std::max(0.0L, wallet.getMoneySpent()) * share;
+        // The rewards of a coin outlive its sales: what moves can hold no
+        // more of them than its own amount.
+        const long double rewards = std::min(amount, std::max(0.0L, wallet.getBonusBalance()) * share);
         copy.setNativeAmount(-cost);
-        migratedCost[stamp] += cost;
-    } else if (const auto moved = migratedCost.find(stamp); moved != migratedCost.end()) {
-        copy.setNativeAmount(moved->second);
-        migratedCost.erase(moved);
+        copy.setAmountBonus(-rewards);
+        auto &moved = migrated[stamp];
+        moved.cost += cost;
+        moved.rewards += rewards;
+        moved.amount += amount;
+    } else if (const auto it = migrated.find(stamp); it != migrated.end()) {
+        const MigratedShare &moved = it->second;
+        copy.setNativeAmount(moved.cost);
+        if (moved.amount > 0.0L) copy.setAmountBonus(tx.getAmount() * (moved.rewards / moved.amount));
+        migrated.erase(it);
     }
     wallet.addTransaction(copy);
 }
@@ -167,7 +185,7 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
     // that funded it) must not decide what counts as new money.
     std::vector<size_t> order = oldestFirst(begin, end);
     debitLegsFirst(order, transactions);
-    std::map<std::string, long double> migratedCost;
+    std::map<std::string, MigratedShare> migrated;
     for (size_t i: order) {
         auto &tx = transactions[i];
         FileLog::v("TransactionManager", "Adding transaction to wallet: " + tx.getCurrencyType());
@@ -208,8 +226,7 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                 break;
             case crypto_wallet_swap_debited:
             case crypto_wallet_swap_credited:
-                tx.setAmountToAmountBonus();
-                bookMigrationLeg(*wallet, tx, migratedCost);
+                bookMigrationLeg(*wallet, tx, migrated);
                 break;
             case viban_purchase:
                 vibianPurchase(tx);
@@ -354,7 +371,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
     // the coins have at that day.
     std::vector<size_t> order = oldestFirst(begin, end);
     debitLegsFirst(order, transactions);
-    std::map<std::string, long double> migratedCost;
+    std::map<std::string, MigratedShare> migrated;
     for (size_t i: order) {
         auto &tx = transactions[i];
         switch (tx.getTransactionType()) {
@@ -419,7 +436,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 auto *wallet = &getOrCreateWallet(wallets, tx.getCurrencyType());
                 tx.setWalletId(wallet->getWalletId());
                 tx.setFromWalletId(wallet->getWalletId());
-                bookMigrationLeg(*wallet, tx, migratedCost);
+                bookMigrationLeg(*wallet, tx, migrated);
                 break;
             }
 

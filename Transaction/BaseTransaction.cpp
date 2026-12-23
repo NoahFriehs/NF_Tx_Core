@@ -35,6 +35,10 @@ TransactionType BaseTransaction::getTransactionType() const {
     return transactionType;
 }
 
+void BaseTransaction::setAmountBonus(long double bonus) {
+    amountBonus = bonus;
+}
+
 void BaseTransaction::setAmountToAmountBonus() {
     amountBonus = amount;
 }

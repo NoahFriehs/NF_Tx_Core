@@ -573,7 +573,10 @@ std::vector<std::string> DataHolder::wrapUpLocked(
             const std::tm &date = txs[i].getTransactionData().transactionDate;
             if (date.tm_year + 1900 != year || date.tm_mon + 1 != month) continue;
             moved[name] += ledger[i].balance;
-            if (ledger[i].bonus != 0.0L) {
+            const TransactionType type = txs[i].getTransactionType();
+            const bool migration = type == crypto_wallet_swap_debited || type == crypto_wallet_swap_credited;
+            // A migration only carries the old coin's rewards over.
+            if (ledger[i].bonus != 0.0L && !migration) {
                 // A reward books its native value as "spent" too; it is
                 // not money put in.
                 ++rewards;

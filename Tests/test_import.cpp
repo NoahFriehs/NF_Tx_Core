@@ -32,7 +32,7 @@ void testCdcCryptoFixture() {
     CHECK_NEAR(w.at("ETH").getBalance(), 0.0005, 1e-12);
     CHECK_NEAR(w.at("ETH").getMoneySpent(), 0.25, 1e-9);
     CHECK_NEAR(w.at("LUNA").getBalance(), -0.01323, 1e-12);
-    CHECK_NEAR(w.at("LUNA").getBonusBalance(), -0.01323, 1e-12);
+    CHECK_NEAR(w.at("LUNA").getBonusBalance(), 0.0, 1e-12);   // nothing held: no reward moves
     CHECK_NEAR(w.at("LUNC").getBalance(), 0.01323, 1e-12);
     CHECK_NEAR(w.at("LUNA2").getMoneySpent(), 0.027, 1e-9);
     CHECK_NEAR(w.at("EUR").getBalance(), -99.41, 1e-9);
@@ -751,6 +751,46 @@ void testBlockPitSwapCarriesCost() {
     auto lone = buildTmFromCdcLines(
             {CDC_HEADER, cdcLine("2022-05-29 10:39:40", "LUNC", "30", "7", "crypto_wallet_swap_credited")});
     CHECK_NEAR(spent(*lone, "LUNC"), 7.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(lone->getWallets().at("LUNC").getBonusBalance()), 0.0, 1e-12);
+
+    SECTION("a coin migration moves the old coin's rewards, not the whole balance");
+    const auto rewards = [](TransactionManager &m, const char *coin) {
+        return static_cast<double>(m.getWallets().at(coin).getBonusBalance());
+    };
+    // Bought coins only: neither side is a reward.
+    CHECK_NEAR(rewards(*ctm, "LUNA"), 0.0, 1e-12);
+    CHECK_NEAR(rewards(*ctm, "LUNC"), 0.0, 1e-12);
+    // 30 bought + 10 earned, half of it migrates 1:100: half the rewards go along, in new units.
+    auto part = buildTmFromCdcLines({
+            CDC_HEADER,
+            cdcLine("2022-05-29 10:39:40", "NEW", "2000", "7", "crypto_wallet_swap_credited"),
+            cdcLine("2022-05-29 10:39:40", "OLD", "-20", "8", "crypto_wallet_swap_debited"),
+            cdcLine("2022-02-01 10:00:00", "OLD", "10", "9", "crypto_earn_interest_paid"),
+            cdcLine("2022-01-01 10:00:00", "OLD", "30", "100", "crypto_purchase"),
+    });
+    CHECK_NEAR(rewards(*part, "OLD"), 5.0, 1e-9);
+    CHECK_NEAR(rewards(*part, "NEW"), 500.0, 1e-9);
+    checkLedgersSurviveLoad(*part, "cdc_migration_rewards");
+    // Rewards sold before stay with the old coin: no more than what moved can be one.
+    auto sold = buildTmFromCdcLines({
+            CDC_HEADER,
+            cdcLine("2022-05-29 10:39:40", "NEW", "4", "7", "crypto_wallet_swap_credited"),
+            cdcLine("2022-05-29 10:39:40", "OLD", "-4", "8", "crypto_wallet_swap_debited"),
+            cdcLine("2022-03-01 10:00:00", "OLD", "-6", "6", "crypto_withdrawal"),
+            cdcLine("2022-02-01 10:00:00", "OLD", "10", "9", "crypto_earn_interest_paid"),
+    });
+    CHECK_NEAR(rewards(*sold, "OLD"), 6.0, 1e-9);
+    CHECK_NEAR(rewards(*sold, "NEW"), 4.0, 1e-9);
+    // The same through BlockPit.
+    auto bpm = buildTmFromBlockPitLines({
+            lines.front(),
+            "20.03.2024 10:00:00;Bitpanda;Deposit;;;VSN;490;;;Merger Crypto;m2;API;Bitpanda",
+            "20.03.2024 10:00:00;Bitpanda;Withdrawal;BEST;100;;;;;Merger Crypto;m1;API;Bitpanda",
+            "02.03.2024 10:00:00;Bitpanda;Airdrop;;;BEST;50;;;;b3;API;Bitpanda",
+            "01.03.2024 10:00:00;Bitpanda;Trade;EUR;50;BEST;50;;;;b2;API;Bitpanda",
+    });
+    CHECK_NEAR(rewards(*bpm, "BEST"), 0.0, 1e-9);
+    CHECK_NEAR(rewards(*bpm, "VSN"), 245.0, 1e-9);
 }
 
 void testSwapRowsKeepTheirParsedValue() {

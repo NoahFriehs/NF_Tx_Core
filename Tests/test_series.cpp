@@ -719,7 +719,7 @@ void testCdcWalletSignRegression() {
                                       cdcLine("2023-04-01 12:34:56", "ETH", "-2", "-200", "crypto_wallet_swap_debited")};
         auto tm = buildTmFromCdcLines(data);
         CHECK_NEAR(tm->getWallets().at("ETH").getBalance(), -2.0, 1e-9);
-        CHECK_NEAR(tm->getWallets().at("ETH").getBonusBalance(), -2.0, 1e-9);
+        CHECK_NEAR(tm->getWallets().at("ETH").getBonusBalance(), 0.0, 1e-9);
     }
 }
 

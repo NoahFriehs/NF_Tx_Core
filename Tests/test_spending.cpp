@@ -896,6 +896,17 @@ void testWrapUpCrypto() {
     CHECK(wrap.size() == 5 && wrap[2] == "WMV;BTC;0.0004");
     CHECK(wrap.size() == 5 && wrap[3] == "WMV;CRO;666.91");
     CHECK(wrap.size() == 5 && wrap[4] == "WMV;ETH;0.0005");
+
+    SECTION("wrap-up: a migrated coin's rewards are no rewards of that month");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData({CDC_HEADER,
+                        cdcLine("2024-02-10 10:39:40", "LUNC", "40", "7", "crypto_wallet_swap_credited"),
+                        cdcLine("2024-02-10 10:39:40", "LUNA", "-40", "8", "crypto_wallet_swap_debited"),
+                        cdcLine("2024-01-02 10:00:00", "LUNA", "10", "9", "crypto_earn_interest_paid"),
+                        cdcLine("2024-01-01 10:00:00", "LUNA", "30", "100", "crypto_purchase")},
+                       static_cast<int>(Mode::CDC), "tests.log", 0));
+    const auto migrated = coreQuery("WRAPUP;2024-02");
+    CHECK(migrated.size() == 4 && migrated[1] == "WCR;0;0;0");
 }
 
 void testWrapUpJanuary() {
