@@ -884,15 +884,31 @@ void salaryLines(const std::map<std::string, std::vector<const BankRow *>> &inBy
             recent.push_back(static_cast<double>(income[i]->cents));
         out.push_back("FP;" + esc(partnerKey) + ";" + esc(last->partner) + ";" + std::to_string(income.size()) + ";" +
                       money(last12m) + ";" + money(std::llround(median(recent))) + ";" + DateUtil::isoDay(last->day));
-        // A level change of 5 % or more that the next payment keeps.
-        for (size_t i = 1; i + 1 < income.size(); ++i) {
-            const double before = static_cast<double>(income[i - 1]->cents);
-            const double now = static_cast<double>(income[i]->cents);
-            const double next = static_cast<double>(income[i + 1]->cents);
-            if (before <= 0 || std::fabs(now - before) < 0.05 * before - 1e-9) continue;
-            if (std::fabs(next - now) >= 0.05 * now) continue;
-            jumps.push_back("FJ;" + esc(partnerKey) + ";" + DateUtil::isoDay(income[i]->day) + ";" +
-                            money(income[i - 1]->cents) + ";" + money(income[i]->cents));
+        // A level change of 5 % or more against the last level that held. A
+        // 13th / 14th salary (two to four a year) is none, and nothing is
+        // measured against it: the payment after it is back at the level.
+        auto same = [](long long a, long long b) {
+            return std::fabs(static_cast<double>(b - a)) < 0.05 * static_cast<double>(a) - 1e-9;
+        };
+        // Held = two of the next three payments stay there (a special one may
+        // lie between them); at the data's end as many as there are.
+        auto kept = [&](size_t i) {
+            const size_t ahead = std::min<size_t>(3, income.size() - 1 - i);
+            size_t there = 0;
+            for (size_t k = i + 1; k <= i + ahead; ++k) there += same(income[i]->cents, income[k]->cents) ? 1 : 0;
+            return ahead > 0 && there >= std::min<size_t>(2, ahead);
+        };
+        long long level = 0;   // 0 = none yet
+        for (size_t i = 0; i < income.size(); ++i) {
+            const long long now = income[i]->cents;
+            if (level > 0 && same(level, now)) {
+                level = now;
+            } else if (now > 0 && kept(i)) {
+                if (level > 0)
+                    jumps.push_back("FJ;" + esc(partnerKey) + ";" + DateUtil::isoDay(income[i]->day) + ";" +
+                                    money(level) + ";" + money(now));
+                level = now;
+            }
         }
     }
     for (auto &j: jumps) out.push_back(std::move(j));

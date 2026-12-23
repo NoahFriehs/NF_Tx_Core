@@ -452,7 +452,7 @@ static void testFlowBlockPitPools() {
     // months later, one savings-plan account's deposit: 2 of 12 inside the latter.
     std::vector<std::string> bank4 = {kStmkHeader};
     for (int m = 1; m <= 12; ++m) {
-        char day[16];
+        char day[32];
         std::snprintf(day, sizeof day, "03.%02d.2025", m);
         bank4.push_back(bankRow(day, "Sparkonto", "AT000000000000000089", "-100,00", "Sparen", "S" + std::to_string(m)));
     }
@@ -748,6 +748,38 @@ const BaseTransaction *usdRow() {
     return nullptr;
 }
 
+//! The FJ lines of an employer paying [eur] on the 1st of each month from January 2024 on.
+static std::vector<std::string> jumpsOf(const std::vector<int> &eur) {
+    std::vector<std::string> bank{kStmkHeader};
+    for (size_t i = 0; i < eur.size(); ++i) {
+        const int year = 2024 + static_cast<int>(i) / 12, month = static_cast<int>(i) % 12 + 1;
+        char day[32];
+        std::snprintf(day, sizeof day, "01.%02d.%d", month, year);
+        bank.push_back(bankRow(day, "Employer GmbH", "AT000000000000000011", std::to_string(eur[i]) + ",00", "Gehalt",
+                               "S" + std::to_string(i)));
+    }
+    CHECK(initWithData(bank, Mode::Custom, "tests.log", 0));
+    return withPrefix(coreQuery("FLOWS"), "FJ;");
+}
+
+static void testFlowSpecialSalaries() {
+    const std::string key = "FJ;AT000000000000000011;";
+    SECTION("flow: the 13th and 14th salary are no raise, the month after them no cut");
+    CHECK(jumpsOf({3000, 3000, 3000, 3000, 3000, 6100, 3000, 3000, 3000, 3000, 6100, 3000, 3000}).empty());
+    SECTION("flow: four special payments a year, one in the first month of the data");
+    CHECK(jumpsOf({4500, 3000, 3000, 4500, 3000, 3000, 4500, 3000, 3000, 4500, 3000, 3000}).empty());
+    SECTION("flow: two special payments in a row are no level either");
+    CHECK(jumpsOf({3000, 3000, 6100, 6100, 3000, 3000, 3000}).empty());
+    SECTION("flow: a raise around a special payment is one raise, from the old level");
+    CHECK((jumpsOf({3000, 3000, 3000, 6100, 3300, 3300, 3300, 6700, 3300}) ==
+           std::vector<std::string>{key + "2024-05-01;3000;3300"}));
+    SECTION("flow: a raise between four special payments a year is still found");
+    CHECK((jumpsOf({3000, 3000, 4500, 3000, 3000, 4500, 3300, 3300, 4900, 3300, 3300, 4900}) ==
+           std::vector<std::string>{key + "2024-07-01;3000;3300"}));
+    SECTION("flow: a lasting cut stays a cut");
+    CHECK((jumpsOf({3000, 3000, 3000, 2000, 2000, 2000}) == std::vector<std::string>{key + "2024-04-01;3000;2000"}));
+}
+
 static void testFlowForeignCurrency() {
     SECTION("flows: a bank row in another currency counts in EUR at its booking day's rate");
     TransactionParser::setFxRates({});
@@ -810,6 +842,7 @@ static void testFlowForeignCurrency() {
 void testFlows() {
     testFlowSpendInSpending();
     testFlowClassification();
+    testFlowSpecialSalaries();
     testFlowForeignCurrency();
     testFlowTaught();
     testFlowEdges();

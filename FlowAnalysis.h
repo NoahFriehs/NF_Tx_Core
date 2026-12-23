@@ -130,7 +130,8 @@ struct Input {
 //!       a salary: an inbound partner paying at a monthly rhythm (3+
 //!       payments, a median of 50 EUR or more)
 //!   "FJ;<partnerKey>;<day>;<before>;<after>" a salary's level changed by
-//!       5 % or more and kept it for the next payment too
+//!       5 % or more and held (two of the next three payments);
+//!       a one-off (13th / 14th salary) is no level
 //!   "FE;<year>;<fees>;<rows>" the bank fees per year
 //!   "FF;<source>;<lastDay>;<rows>" per row source: its newest row
 //!   "FR;<expensesMonthly>;<savingsMonthly>;<months>" the measured FIRE
