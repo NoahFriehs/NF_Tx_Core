@@ -152,6 +152,15 @@ std::vector<std::string> history(const std::vector<SpendRow> &rows,
     return lines;
 }
 
+std::vector<std::string> daily(const std::vector<SpendRow> &rows) {
+    std::map<long long, double> sums;
+    for (const auto &r: rows) sums[r.epochDay] += r.eur;
+    std::vector<std::string> lines;
+    lines.reserve(sums.size());
+    for (const auto &[day, eur]: sums) lines.push_back("DAY;" + DateUtil::isoDay(day) + ";" + SheetSerde::formatCents(eur));
+    return lines;
+}
+
 std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
                                    const std::map<std::string, SpendCategory> &overrides,
                                    int year, int month) {

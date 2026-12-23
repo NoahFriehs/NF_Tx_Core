@@ -128,6 +128,10 @@ std::vector<std::string> history(const std::vector<SpendRow> &rows,
                                  const std::map<std::string, SpendCategory> &overrides,
                                  bool all, SpendCategory category);
 
+//! Net spend per day with a row, oldest first: "DAY;<YYYY-MM-DD>;<eur>".
+//! The days of a month sum to its byCategory total.
+std::vector<std::string> daily(const std::vector<SpendRow> &rows);
+
 //! The merchants of [year]/[month] (year 0 = all time), the largest spend
 //! first: "MER;<merchant>;<token>;<eur>;<payments>;<overridden 0|1>"
 //! (the merchant in its display form, see displayMerchant; ';;'-escaped).

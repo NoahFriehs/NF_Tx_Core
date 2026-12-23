@@ -194,6 +194,7 @@ public:
     //!                             merged text and its group's name as MERCHANTS
     //!                             shows it (both ';;'-escaped)
     //!   "SPEND;YYYY-MM"        -> Spending::byCategory lines
+    //!   "SPENDDAYS"            -> Spending::daily lines (the chart's spending line)
     //!   "MERCHANTS;YYYY-MM|ALL"-> Spending::merchants lines
     //!   "RECURRING"            -> Spending::recurring lines (as of today)
     //!   "BUDGETS;YYYY-MM"      -> "BUD;<id>;<category>;<limit>;<spent>;<percent>"

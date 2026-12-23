@@ -483,6 +483,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &r: rows) months.insert(DateUtil::isoMonth(r.year, r.month));
         return {months.rbegin(), months.rend()};
     }
+    if (head == "SPENDDAYS") return Spending::daily(rows);
     if (head == "RECURRING") {
         const std::tm today = SheetSerde::todayWallClock();
         return Spending::recurring(rows, overrides,

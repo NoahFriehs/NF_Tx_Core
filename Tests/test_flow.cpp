@@ -695,6 +695,21 @@ static void testFlowSpendInSpending() {
     for (const auto &l: coreQuery("SPEND;2025-01")) total += std::stod(field(l, 2));
     const std::string jan = monthLine(coreQuery("FLOWS"), "2025-01");
     CHECK(std::fabs(total - std::stod(field(jan, 3)) - std::stod(field(jan, 5))) < 0.005);
+    // The same rows per day (the chart's spending line): refunds net, a
+    // month's days sum to its Spending total, ascending, one line per day.
+    for (const std::string m: {"2025-01", "2025-02"}) {
+        double month = 0, days = 0;
+        for (const auto &l: coreQuery("SPEND;" + m)) month += std::stod(field(l, 2));
+        for (const auto &l: coreQuery("SPENDDAYS"))
+            if (field(l, 1).substr(0, 7) == m) days += std::stod(field(l, 2));
+        CHECK(month > 0 && std::fabs(month - days) < 0.005);
+    }
+    const auto spendDays = coreQuery("SPENDDAYS");
+    CHECK(!spendDays.empty());
+    for (size_t i = 0; i < spendDays.size(); ++i) {
+        CHECK(field(spendDays[i], 0) == "DAY" && field(spendDays[i], 1).size() == 10);
+        if (i > 0) CHECK(field(spendDays[i - 1], 1) < field(spendDays[i], 1));
+    }
     // A re-filed bank partner moves with its payments; an own account leaves.
     CHECK(sheetSet("CM;o1;Me Savings;SHOPPING"));
     CHECK((coreQuery("SPEND;2025-01") == std::vector<std::string>{
@@ -717,6 +732,8 @@ static void testFlowSpendInSpending() {
     const std::string month = DateUtil::isoDay(DateUtil::epochDay(SheetSerde::todayWallClock())).substr(0, 7);
     CHECK((coreQuery("SPEND;" + month) == std::vector<std::string>{
             "CAT;HOUSING;950;1", "CAT;INSURANCE;45;1", "CAT;LOANS;200;1", "CAT;TAXES;300;1"}));
+    CHECK((coreQuery("SPENDDAYS") == std::vector<std::string>{
+            "DAY;" + DateUtil::isoDay(DateUtil::epochDay(SheetSerde::todayWallClock())) + ";1495"}));
     // A budget counts the bank part, names it, and alerts on it.
     CHECK(sheetSet("BG;b1;HOUSING;900"));
     CHECK((coreQuery("BUDGETS;" + month) == std::vector<std::string>{"BUD;b1;HOUSING;900;950;105.56;950"}));
