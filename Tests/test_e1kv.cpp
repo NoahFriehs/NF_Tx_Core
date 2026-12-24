@@ -77,11 +77,12 @@ static void testE1kvMappedForeign() {
     TransactionManager tm;
     CHECK(tm.importMapped(lines, p) == 7);
     const auto tax = Tax::compute(tm.getTransactions(), "");
-    // Bought 10 for 801 (fee in the cost), sold 4 for 360 - 1 - 10 = 349:
-    // basis 320.40, gain 28.60. The distribution names an Irish fund.
-    CHECK(has(tax, "TK;2025;F;28.6;0;0;12.5;2;0;3.99"));
+    // Bought 10 for 800 (the fee is no cost), sold 4 for 360 before the fee
+    // and the 10 of tax: basis 320, gain 40, and the 10 count as paid. The
+    // distribution names an Irish fund.
+    CHECK(has(tax, "TK;2025;F;40;0;0;12.5;2;0;13.99"));
     const auto out = E1kv::compute(tax);
-    CHECK(has(out, "KZ;2025;994;28.60;SSELL:2025"));
+    CHECK(has(out, "KZ;2025;994;40.00;SSELL:2025"));
     CHECK(has(out, "KZ;2025;898;12.50;DIV:2025"));
     CHECK(has(out, "KZ;2025;861;2.00;INT:2025"));
     CHECK(has(out, "KN;2025;FOREIGN_WHT;-"));

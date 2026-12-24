@@ -208,6 +208,37 @@ static void testMappedBroker() {
     // Back to foreign for the checks below.
     CHECK(tm.importMapped(lines, p) == 0);
 
+    // A withheld sale: the gain is taken before the KESt, the KESt counts as
+    // paid, and the order fees are neither cost nor a deduction.
+    {
+        TransactionManager sale;
+        CHECK(sale.importMapped({"Datum;Typ;ISIN;Bezeichnung;Stück;Kurs;Betrag;Gebühr;Steuer;Währung;Referenz",
+                                 "01.02.2024;Kauf;IE00B4L5Y983;World;10;100;1000,00;1,50;;EUR;S1",
+                                 "01.03.2025;Verkauf;IE00B4L5Y983;World;10;200;2000,00;2,50;275,00;EUR;S2"},
+                                domestic) == 2);
+        const auto tax = Tax::compute(sale.getTransactions(), "");
+        const auto has = [&](const std::string &line) { return std::find(tax.begin(), tax.end(), line) != tax.end(); };
+        CHECK(has("TSD;2025-03-01;IE00B4L5Y983;10;2000;1000;1000"));
+        CHECK(has("TK;2025;D;1000;0;0;0;0;0;275"));
+        // The money is what moved: 1001.50 paid, 1722.50 received.
+        CHECK_NEAR(static_cast<double>(sale.getWallets().at("IE00B4L5Y983").getMoneySpent()), 1001.5 - 1722.5, 1e-9);
+    }
+
+    // The same in USD, converted at the day's rate.
+    {
+        MappedCsv::Profile usd = domestic;
+        usd.currency = "USD";
+        TransactionParser::setFxRates({"USD;2024-02-01;0.5", "USD;2025-03-03;0.5"});
+        TransactionManager sale;
+        CHECK(sale.importMapped({"Datum;Typ;ISIN;Bezeichnung;Stück;Kurs;Betrag;Gebühr;Steuer;Währung;Referenz",
+                                 "01.02.2024;Kauf;IE00B4L5Y983;World;10;100;1000,00;;;USD;S1",
+                                 "03.03.2025;Verkauf;IE00B4L5Y983;World;10;200;2000,00;;275,00;USD;S2"},
+                                usd) == 2);
+        TransactionParser::setFxRates({});
+        const auto tax = Tax::compute(sale.getTransactions(), "");
+        CHECK(std::find(tax.begin(), tax.end(), "TK;2025;D;500;0;0;0;0;0;137.5") != tax.end());
+    }
+
     // An income row's text with or without the ISIN the import appends is one key.
     BaseTransaction older;
     TransactionStruct o = older.getTransactionStruct();

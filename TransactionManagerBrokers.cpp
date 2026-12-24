@@ -430,8 +430,10 @@ std::optional<BaseTransaction> mappedAssetLeg(const MappedCsv::Row &row, const s
             tx = mappedRow(row.date, row.asset, row.quantity, -proceeds, 0.0L, "crypto_viban_exchange",
                            crypto_viban_exchange, row.description, hash, row.currency);
             TransactionStruct s = tx.getTransactionStruct();
+            // To-side: the proceeds before the withheld tax, like a flatex
+            // sale; the difference to the native is the tax paid.
             s.toCurrencyType = row.currency;
-            s.toAmount = proceeds;
+            s.toAmount = proceeds + row.tax;
             tx.fromTransactionStruct(s);
             break;
         }
@@ -449,6 +451,12 @@ std::optional<BaseTransaction> mappedAssetLeg(const MappedCsv::Row &row, const s
             break;
         default:
             return std::nullopt;
+    }
+    // EUR rows only: the day's rate converts the native of a foreign row, not this tag.
+    if ((row.kind == Kind::Buy || row.kind == Kind::Sell) && row.fee > 0.0 && row.currency == "EUR") {
+        TransactionStruct s = tx.getTransactionStruct();
+        s.notes = withNotesFee(s.notes, static_cast<double>(row.fee));
+        tx.fromTransactionStruct(s);
     }
     tx.setParty(row.party);
     return tx;

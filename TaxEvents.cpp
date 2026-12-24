@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <regex>
 #include <tuple>
@@ -33,6 +34,14 @@ std::string nativeCurrencyOf(const TransactionData &d) {
     if (RowHash::isManual(d.transactionHash)) return "EUR";
     const std::string code = leadingNotesCurrency(d.notes);
     return code.empty() ? "EUR" : code;
+}
+
+//! The amount in [cur] a row held before its import converted it
+//! ("EUR (USD -109.5)" -> 109.5); 0 = not converted from [cur].
+double convertedFrom(const std::string &notes, const std::string &cur) {
+    const std::string head = "EUR (" + cur + " ";
+    if (cur.empty() || notes.rfind(head, 0) != 0) return 0.0;
+    return std::fabs(std::strtod(notes.c_str() + head.size(), nullptr));
 }
 
 //! The Trade Republic cash row kind ("Trade Republic Ertrag" -> "Ertrag").
@@ -119,12 +128,21 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 if (amount < 0) return {make(Kind::SecSell, coin, -amount, native + fee, nativeCur)};
                 return {};
             case crypto_viban_exchange: {
-                Event x = make(Kind::SecSell, coin, std::fabs(amount), (to == "EUR" ? toAmount : native) + fee,
-                               to == "EUR" ? "EUR" : nativeCur);
+                const bool mapped = RowHash::isMapped(d.transactionHash);
+                double sold = to == "EUR" ? toAmount : native;
+                if (mapped && to != "EUR") {
+                    // The to-side stays in the file's currency; the native may
+                    // be converted ("EUR (USD -109.5)"): its rate is the row's.
+                    const double before = convertedFrom(d.notes, to);
+                    if (to == nativeCur) sold = toAmount;
+                    else if (before > 0) sold = toAmount * native / before;
+                }
+                const std::string cur = to == "EUR" ? "EUR" : nativeCur;
+                Event x = make(Kind::SecSell, coin, std::fabs(amount), sold + fee, cur);
                 x.statementSale = d.transactionHash.rfind(TrStatement::kStatementTag, 0) == 0;
-                // A flatex sale: its proceeds before the KESt (to-side), the cash after it (native).
-                if (FlatexNote::isFlatexHash(d.transactionHash) && to == "EUR" && toAmount - native > 0.005) {
-                    Event tax = make(Kind::TaxPaid, "EUR", 0, toAmount - native, "EUR");
+                // A flatex or mapped sale: its proceeds before the KESt (to-side), the cash after it (native).
+                if ((mapped || FlatexNote::isFlatexHash(d.transactionHash)) && sold - native > 0.005) {
+                    Event tax = make(Kind::TaxPaid, "EUR", 0, sold - native, cur);
                     tax.brokerTaxRow = true;
                     return {x, tax};
                 }
