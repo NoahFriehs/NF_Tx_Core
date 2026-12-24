@@ -134,7 +134,7 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!   "TI;<ref>;<id,id,...>" the rows behind a figure, for the drill-down:
 //!       SELL:<year>, REWARD:<year>, INCOME:<year> (crypto), SSELL:<year>, DIV:<year>,
 //!       INT:<year>, TAXPAID:<year> (securities / broker), SKIPPED:<kind>, LEFTOUT:<year>,
-//!       UNCOVERED:<coin>, NOPRICE
+//!       UNCOVERED:<coin>, NOPRICE, NOPRICE:<year>
 //!   "TOI;<year>;<eur>" coins received as a payment (marked INCOME): income
 //!       outside the KESt (progressive rate), valued on arrival; drill ref
 //!       PAIDIN:<year>. Warning GIFTBASIS (coin, day - a gift without the

@@ -181,6 +181,7 @@ struct Computation {
     const std::set<int> &neuFirst;
 
     std::set<std::string> missing;
+    std::map<std::string, std::vector<int>> missingRows;   // the rows each of them values
     //! Year -> the missing prices its figures count as 0 €: of its own rows
     //! and in the cost of what it sold.
     std::map<int, Unpriced> incomplete;
@@ -246,6 +247,8 @@ struct Computation {
         missing.insert(key);
         incomplete[bookYear].insert(key);
         note("NOPRICE", bookId);
+        auto &rows = missingRows[key];
+        if (rows.empty() || rows.back() != bookId) rows.push_back(bookId);
         if (unpriced != nullptr) unpriced->insert(key);
     }
 
@@ -783,6 +786,15 @@ struct Computation {
             out.push_back("TW;UNPAIREDIN;" + std::to_string(year) + ";" + std::to_string(count));
         for (const auto &[year, value]: paidIn) out.push_back("TOI;" + std::to_string(year) + ";" + num(value));
         for (const auto &g: giftBasis) out.push_back("TW;GIFTBASIS;" + g);
+        // A year's own list: its rows and those behind the cost of what it sold.
+        for (const auto &[year, prices]: incomplete) {
+            std::set<int> rows;
+            for (const auto &key: prices)
+                if (const auto at = missingRows.find(key); at != missingRows.end()) rows.insert(at->second.begin(), at->second.end());
+            std::string list;
+            for (const int id: rows) list += (list.empty() ? "" : ",") + std::to_string(id);
+            if (!list.empty()) out.push_back("TI;NOPRICE:" + std::to_string(year) + ";" + list);
+        }
         for (const auto &[ref, list]: ids) {
             std::string line = "TI;" + ref + ";";
             for (size_t i = 0; i < list.size(); ++i) line += (i ? "," : "") + std::to_string(list[i]);

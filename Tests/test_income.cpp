@@ -81,7 +81,7 @@ static void testIncomeCadenceAndProjection() {
     const auto firstIs = std::find_if(out.begin(), out.end(), [](const std::string &l) { return l.rfind("IS;", 0) == 0; });
     CHECK(firstIs != out.end() && firstIs->rfind("IS;IE00B3XXRP09;", 0) == 0);
     CHECK(has(out, "II;M:2025-12;7,8,4,9"));
-    CHECK(has(out, "II;S:IE00B3XXRP09;10,1,2,3,4"));
+    CHECK(has(out, "II;S:IE00B3XXRP09;1,2,3,4"));
     CHECK(countPrefix(out, "IW;") == 0);
 }
 
@@ -184,6 +184,14 @@ static void testIncomeSameDayAndReversal() {
     const long long today = DateUtil::epochDay(2025, 12, 31);
     auto out = Income::compute(data, today);
     CHECK(std::any_of(out.begin(), out.end(), [](const std::string &l) { return l.rfind("IS;IE00B3XXRP09;", 0) == 0 && l.find(";QUARTERLY;") != std::string::npos; }));
+
+    SECTION("income: a source's rows are the payments of its last 12 months");
+    Tax::IncomeData old = data;
+    old.rows.insert(old.rows.begin(), pay(99, 2023, 3, 15, "IE00B3XXRP09", 5, 10));
+    out = Income::compute(old, today);
+    for (const auto &l: out)
+        if (l.rfind("II;S:IE00B3XXRP09;", 0) == 0) CHECK(l.find("99") == std::string::npos);
+    CHECK(countPrefix(out, "II;S:IE00B3XXRP09;") == 1);
 
     SECTION("income: a payment taken back is not expected again");
     Tax::IncomeData taken;

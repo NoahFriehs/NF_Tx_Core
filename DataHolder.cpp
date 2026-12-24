@@ -476,8 +476,10 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
             const std::string key = Spending::merchantKey(a.from);
             const auto group = aliases.find(key);
             const auto name = names.find(group == aliases.end() ? key : group->second);
-            out.push_back("MRG;" + a.id + ";" + SheetSerde::escapeField(a.from) + ";" +
-                          SheetSerde::escapeField(name == names.end() ? a.to : name->second));
+            const std::string shown = name == names.end() ? a.to : name->second;
+            // The side that joined: the group can bear the merged text's own name.
+            const std::string &joined = Spending::displayMerchant(a.from) == shown ? a.to : a.from;
+            out.push_back("MRG;" + a.id + ";" + SheetSerde::escapeField(joined) + ";" + SheetSerde::escapeField(shown));
         }
         return out;
     }

@@ -593,6 +593,15 @@ static void testMerchantRules() {
         ends.push_back(spendRow("Hosting", y, m, d, 9));
     const auto rec = Spending::recurring(ends, {}, DateUtil::epochDay(2027, 3, 2));
     CHECK(rec.size() == 1 && rec.front().find(";2027-02-28;2027-03-31;") != std::string::npos);
+
+    SECTION("spending: a merge names the merchant that joined, never the group itself");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "EUR", "-5", "-5", "", "yfood.eu berlin"),
+                        cdcLine("2024-02-01 10:00:00", "EUR", "-5", "-5", "", "yfood shake")}, static_cast<int>(Mode::Card), "tests.log", 0));
+    CHECK(sheetSet("MA;m1;yfood shake;yfood.eu berlin"));
+    const auto merges = coreQuery("MERGES");
+    CHECK(merges.size() == 1 && merges.front() == "MRG;m1;yfood.eu berlin;yfood shake");
+    DataHolder::getInstance().resetForTests();
 }
 
 void testSpending() {

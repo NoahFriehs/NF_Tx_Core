@@ -106,8 +106,8 @@ std::vector<std::string> compute(const Tax::IncomeData &data, long long today) {
             s.lastDay = std::max(s.lastDay, day);
             s.days.push_back(day);
         }
-        s.ids.push_back(r.id);
         if (!inWindow) continue;
+        s.ids.push_back(r.id);
         s.gross12m += r.gross;
 
         // The same payment a year later, for the shares held today.

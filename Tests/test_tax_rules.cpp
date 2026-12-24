@@ -165,6 +165,16 @@ void testSmallRules() {
     CHECK(any(lines, "TW;UNCOVEREDIN;2024;1"));
     CHECK(any(E1kv::compute(lines), "KN;2024;UNCOVERED;1"));
 
+    SECTION("tax: a year's missing prices name their own rows, also the ones behind a later gain");
+    const auto two = rowsOf({bpLine("01.05.2021 10:00:00", "Wallet", "Deposit", "", "", "SOL", "1"),
+                             bpLine("01.05.2023 10:00:00", "Wallet", "Deposit", "", "", "ADA", "1"),
+                             bpLine("01.06.2024 10:00:00", "Wallet", "Trade", "SOL", "1", "EUR", "50")});
+    lines = Tax::compute(two, "");
+    const std::string first = std::to_string(two[0].getTransactionId()), second = std::to_string(two[1].getTransactionId());
+    CHECK(lineOf(lines, "TI;NOPRICE:2021;") == "TI;NOPRICE:2021;" + first);
+    CHECK(lineOf(lines, "TI;NOPRICE:2023;") == "TI;NOPRICE:2023;" + second);
+    CHECK(lineOf(lines, "TI;NOPRICE:2024;") == "TI;NOPRICE:2024;" + first);
+
     SECTION("income: shares sold beyond the known buys do not eat a later buy");
     const std::string isin = "IE00B4L5Y983";
     auto share = [&](int year, long double qty) {
