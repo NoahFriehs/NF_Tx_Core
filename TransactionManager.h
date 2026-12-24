@@ -309,6 +309,10 @@ public:
     //! across calls that modify the manager)
     const std::vector<BaseTransaction> & getTransactions();
 
+    //! The rows as the tax reads them: [getTransactions] plus one "Fee" row
+    //! per fee settled in a coin that is no side of its trade.
+    std::vector<BaseTransaction> getTaxRows();
+
     //! Return the card transactions (internal storage, see getTransactions())
     const std::vector<BaseTransaction> & getCardTransactions();
 

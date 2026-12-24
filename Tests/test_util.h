@@ -214,6 +214,7 @@ inline void checkLedgersSurviveLoad(TransactionManager &tm, const char *name) {
     CHECK(tm.saveData(dir));
     TransactionManager loaded;
     loaded.loadData(dir);
+    CHECK(loaded.getTaxRows().size() == tm.getTaxRows().size());
 
     auto compare = [](const std::map<std::string, Wallet> &live,
                       const std::map<std::string, Wallet> &restored) {

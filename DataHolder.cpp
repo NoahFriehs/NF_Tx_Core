@@ -409,12 +409,12 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         return received;
     };
     if (head == "TAXNEEDS")
-        return Tax::needs(transactionManager->getTransactions(), SheetSerde::todayWallClock().tm_year + 1900,
+        return Tax::needs(transactionManager->getTaxRows(), SheetSerde::todayWallClock().tm_year + 1900,
                           receivedMarks());
     if (head == "INCOME") {
         // "INCOME;<prices>": the TAXNEEDS lines with their values, '|'-joined.
         const std::tm today = SheetSerde::todayWallClock();
-        return Income::compute(Tax::income(transactionManager->getTransactions(), arg),
+        return Income::compute(Tax::income(transactionManager->getTaxRows(), arg),
                                DateUtil::epochDay(today));
     }
     if (head == "LOOKTHROUGH") {
@@ -434,7 +434,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &d: sheet_.getDeemed()) deemed[{d.year, d.isin}] = d.eur;
         std::set<int> options, neuFirst;
         for (const auto &o: sheet_.getTaxOptions()) (o.kind == "NEUFIRST" ? neuFirst : options).insert(o.year);
-        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed, options, receivedMarks(),
+        const auto lines = Tax::compute(transactionManager->getTaxRows(), arg, deemed, options, receivedMarks(),
                                         SheetSerde::todayWallClock().tm_year + 1900, neuFirst);
         if (head == "TAX") return lines;
         std::map<int, double> foreignWht;

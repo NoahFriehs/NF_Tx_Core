@@ -32,6 +32,28 @@ std::vector<BaseTransaction> rowsOf(const Lines &blockPit) {
     return buildTmFromBlockPitLines(data)->getTransactions();
 }
 
+void testThirdCoinFee() {
+    SECTION("tax: a fee paid in a third coin leaves that coin's lots, also after a load");
+    // 1 BNB for 100, half of it spent on a fee, 1 BNB for 300: 1.5 BNB cost 350, sold for 600.
+    // With the fee forgotten, 2 BNB cost 400 and the 1.5 sold ones 300: a gain of 300.
+    const Lines data{blockPitHeader(),
+                     bpLine("01.06.2024 10:00:00", "Binance", "Trade", "EUR", "100", "BNB", "1"),
+                     bpLine("02.06.2024 10:00:00", "Binance", "Trade", "EUR", "1000", "ETH", "1", "BNB", "0.5"),
+                     bpLine("03.06.2024 10:00:00", "Binance", "Trade", "EUR", "300", "BNB", "1"),
+                     bpLine("04.06.2024 10:00:00", "Binance", "Trade", "BNB", "1.5", "EUR", "600")};
+    auto tm = buildTmFromBlockPitLines(data);
+    CHECK_NEAR(fieldOf(Tax::compute(tm->getTaxRows(), ""), "TY;2024;", 2), 250.0, 1e-6);
+    CHECK(tm->getTaxRows().size() == 5);
+    CHECK(tm->getTransactions().size() == 4);
+
+    SECTION("tax: a reward or a deposit without a third-coin fee adds no row");
+    auto plain = buildTmFromBlockPitLines({blockPitHeader(),
+                                           bpLine("01.06.2024 10:00:00", "Binance", "Deposit", "", "", "ADA", "100"),
+                                           bpLine("02.06.2024 10:00:00", "Binance", "Staking", "", "", "ADA", "1"),
+                                           bpLine("03.06.2024 10:00:00", "Binance", "Trade", "ADA", "10", "BTC", "0.001", "ADA", "1")});
+    CHECK(plain->getTaxRows().size() == 3);
+}
+
 void testMarks() {
     SECTION("tax: a gifted coin older than 2021 asks for the price of its swap");
     const auto gifted = rowsOf({bpLine("01.02.2024 10:00:00", "Wallet", "Deposit", "", "", "BTC", "1"),
@@ -173,6 +195,7 @@ void testAustrianDay() {
 
 void testTaxRules() {
     testAustrianDay();
+    testThirdCoinFee();
     testMarks();
     testNearestMove();
     testFreeShares();

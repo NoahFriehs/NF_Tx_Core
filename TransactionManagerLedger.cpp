@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <limits>
 #include <tuple>
 #include "Util/Util.h"
@@ -689,6 +690,32 @@ void TransactionManager::rebuildLedgers() {
             [&](const BaseTransaction &tx, const std::string &) { return withdraw(tx); });
     rebuild(cardWallets, "card",
             [&](const BaseTransaction &tx, const std::string &) { return add(tx); });
+}
+
+std::vector<BaseTransaction> TransactionManager::getTaxRows() {
+    std::vector<BaseTransaction> rows = transactions;
+    // The save keeps no fee fields: the copy booked on the fee coin's wallet
+    // tells the fee, the row's other copy that it is one (see rebuildLedgers).
+    std::unordered_map<int, std::set<std::string>> walletsOf;
+    for (const auto &[currency, wallet]: wallets)
+        for (const auto &tx: wallet.transactionsView()) walletsOf[tx.getTransactionId()].insert(currency);
+    for (const auto &[currency, wallet]: wallets) {
+        if (BaseTransaction::isFiatCurrency(wallet.getCurrencyType())) continue;
+        for (const auto &tx: wallet.transactionsView()) {
+            if (tx.getCurrencyType() != wallet.getCurrencyType() || !isThirdTokenFeeCopy(tx) ||
+                walletsOf[tx.getTransactionId()].size() < 2)
+                continue;
+            TransactionStruct data = tx.getTransactionData().getTransactionStruct();
+            data.transactionType = STRING;
+            data.transactionTypeString = "Fee";
+            data.toCurrencyType.clear();
+            data.amount = -tx.getAmount();
+            BaseTransaction fee;
+            fee.setTransactionData(data);
+            rows.push_back(std::move(fee));
+        }
+    }
+    return rows;
 }
 
 bool TransactionManager::isThirdTokenFeeCopy(const BaseTransaction &tx) {

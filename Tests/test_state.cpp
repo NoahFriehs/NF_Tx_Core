@@ -2519,4 +2519,6 @@ void testThirdTokenFeeSurvivesLoad() {
     CHECK_NEAR(static_cast<double>(tm->getWallets().at("ADA").getBalance()), 101.0, 1e-12);
     CHECK_NEAR(static_cast<double>(tm->getWallets().at("KFEE").getBalance()), 990.0, 1e-12);
     checkLedgersSurviveLoad(*tm, "third_token_fee");
+    // The tax sees the three fees, each as a row of its own.
+    CHECK(tm->getTaxRows().size() == tm->getTransactions().size() + 3);
 }
