@@ -33,6 +33,7 @@ using Tax::detail::kOptionFromDay;
 using Tax::detail::kOptionYear;
 using Tax::detail::kRate;
 using Tax::detail::kWithheldFromYear;
+using Tax::detail::Unpriced;
 
 struct Year {
     double gains = 0, losses = 0, taxFreeAlt = 0;
@@ -49,6 +50,7 @@ struct Year {
 //! A security position: the moving-average pool.
 struct Position {
     double qty = 0, cost = 0;
+    Unpriced unpriced;
 };
 
 //! The E1kv figures of one scope of a year: income the KESt was withheld
@@ -142,6 +144,7 @@ struct SwapGroup {
     double carried = 0;
     int ins = 0;
     bool outSeen = false;
+    Unpriced unpriced;
     // The swap realizes (old regime): the in legs are fresh
     // acquisitions at market value, Alt or Neu by their own day.
     bool realizes = false;
@@ -160,6 +163,8 @@ struct Computation {
     const std::set<int> &neuFirst;
 
     std::set<std::string> missing;
+    //! Disposal year -> the missing prices in the cost of what it sold.
+    std::map<int, Unpriced> inflated;
     // coin -> wallet -> lots: the moving average is kept per wallet.
     std::map<std::string, std::map<std::string, Holding>> holdings;
     std::map<int, Year> years;
@@ -214,14 +219,31 @@ struct Computation {
             if (e.kind == Kind::SwapIn) ++swaps[swapKey(e)].ins;
     }
 
-    double eur(double amount, const std::string &cur, const std::string &day) {
+    //! [amount] in EUR; a missing rate counts 0 and is named in [unpriced].
+    double eur(double amount, const std::string &cur, const std::string &day, Unpriced *unpriced = nullptr) {
         if (cur == "EUR") return amount;
         auto it = price.find("FX;" + cur + ";" + day);
         if (it == price.end()) {
             missing.insert(cur + ";" + day);
+            if (unpriced != nullptr) unpriced->insert(cur + ";" + day);
             return 0.0;
         }
         return amount * it->second;
+    }
+
+    //! The market value of [e]'s coins on [day], a missing price like in [eur].
+    double marketValue(const Event &e, const std::string &day, Unpriced &unpriced) {
+        auto it = price.find("PX;" + e.coin + ";" + day);
+        if (it != price.end()) return e.qty * it->second;
+        missing.insert(e.coin + ";" + day);
+        unpriced.insert(e.coin + ";" + day);
+        note("NOPRICE", e.id);
+        return 0.0;
+    }
+
+    //! A disposal of [year] whose basis lacks these prices: its gain is too high.
+    void inflatedBy(int year, const Unpriced &unpriced) {
+        if (!unpriced.empty()) inflated[year].insert(unpriced.begin(), unpriced.end());
     }
 
     //! [qty] of [coin] taken from [wallet]'s lots; a shortfall comes from the
@@ -249,10 +271,14 @@ struct Computation {
         char minute[64]; // room for any int tm field, not only real dates
         std::snprintf(minute, sizeof(minute), "%04d-%02d-%02d %02d:%02d", e.date.tm_year + 1900,
                       e.date.tm_mon + 1, e.date.tm_mday, e.date.tm_hour, e.date.tm_min);
-        for (const auto &r: received)
-            if (r.coin == e.coin && r.minute == minute && std::fabs(r.amount - e.qty) <= 1e-9 * std::max(1.0, r.amount))
-                return &r;
-        return nullptr;
+        // The app knows the row's amount to 6 decimals only: the nearest mark within that rounding.
+        const Received *best = nullptr;
+        for (const auto &r: received) {
+            const double off = std::fabs(r.amount - e.qty);
+            if (r.coin != e.coin || r.minute != minute || off > 5.1e-7 + 1e-9 * r.amount) continue;
+            if (best == nullptr || off < std::fabs(best->amount - e.qty)) best = &r;
+        }
+        return best;
     }
 
     void note(const std::string &ref, int id) {
@@ -316,6 +342,7 @@ struct Computation {
     // Books a disposal's consumed portions: Alt held over a year tax-free,
     // the old regime's (held at most a year) as speculation, Neu at 27.5 %.
     void realize(const Event &e, const std::string &day, double proceeds, const Consumed &c, Year &y) {
+        inflatedBy(e.date.tm_year + 1900, c.unpriced);
         const bool oldRegime = e.day < kOldRegimeEndDay;
         const bool neuAtRate = !oldRegime || (option2022 && e.day >= kOptionFromDay);
         auto row = [&](double qty, double share, double basis, const char *tag) {
@@ -365,7 +392,7 @@ struct Computation {
             switch (e.kind) {
                 case Kind::SecBuy:
                     p.qty += e.qty;
-                    p.cost += eur(e.value, e.valueCur, day);
+                    p.cost += eur(e.value, e.valueCur, day, &p.unpriced);
                     break;
                 case Kind::SecSell: {
                     const double proceeds = eur(e.value, e.valueCur, day);
@@ -375,6 +402,7 @@ struct Computation {
                     auto sellFrom = [&](Position &from) {
                         const double part = std::min(e.qty - sold, std::max(0.0, from.qty));
                         const double cost = from.qty > 0 ? from.cost * part / from.qty : 0;
+                        if (part > 0) inflatedBy(year, from.unpriced);
                         from.cost -= cost;
                         from.qty -= part;
                         if (from.qty <= 1e-9) from = Position{};
@@ -445,24 +473,22 @@ struct Computation {
         // The taxpayer's choice for the year: Neu sold before Alt (new regime only).
         const bool neuFirstSale = e.day >= kOldRegimeEndDay && neuFirst.count(year) > 0;
         switch (e.kind) {
-            case Kind::Buy:
-                acquire(h, e.day, e.qty, eur(e.value, e.valueCur, day), false);
+            case Kind::Buy: {
+                Unpriced unpriced;
+                const double cost = eur(e.value, e.valueCur, day, &unpriced);
+                acquire(h, e.day, e.qty, cost, false, unpriced);
                 break;
+            }
             case Kind::Income: {
                 // Taxed on receipt at its value then, which is also its cost.
                 double value = 0;
+                Unpriced unpriced;
                 if (!e.valueCur.empty()) {
-                    value = eur(e.value, e.valueCur, day);
+                    value = eur(e.value, e.valueCur, day, &unpriced);
                 } else {
-                    auto it = price.find("PX;" + e.coin + ";" + day);
-                    if (it == price.end()) {
-                        missing.insert(e.coin + ";" + day);
-                        note("NOPRICE", e.id);
-                    } else {
-                        value = e.qty * it->second;
-                    }
+                    value = marketValue(e, day, unpriced);
                 }
-                acquire(h, e.day, e.qty, value, false);
+                acquire(h, e.day, e.qty, value, false, unpriced);
                 years[year].income += value;
                 note("INCOME:" + y4, e.id);
                 break;
@@ -492,18 +518,13 @@ struct Computation {
                     break;
                 }
                 double value = 0;
+                Unpriced unpriced;
                 if (!e.valueCur.empty()) {
-                    value = eur(e.value, e.valueCur, day);
+                    value = eur(e.value, e.valueCur, day, &unpriced);
                 } else {
-                    auto it = price.find("PX;" + e.coin + ";" + day);
-                    if (it == price.end()) {
-                        missing.insert(e.coin + ";" + day);
-                        note("NOPRICE", e.id);
-                    } else {
-                        value = e.qty * it->second;
-                    }
+                    value = marketValue(e, day, unpriced);
                 }
-                acquire(h, e.day, e.qty, value, false);
+                acquire(h, e.day, e.qty, value, false, unpriced);
                 if (mark != nullptr) {
                     // A payment: income at the arrival value, which is its basis.
                     paidIn[year] += value;
@@ -543,17 +564,12 @@ struct Computation {
                     g.realizes = false;
                     const Consumed c = take(e.coin, e.wallet, e.qty, std::numeric_limits<long>::max(), neuFirstSale);
                     carried += c.neuBasis;
+                    Unpriced unpriced = c.unpriced;
                     if (c.altQty > 0) {
                         // Alt swapped: a (tax-free) sale at the market value,
                         // which is the in coin's cost (EStR Rz 6103k).
                         double value = 0;
-                        auto it = price.find("PX;" + e.coin + ";" + day);
-                        if (it == price.end()) {
-                            missing.insert(e.coin + ";" + day);
-                            note("NOPRICE", e.id);
-                        } else {
-                            value = e.qty * it->second;
-                        }
+                        value = marketValue(e, day, unpriced);
                         Consumed alt;
                         alt.altQty = c.altQty;
                         alt.altCost = c.altCost;
@@ -564,6 +580,7 @@ struct Computation {
                         realize(e, day, value, alt, y);
                         carried += value * c.altQty / e.qty;
                     }
+                    g.unpriced.insert(unpriced.begin(), unpriced.end());
                     if (c.uncovered > 0) {
                         uncovered[e.coin] += c.uncovered;
                         note("UNCOVERED:" + e.coin, e.id);
@@ -572,14 +589,9 @@ struct Computation {
                 }
                 // Old regime: a swap is a sale at the out coin's market value.
                 g.realizes = true;
+                Unpriced unpriced;
                 double value = 0;
-                auto it = price.find("PX;" + e.coin + ";" + day);
-                if (it == price.end()) {
-                    missing.insert(e.coin + ";" + day);
-                    note("NOPRICE", e.id);
-                } else {
-                    value = e.qty * it->second;
-                }
+                value = marketValue(e, day, unpriced);
                 Consumed c = take(e.coin, e.wallet, e.qty, DateUtil::sameDayYearBefore(e.day), false);
                 Year &y = years[year];
                 ++y.disposals;
@@ -589,6 +601,7 @@ struct Computation {
                     const double neuShare = value * (c.neuQty + c.uncovered) / e.qty;
                     carried += c.neuBasis + (value - neuShare);
                     if (c.neuQty + c.uncovered > 0) ++y.optionSales;
+                    g.unpriced.insert(c.unpriced.begin(), c.unpriced.end());
                     Consumed alt = c;
                     alt.neuQty = alt.uncovered = alt.neuBasis = 0;
                     realize(e, day, value, alt, y);
@@ -596,6 +609,7 @@ struct Computation {
                     carried += value;
                     realize(e, day, value, c, y);
                 }
+                g.unpriced.insert(unpriced.begin(), unpriced.end());
                 if (c.uncovered > 0) {
                     uncovered[e.coin] += c.uncovered;
                     note("UNCOVERED:" + e.coin, e.id);
@@ -606,7 +620,7 @@ struct Computation {
                 // An unpaired credit (no out leg before it) carries nothing.
                 const SwapGroup &g = swaps[swapKey(e)];
                 const double cost = g.outSeen && g.ins > 0 ? g.carried / g.ins : 0;
-                acquire(h, e.day, e.qty, cost, !(g.realizes && g.outSeen));
+                acquire(h, e.day, e.qty, cost, !(g.realizes && g.outSeen), g.unpriced);
                 break;
             }
             case Kind::Sell: {
@@ -697,10 +711,11 @@ struct Computation {
         for (const auto &[coin, qty]: uncovered) out.push_back("TW;UNCOVERED;" + coin + ";" + num(qty));
         for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);
         // The figures of these years count a missing price as 0 €.
-        std::map<std::string, int> incomplete;
-        for (const auto &m: missing) ++incomplete[m.substr(m.rfind(';') + 1, 4)];   // coin;YYYY-MM-DD
-        for (const auto &[year, count]: incomplete)
-            out.push_back("TW;INCOMPLETE;" + year + ";" + std::to_string(count));
+        // ... in the year of the row and in the years that sold at a basis without it.
+        std::map<int, Unpriced> incomplete = inflated;
+        for (const auto &m: missing) incomplete[std::stoi(m.substr(m.rfind(';') + 1, 4))].insert(m);   // coin;YYYY-MM-DD
+        for (const auto &[year, prices]: incomplete)
+            out.push_back("TW;INCOMPLETE;" + std::to_string(year) + ";" + std::to_string(prices.size()));
         for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));
         for (const auto &[year, count]: unpairedIn)
             out.push_back("TW;UNPAIREDIN;" + std::to_string(year) + ";" + std::to_string(count));

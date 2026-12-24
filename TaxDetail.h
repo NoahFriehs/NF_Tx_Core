@@ -7,6 +7,7 @@
 #include <ctime>
 #include <deque>
 #include <limits>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -91,17 +92,22 @@ struct Event {
     std::string named;
 };
 
+//! The missing prices ("coin;day") a cost counts as 0 EUR.
+using Unpriced = std::set<std::string>;
+
 struct Lot {
     long day;
     double qty;
     bool alt;
     double altCost;   // the Alt lot's acquisition cost (carried by a swap)
+    Unpriced unpriced = {};
 };
 
 struct Holding {
-    std::deque<Lot> lots;   // acquisition order = date order
+    std::deque<Lot> lots;   // by acquisition day; on one day in the order they came
     double neuQty = 0;
     double neuCost = 0;     // the moving-average pool of the Neu lots
+    Unpriced neuUnpriced;
 };
 
 struct Consumed {
@@ -109,6 +115,8 @@ struct Consumed {
     //! Alt lots bought on or after the consume's [specFrom]: held at most a year.
     double specAltQty = 0, specAltCost = 0;
     long oldestAltDay = 0;
+    //! Of the Neu and speculation parts: their gain is too high by these.
+    Unpriced unpriced;
 };
 
 //! Takes [qty] FIFO - with [neuFirst] the Neu lots before any Alt lot (the
@@ -123,7 +131,7 @@ void merge(Consumed &a, const Consumed &b);
 //! cost; returns the quantity [from] did not hold.
 double moveLots(Holding &from, Holding &to, double qty);
 
-void acquire(Holding &h, long day, double qty, double cost, bool forceNeu);
+void acquire(Holding &h, long day, double qty, double cost, bool forceNeu, const Unpriced &unpriced = {});
 
 //! Every tax event of [rows], chronological, own-wallet moves paired.
 std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows);

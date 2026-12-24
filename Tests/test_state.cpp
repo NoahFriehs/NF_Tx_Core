@@ -1376,6 +1376,92 @@ void testTaxAustrianRules() {
         CHECK(hasLine(out, "TC;2024;2500;100;712.5;0"));
     }
 
+    SECTION("tax: a buy and its sale in one minute run by their seconds, whatever the file order");
+    {
+        // Newest first: the sale's row stands above the buy's.
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.06.2023 10:00:40", "Kraken", "Trade", "ETH", "1", "EUR", "3010"),
+                bpLine("01.06.2023 10:00:05", "Kraken", "Trade", "EUR", "3000", "ETH", "1"),
+        }, Mode::BlockPit);
+        CHECK(hasLine(Tax::compute(tm->getTransactions(), ""), "TD;2023-06-01;ETH;1;3010;3000;10;NEU"));
+
+        // A swapped-in coin sold in the same minute keeps the carried basis.
+        auto swapped = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.05.2023 10:00:00", "Kraken", "Trade", "EUR", "900", "USDT", "1000"),
+                bpLine("01.06.2023 10:00:10", "Kraken", "Trade", "USDT", "1000", "SOL", "50"),
+                bpLine("01.06.2023 10:00:50", "Kraken", "Trade", "SOL", "50", "EUR", "950"),
+        }, Mode::BlockPit);
+        CHECK(hasLine(Tax::compute(swapped->getTransactions(), ""), "TD;2023-06-01;SOL;50;950;900;50;NEU"));
+
+        // Two rows of one swap: the credit may carry the earlier second.
+        auto legs = tmFromLines({
+                CDC_HEADER,
+                "2023-05-01 10:00:00,Buy,DOGE,100,,,EUR,40,44,crypto_purchase,",
+                "2023-06-01 10:00:01,Convert,DOGE,-100,,,EUR,50,55,dust_conversion_debited,",
+                "2023-06-01 10:00:00,Convert,CRO,500,,,EUR,50,55,dust_conversion_credited,",
+                "2023-07-01 10:00:00,CRO -> EUR,CRO,-500,EUR,60,EUR,60,66,crypto_viban_exchange,",
+        }, Mode::CDC);
+        CHECK(hasLine(Tax::compute(legs->getTransactions(), ""), "TD;2023-07-01;CRO;500;60;40;20;NEU"));
+    }
+
+    SECTION("tax: the oldest coin goes first, also after a move between wallets or as a gift");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.06.2019 10:00:00", "Kraken", "Trade", "EUR", "8000", "BTC", "1"),
+                bpLine("01.06.2022 10:00:00", "Bitpanda", "Trade", "EUR", "30000", "BTC", "1"),
+                bpLine("01.02.2023 10:00:00", "Kraken", "Withdrawal", "BTC", "1", "", ""),
+                bpLine("01.02.2023 10:05:00", "Bitpanda", "Deposit", "", "", "BTC", "1"),
+                bpLine("01.06.2023 10:00:00", "Bitpanda", "Trade", "BTC", "1", "EUR", "40000"),
+        }, Mode::BlockPit);
+        CHECK(hasLine(Tax::compute(tm->getTransactions(), ""), "TD;2023-06-01;BTC;1;40000;8000;32000;ALT"));
+
+        auto gift = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.06.2022 10:00:00", "Kraken", "Trade", "EUR", "30000", "BTC", "1"),
+                bpLine("01.02.2023 10:00:00", "Kraken", "Deposit", "", "", "BTC", "1"),
+                bpLine("01.06.2023 10:00:00", "Kraken", "Trade", "BTC", "1", "EUR", "40000"),
+        }, Mode::BlockPit);
+        const std::vector<Tax::Received> marks{{"BTC", "2023-02-01 10:00", 1.0, true, 300.0, "2020-06-01"}};
+        CHECK(hasLine(Tax::compute(gift->getTransactions(), "", {}, {}, marks),
+                      "TD;2023-06-01;BTC;1;40000;300;39700;ALT"));
+    }
+
+    SECTION("tax: a missing price marks every year whose gain it changes");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.02.2023 10:00:00", "Kraken", "Deposit", "", "", "ETH", "1"),
+                bpLine("01.03.2023 10:00:00", "Kraken", "Trade", "ETH", "1", "SOL", "50"),
+                bpLine("01.06.2024 10:00:00", "Kraken", "Trade", "SOL", "50", "EUR", "3000"),
+                bpLine("01.02.2025 10:00:00", "Kraken", "Trade", "EUR", "100", "ADA", "100"),
+                bpLine("01.06.2025 10:00:00", "Kraken", "Trade", "ADA", "100", "EUR", "120"),
+        }, Mode::BlockPit);
+        const auto out = Tax::compute(tm->getTransactions(), "");
+        CHECK(hasLine(out, "TW;INCOMPLETE;2023;1"));
+        CHECK(hasLine(out, "TW;INCOMPLETE;2024;1"));   // sold at a basis of 0
+        CHECK(std::none_of(out.begin(), out.end(),
+                           [](const std::string &l) { return l.rfind("TW;INCOMPLETE;2025", 0) == 0; }));
+        const auto priced = Tax::compute(tm->getTransactions(), "PX;ETH;2023-02-01;1500");
+        CHECK(std::none_of(priced.begin(), priced.end(),
+                           [](const std::string &l) { return l.rfind("TW;INCOMPLETE", 0) == 0; }));
+    }
+
+    SECTION("tax: a mark finds its row although the app only knows 6 decimals of the amount");
+    {
+        auto tm = tmFromLines({
+                blockPitHeader(),
+                bpLine("01.02.2024 10:00:00", "Kraken", "Deposit", "", "", "BTC", "0.12345678"),
+        }, Mode::BlockPit);
+        const std::vector<Tax::Received> marks{{"BTC", "2024-02-01 10:00", 0.123457, false, -1, ""}};
+        CHECK(hasLine(Tax::compute(tm->getTransactions(), "PX;BTC;2024-02-01;10000", {}, {}, marks), "TOI;2024;1234.5678"));
+        const std::vector<Tax::Received> other{{"BTC", "2024-02-01 10:00", 0.123459, false, -1, ""}};
+        const auto none = Tax::compute(tm->getTransactions(), "PX;BTC;2024-02-01;10000", {}, {}, other);
+        CHECK(std::none_of(none.begin(), none.end(), [](const std::string &l) { return l.rfind("TOI;", 0) == 0; }));
+    }
+
     SECTION("tax: the moving average is kept per wallet; a move carries the lots (BlockPit)");
     {
         auto tm = tmFromLines({
