@@ -84,8 +84,10 @@ void markClosed(std::vector<DayLine> &days) {
     while (days.size() > 1 && days.back().closed && days[days.size() - 2].closed) days.pop_back();
 }
 
+//! [priceReturn]: the series is one asset, its TWR the asset's own price
+//! change, whatever was paid in.
 std::string metricLines(const std::vector<DayLine> &days, const std::string &twrName,
-                        const std::string &mwrName);
+                        const std::string &mwrName, bool priceReturn = false);
 
 } // namespace
 
@@ -158,7 +160,7 @@ std::string ReturnMetrics::compute(const std::string &series) {
             units += (i == 0 ? days[i].value : days[i].flow) / price;
             pme.push_back({days[i].day, units * price, days[i].flow, price});
         }
-        result += "\n" + metricLines(pme, "BTWR", "BMWR");
+        result += "\n" + metricLines(pme, "BTWR", "BMWR", true);
     }
     return result;
 }
@@ -166,12 +168,16 @@ std::string ReturnMetrics::compute(const std::string &series) {
 namespace {
 
 std::string metricLines(const std::vector<DayLine> &days, const std::string &twrName,
-                        const std::string &mwrName) {
+                        const std::string &mwrName, bool priceReturn) {
     const long long spanDays = days.back().day - days.front().day;
     const size_t n = days.size();
 
     // ---- TWR ---------------------------------------------------------
-    // R_t = (V_t - V_{t-1} - CF_t) / V_{t-1}; a period that starts at
+    // R_t = (V_t - V_{t-1} - CF_t) / (V_{t-1} + max(CF_t, 0)): the gain over
+    // the money that worked in the period, what was there plus what was paid
+    // in. Over V_{t-1} alone, a large payment into a small pot turned a small
+    // loss into a huge one. The chart's title computes the same. A period
+    // that starts at
     // V_{t-1} <= 0 has no meaningful denominator and is skipped - the
     // count is reported in the line, never hidden. TWR = prod(1 + R_t)
     // - 1, annualized with the 365-geometric over the real span.
@@ -185,7 +191,8 @@ std::string metricLines(const std::vector<DayLine> &days, const std::string &twr
             continue;
         }
         periods++;
-        product *= (days[i].value - days[i].flow) / days[i - 1].value; // 1 + R_t
+        const double paidIn = priceReturn ? 0.0 : std::max(days[i].flow, 0.0);
+        product *= (days[i].value - days[i].flow + paidIn) / (days[i - 1].value + paidIn); // 1 + R_t
     }
     // The valuation guard: a negative portfolio value (negative balances
     // from a partial export) or a window mostly without a valuation backs

@@ -248,6 +248,17 @@ void testReturnMetrics() {
                   "R;2023-03-02;215;-15\n"
                   "R;2023-04-01;224.0601;0")) == "TWR;0.1985;1.0838;3;0\nMWR;0.2000;1.0947;90"));
 
+    // A large payment into a small pot: the day's gain is over the money
+    // that worked in it (100 there + 900 paid in), so a loss of 50 is -5 %,
+    // not -50 %. The benchmark's own TWR stays its price return (10 -> 9).
+    const std::string paidIn = computeReturns(
+            "R;2023-01-01;100;0;10\n"
+            "R;2023-01-02;950;900;9\n"
+            "R;2023-04-11;950;0;9");
+    CHECK(paidIn.rfind("TWR;-0.0500;", 0) == 0);
+    CHECK(paidIn.find("\nBTWR;-0.1000;") != std::string::npos);
+    CHECK(paidIn.find("\nPNL;-50.00") != std::string::npos);
+
     // Zero-CF drift: the all-zero flow stream -> the MWR line carries the
     // marker (the IRR carries nothing beyond the TWR), while the TWR
     // degrades to the price return: 54/50 - 1 = 0.08 exactly.
