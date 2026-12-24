@@ -35,6 +35,16 @@ namespace RowHash {
     inline bool isMapped(const std::string &hash) {
         return hash.rfind(kMapped, 0) == 0 || isMappedDomestic(hash);
     }
+
+    //! The row kind a mapped import wrote into the hash ("mp:<profile>:<KIND>[:<id>]"); "" = none.
+    inline std::string mappedKind(const std::string &hash) {
+        if (!isMapped(hash)) return {};
+        const size_t a = hash.find(':');
+        const size_t b = hash.find(':', a + 1);
+        if (b == std::string::npos) return {};
+        const size_t c = hash.find(':', b + 1);
+        return hash.substr(b + 1, c == std::string::npos ? std::string::npos : c - b - 1);
+    }
 }
 
 //! The source of a row without one, from the marks the rows already carry:

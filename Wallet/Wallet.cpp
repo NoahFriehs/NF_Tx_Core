@@ -167,11 +167,27 @@ bool Wallet::getIsOutWallet() const {
 
 void Wallet::updateTransaction(BaseTransaction &transaction) {
     int id = transaction.getTransactionId();
-    for (auto &tx: transactions) {
-        if (tx.getTransactionId() == id) {
-            tx = transaction;
-            return;
+    const bool parallel = ledger.size() == transactions.size();
+    for (size_t i = 0; i < transactions.size(); i++) {
+        BaseTransaction &tx = transactions[i];
+        if (tx.getTransactionId() != id) continue;
+        // The new EUR value moves the total the way the old one was booked
+        // (added, withdrawn, or not counted at all).
+        const long double before = tx.getNativeAmount();
+        const long double after = transaction.getNativeAmount();
+        long double sign = 0.0L;
+        if (parallel) {
+            if (ledger[i].spent == before) sign = 1.0L;
+            else if (ledger[i].spent == -before) sign = -1.0L;
+        } else if (isOutsideWallet) {
+            sign = -1.0L;
+        } else if (!tx.isExcludedFromTotals()) {
+            sign = 1.0L;
         }
+        moneySpent += sign * (after - before);
+        if (parallel) ledger[i].spent += sign * (after - before);
+        tx = transaction;
+        return;
     }
 }
 

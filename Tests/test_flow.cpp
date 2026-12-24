@@ -3,6 +3,7 @@
 #include "test_util.h"
 
 #include "../FlowAnalysis.h"
+#include <algorithm>
 #include "../MappedCsv.h"
 
 namespace {
@@ -908,6 +909,132 @@ static void testFlowForeignCurrency() {
     clearAll();
 }
 
+//! A broker or card row for a hand-built ledger.
+static BaseTransaction flowRow(int month, int day, const std::string &currency, double amount, double native,
+                               const std::string &hash, TransactionType ordinal, const std::string &type,
+                               const std::string &source) {
+    TransactionStruct s;
+    s.transactionHash = hash;
+    s.transactionDate.tm_year = 125;
+    s.transactionDate.tm_mon = month - 1;
+    s.transactionDate.tm_mday = day;
+    s.currencyType = currency;
+    s.amount = amount;
+    s.nativeAmount = native;
+    s.transactionType = ordinal;
+    s.transactionTypeString = type;
+    s.source = source;
+    BaseTransaction tx;
+    tx.fromTransactionStruct(s);
+    return tx;
+}
+
+//! The flows of the [bank] statement rows next to more [card] and [ledger] rows.
+static std::vector<std::string> flowsWith(std::vector<std::string> bank, const std::vector<BaseTransaction> &card,
+                                          const std::vector<BaseTransaction> &ledger) {
+    bank.insert(bank.begin(), kStmkHeader);
+    CHECK(initWithData(bank, Mode::Custom, "tests.log", 0));
+    auto cards = DataHolder::getInstance().getTransactionManager()->getCardTransactions();
+    cards.insert(cards.end(), card.begin(), card.end());
+    Flow::Input in;
+    in.card = &cards;
+    in.ledger = &ledger;
+    auto out = Flow::lines(in);
+    clearAll();
+    return out;
+}
+
+static void testFlowBatches() {
+    SECTION("flows: Curve batches of consecutive days are each their own day's payments");
+    const auto lines = flowsWith({bankRow("02.01.2025", "", "", "-30,00", "CRV*Curve", "C1"),
+                                  bankRow("03.01.2025", "", "", "-12,00", "CRV*Curve", "C2")},
+                                 {}, {});
+    CHECK(field(monthLine(lines, "2025-01"), 3) == "42");
+    std::vector<std::string> curve = {curveLines().front()};
+    const auto pay = [&](const char *day, const char *shop, const char *eur) {
+        curve.push_back(std::string(day) + " 12:00:00," + shop + "," + eur + ",EUR," + eur +
+                        ",EUR,Curve Blue,1111,Approved,Dining,");
+    };
+    pay("2025-01-01", "Cafe", "10.00");
+    pay("2025-01-01", "Bakery", "20.00");
+    pay("2025-01-02", "Kiosk", "5.00");
+    pay("2025-01-02", "Diner", "7.00");
+    CHECK(initWithData(std::vector<std::string>{kStmkHeader, bankRow("02.01.2025", "", "", "-30,00", "CRV*Curve", "C1"),
+                                                bankRow("03.01.2025", "", "", "-12,00", "CRV*Curve", "C2")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(curve, Mode::CurveCard, "tests.log", 0));
+    CHECK(field(monthLine(coreQuery("FLOWS"), "2025-01"), 3) == "42");
+    clearAll();
+    // A weekend settled in one debit still links.
+    CHECK(initWithData(std::vector<std::string>{kStmkHeader, bankRow("03.01.2025", "", "", "-42,00", "CRV*Curve", "C1")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(curve, Mode::CurveCard, "tests.log", 0));
+    CHECK(field(monthLine(coreQuery("FLOWS"), "2025-01"), 3) == "42");
+    clearAll();
+}
+
+static void testFlowTopUpTakesTheClosestDay() {
+    SECTION("flows: a card top-up is paid by the transfer of its day, not by an equal purchase before it");
+    const auto out = flowsWith({bankRow("01.03.2025", "Supermarkt", "", "-100,00", "Einkauf", "T1"),
+                                bankRow("04.03.2025", "Crypto.com", "", "-100,00", "Aufladung", "T2"),
+                                bankRow("20.03.2025", "Crypto.com", "", "-100,00", "Aufladung", "T3")},
+                               {flowRow(3, 20, "EUR", 100, 100, "", NONE, "EUR -> EUR", RowSourceTag::kCard), flowRow(3, 4, "EUR", 100, 100, "", NONE, "EUR -> EUR", RowSourceTag::kCard)}, {});
+    std::string shop, topUp;
+    for (const auto &l: withPrefix(out, "FK;")) {
+        if (l.find("2025-03-01") != std::string::npos) shop = l;
+        if (l.find("2025-03-04") != std::string::npos) topUp = l;
+    }
+    CHECK(topUp.find("TOPUP") != std::string::npos);
+    CHECK(shop.find("TOPUP") == std::string::npos);
+    const auto fk = withPrefix(out, "FK;");
+    CHECK(std::count_if(fk.begin(), fk.end(), [](const std::string &l) { return l.find("TOPUP") != std::string::npos; }) == 2);
+}
+
+static void testFlowDayOnlyBroker() {
+    SECTION("flows: a deposit and a buy on one day of a date-only broker file are no trade pair");
+    const auto mapped = [](int day, const char *kind, const std::string &cur, double amount, double native, TransactionType t) {
+        return flowRow(1, day, cur, amount, native, std::string("mp:brk:") + kind, t, "Broker", RowSourceTag::kMapped);
+    };
+    const std::vector<std::string> bank = {bankRow("02.01.2025", "Broker Zwei", "DE000000000000000033", "-1.000,00", "Einzahlung", "D1")};
+    const auto out = flowsWith(bank, {}, {mapped(2, "DEPOSIT", "EUR", 1000, 1000, crypto_deposit),
+                                          mapped(2, "BUY", "EUR", -800, 0, crypto_purchase),
+                                          mapped(2, "BUY", "IE00B4L5Y983", 8, 800, crypto_purchase)});
+    CHECK(field(monthLine(out, "2025-01"), 6) == "1000");
+    CHECK(field(monthLine(out, "2025-01"), 3) == "0");
+}
+
+static void testFlowCutMonths() {
+    SECTION("flows: a cut first month and a missing statement with a card payment stay out of the averages");
+    const auto bankOf = [](int firstMonth, int skip) {
+        std::vector<std::string> bank;
+        int ref = 0;
+        for (int i = 0; i < 13; ++i) {
+            const int month = i % 12 + 1, year = 2025 + i / 12;
+            if (i == skip) continue;
+            char day[16];
+            const auto at = [&](int d) { std::snprintf(day, sizeof day, "%02d.%02d.%d", d, month, year); return std::string(day); };
+            if (i != firstMonth) bank.push_back(bankRow(at(1), "Vermieter", "", "-1.000,00", "Miete", "R" + std::to_string(++ref)));
+            bank.push_back(bankRow(at(28), "Employer GmbH", "AT000000000000000011", "3.000,00", "Gehalt", "R" + std::to_string(++ref)));
+        }
+        bank.insert(bank.begin(), kStmkHeader);
+        return bank;
+    };
+    // January 2025 starts on the 28th; the last month is January 2026.
+    auto bank = bankOf(0, -1);
+    bank.resize(bank.size() - 2);   // ends with December: twelve months, the first one cut
+    CHECK(initWithData(bank, Mode::Custom, "tests.log", 0));
+    auto fr = withPrefix(coreQuery("FLOWS"), "FR;");
+    CHECK(fr.empty() || (field(fr.front(), 1) == "1000" && field(fr.front(), 2) == "2000"));
+    clearAll();
+    CHECK(initWithData(bankOf(-1, 4), Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData({curveLines().front(),
+                          "2025-05-11 12:00:00,Bistro,10.00,EUR,10.00,EUR,Curve Blue,1111,Approved,Dining,"},
+                         Mode::CurveCard, "tests.log", 0));
+    fr = withPrefix(coreQuery("FLOWS"), "FR;");
+    CHECK(fr.size() == 1 && field(fr.front(), 1) == "1000" && field(fr.front(), 2) == "2000" && field(fr.front(), 3) == "11");
+    clearAll();
+}
+
 void testFlows() {
     testFlowSpendInSpending();
     testFlowClassification();
@@ -922,4 +1049,8 @@ void testFlows() {
     testFlowSankey();
     testFlowRaiseAlert();
     testFlowGapAndAnchor();
+    testFlowBatches();
+    testFlowTopUpTakesTheClosestDay();
+    testFlowDayOnlyBroker();
+    testFlowCutMonths();
 }

@@ -333,6 +333,34 @@ void testReturnMetrics() {
     CHECK((rates(computeReturns("R;2023-01-01;100;0")) ==
             "TWR;INSUFFICIENT;0;0\nMWR;INSUFFICIENT;0"));
 
+    SECTION("portfolio-return metric: a late deposit with an ordinary gain still has an IRR");
+    // 25 flat for 1800 days, then 5000 in, +40 % by day 2000. At 66.93 % a year
+    // the 25 grow to 415 over 2000 days and the 5000 to 6621: 7035.
+    {
+        const std::string late = computeReturns("R;2018-01-01;25;0\nR;2022-12-06;5025;5000\nR;2023-06-24;7035;0");
+        const auto lines = TextUtil::splitRaw(late, '\n');
+        CHECK(lines.size() > 1 && lines[1].rfind("MWR;INSUFFICIENT", 0) != 0);
+        const auto mwr = TextUtil::splitRaw(lines[1], ';');
+        CHECK(mwr.size() == 4);
+        if (mwr.size() == 4) CHECK_NEAR(std::stod(mwr[2]), 0.6693, 0.0005);
+    }
+
+    SECTION("portfolio-return metric: the days after everything was sold are no missing prices");
+    {
+        std::string sold = "R;2023-01-01;100;100\nR;2023-07-01;150;0\nR;2023-10-28;0;-150";
+        const std::string atSale = rates(computeReturns(sold));
+        CHECK(atSale.rfind("TWR;0.5000;", 0) == 0);
+        for (int d = 1; d <= 28; ++d) {
+            char day[40];
+            std::snprintf(day, sizeof day, "\nR;2024-02-%02d;0;0", d);
+            sold += day;
+        }
+        CHECK(rates(computeReturns(sold)) == atSale);
+        // Bought again: the empty days in between are no gap either.
+        const std::string again = rates(computeReturns(sold + "\nR;2024-03-01;200;200\nR;2024-05-01;220;0"));
+        CHECK(again.rfind("TWR;0.6500;", 0) == 0);
+    }
+
     SECTION("portfolio-return metric: the window's profit in EUR (PNL)");
     // Two-deposit drift: 176 - 100 - 50 = 26 EUR earned.
     CHECK(computeReturns("R;2023-01-01;100;0\nR;2023-02-10;110;0\nR;2023-02-20;160;50\nR;2023-04-11;176;0")
@@ -486,6 +514,12 @@ void testSpending() {
     CHECK(Spending::merchantKey("yfood labs gmbh") == "yfood");
     CHECK(Spending::merchantKey("YFOOD.EU") == "yfood");
     CHECK(Spending::merchantKey("www.Zalando.de") == "zalando");
+    // Upper-case umlauts are the same merchant and match the keywords.
+    CHECK(Spending::merchantKey("M\u00DCLLER") == Spending::merchantKey("M\u00FCller"));
+    CHECK(Spending::categorize("\u00D6BB", "") == Spending::categorize("\u00F6bb", ""));
+    CHECK(Spending::categorize("\u00D6BB Ticketshop", "") == SpendCategory::Transport);
+    CHECK(Spending::merchantKey("CAF\u00C9 CENTRAL") == "caf\u00E9 central");
+    CHECK(Spending::merchantKey("3 \u00D7 4") == "3 \u00D7 4");
     CHECK(Spending::merchantKey("Example Foods GmbH & Co KG") == "example foods");
     CHECK(Spending::merchantKey("Acme Online Shop") == "acme");
     CHECK(Spending::merchantKey("PAYPAL *NETFLIX.COM 1111111") == "paypal netflix");

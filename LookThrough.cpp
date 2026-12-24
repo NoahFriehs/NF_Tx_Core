@@ -106,8 +106,8 @@ std::vector<std::string> compute(const std::string &dimension, const std::map<st
             w = weightsIn(fetched, currency, dimension);
             source = "FETCHED";
         }
-        if (w.empty() && !IdUtil::isFundIsin(currency) && !fetched.count(currency) && !manual.count(currency)) {
-            // A single stock: itself, in its ISIN's country.
+        if (w.empty() && !IdUtil::isFundIsin(currency) && !fetched.count(currency)) {
+            // A single stock: itself, in its ISIN's country (also when only its sector was entered).
             const std::string country = currency.substr(0, 2);
             if (dimension == "COUNTRY") w[country] = 100;
             else if (dimension == "REGION") w[regionOf(country)] = 100;

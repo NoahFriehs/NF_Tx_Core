@@ -272,13 +272,26 @@ const char *const kTrailingWords[] = {
         // sales-channel descriptors
         "labs", "online", "shop", "store"};
 
+//! TextUtil::lower plus the Latin-1 capitals ("Ö", "É"; UTF-8 C3 80..9E
+//! without the multiplication sign): card texts come in capitals.
+std::string lowerMerchant(const std::string &text) {
+    std::string out = TextUtil::lower(text);
+    for (size_t i = 0; i + 1 < out.size(); ++i) {
+        if (static_cast<unsigned char>(out[i]) != 0xC3) continue;
+        const auto c = static_cast<unsigned char>(out[i + 1]);
+        if (c >= 0x80 && c <= 0x9E && c != 0x97) out[i + 1] = static_cast<char>(c + 0x20);
+        ++i;
+    }
+    return out;
+}
+
 //! The key before the vendor normalization: lower case, one space between
 //! words, the card prefixes and the per-payment references removed. The
 //! keyword table matches against this form.
 std::string baseKey(const std::string &merchant) {
     std::string out;
     bool space = false;
-    for (char c: TextUtil::lower(merchant)) {
+    for (char c: lowerMerchant(merchant)) {
         if (std::isspace(static_cast<unsigned char>(c))) {
             space = !out.empty();
             continue;

@@ -139,9 +139,10 @@ struct Expenses {
     int months = 0;
 };
 
-//! The override, else the latest 12 months of spending (at least
-//! kMinExpenseMonths; below that NONE with the month count).
-Expenses expensesOf(const FireSettings &settings, const std::vector<SpendRow> &rows, const ToToday &toToday) {
+//! The override, else the latest 12 complete months of spending (at least
+//! kMinExpenseMonths; below that NONE with the month count). The month of
+//! [todayIdx] still runs: counted as a full one it lowers the figure.
+Expenses expensesOf(const FireSettings &settings, const std::vector<SpendRow> &rows, const ToToday &toToday, int todayIdx) {
     Expenses e;
     if (settings.expensesMonthly >= 0.0) {
         e.year = settings.expensesMonthly * 12.0;
@@ -155,6 +156,8 @@ Expenses expensesOf(const FireSettings &settings, const std::vector<SpendRow> &r
         if (i == 0 || idx < first) first = idx;
         if (i == 0 || idx > last) last = idx;
     }
+    last = std::min(last, todayIdx - 1);
+    if (last < first) return e;
     const int from = std::max(first, last - 11);
     double sum = 0.0;
     for (const auto &r: rows) {
@@ -169,13 +172,18 @@ Expenses expensesOf(const FireSettings &settings, const std::vector<SpendRow> &r
     return e;
 }
 
-//! The monthly saving: the override, else the series' inflow of its last year.
+constexpr long long kMinSavingDays = 30;
+
+//! The monthly saving: the override, else the series' inflow of its last
+//! year (at least kMinSavingDays of it).
 std::pair<double, std::string> savingsOf(const FireSettings &settings, const std::vector<SeriesPoint> &points,
                                          const ToToday &toToday) {
     if (settings.savingsMonthly >= 0.0) return {settings.savingsMonthly, "MANUAL"};
     if (points.empty()) return {0.0, "NONE"};
     const long long lastDay = points.back().day;
     const long long fromDay = std::max(points.front().day, lastDay - 364);
+    // One purchase days ago is no monthly saving: scaled up it would be many times what was paid.
+    if (lastDay - fromDay + 1 < kMinSavingDays) return {0.0, "NONE"};
     double inflow = 0.0;
     for (const auto &p: points) {
         if (p.day >= fromDay) inflow += toToday(p.flow, monthIdxOfDay(p.day));
@@ -222,6 +230,13 @@ void coastLine(const Plan &p, std::vector<std::string> &out) {
                   SheetSerde::formatCents(coast) + ";" + (p.investableEur >= coast ? "1" : "0") + ";" + needed);
 }
 
+//! The pot after one month. Drawn down (a negative saving) it ends at 0: no
+//! new debt grows at the market's return. A debt it started with stays one.
+double potAfter(double pot, double growth, double saving) {
+    const double next = pot * growth + saving;
+    return pot >= 0.0 && next < 0.0 ? 0.0 : next;
+}
+
 //! The yearly projection ("PJ"): the deterministic value and the Monte
 //! Carlo's 10/50/90 percentiles plus the share that reached the number.
 void projectionLines(const Plan &p, double muMonth, double sigmaMonth, std::vector<std::string> &out) {
@@ -234,7 +249,7 @@ void projectionLines(const Plan &p, double muMonth, double sigmaMonth, std::vect
         bool reached = p.fireNumber > 0.0 && v >= p.fireNumber;
         for (int y = 0; y < horizon; ++y) {
             for (int m = 0; m < 12; ++m) {
-                v = v * std::exp(muMonth + sigmaMonth * rng.normal()) + p.saving[y * 12 + m];
+                v = potAfter(v, std::exp(muMonth + sigmaMonth * rng.normal()), p.saving[y * 12 + m]);
                 if (p.fireNumber > 0.0 && v >= p.fireNumber) reached = true;
             }
             atYear[y][path] = v;
@@ -243,7 +258,7 @@ void projectionLines(const Plan &p, double muMonth, double sigmaMonth, std::vect
     }
     double deterministic = p.investableEur;
     for (int y = 0; y < horizon; ++y) {
-        for (int m = 0; m < 12; ++m) deterministic = deterministic * p.monthlyGrowth + p.saving[y * 12 + m];
+        for (int m = 0; m < 12; ++m) deterministic = potAfter(deterministic, p.monthlyGrowth, p.saving[y * 12 + m]);
         auto &values = atYear[y];
         std::sort(values.begin(), values.end());
         out.push_back("PJ;" + std::to_string(y + 1) + ";" + SheetSerde::formatCents(deterministic) + ";" +
@@ -445,7 +460,7 @@ std::vector<std::string> compute(const FireSettings &settings, double investable
         measuredExpenses /= static_cast<double>(measured.monthly.size());
         measuredSavings /= static_cast<double>(measured.monthly.size());
     }
-    Expenses expenses = expensesOf(settings, rows, toToday);
+    Expenses expenses = expensesOf(settings, rows, toToday, todayIdx);
     if (measured.valid && settings.expensesMonthly < 0.0 && measuredExpenses > 0.0) {
         expenses.year = measuredExpenses * 12.0;
         expenses.source = "MEASURED";

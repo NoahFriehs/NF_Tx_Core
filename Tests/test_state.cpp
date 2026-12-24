@@ -2103,6 +2103,46 @@ void testFire() {
         CHECK(firstWithPrefix(out, "PJ;1;").substr(firstWithPrefix(out, "PJ;1;").size() - 2) == ";-");
     }
 
+    SECTION("fire: the running month is no month of the average, a few days are no monthly saving");
+    {
+        FireSettings s;
+        s.inflationPct = 0;
+        const int year = today.tm_year + 1900, month = today.tm_mon + 1;
+        std::vector<SpendRow> rows;
+        for (int back = 12; back >= 1; --back) {
+            const int idx = year * 12 + month - 1 - back;
+            rows.push_back(fireRow(idx / 12, idx % 12 + 1, 2000));
+        }
+        rows.push_back(fireRow(year, month, 60));
+        CHECK(firstWithPrefix(Fire::compute(s, 30000, rows, "", today), "FN;").rfind("FN;30000;24000;AUTO;12;600000;", 0) == 0);
+        const auto fn = SheetSerde::splitLine(firstWithPrefix(Fire::compute(s, 1000, {}, "R;2026-03-01;1000;1000", today), "FN;"));
+        CHECK(fn.size() == 11 && fn[7] == "-" && fn[8] == "NONE");
+    }
+
+    SECTION("fire: a pot that is drawn down ends at 0, not in a growing debt");
+    {
+        FireSettings s;
+        s.expensesMonthly = 3000;
+        Flow::Measured measured;
+        measured.valid = true;
+        measured.months = 12;
+        measured.expensesMonthly = 3000;
+        measured.savingsMonthly = -500;
+        bool negative = false;
+        for (const auto &line: Fire::compute(s, 20000, {}, "", today, measured)) {
+            if (line.rfind("PJ;", 0) != 0) continue;
+            const auto f = SheetSerde::splitLine(line);
+            for (int i = 2; i <= 5; ++i) negative = negative || std::stod(f[i]) < 0.0;
+        }
+        CHECK(!negative);
+        // A debt at the start is paid off by the saving, never waived.
+        s.returnPct = 0;
+        s.inflationPct = 0;
+        s.volatilityPct = 0;
+        s.savingsMonthly = 100;
+        CHECK(firstWithPrefix(Fire::compute(s, -2000, {}, "", today), "PJ;1;").rfind("PJ;1;-800;-800;-800;-800;", 0) == 0);
+    }
+
     SECTION("fire: the way there, Coast FIRE and the history");
     {
         FireSettings s;

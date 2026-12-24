@@ -267,6 +267,22 @@ void testWalletSemantics() {
     out.removeTransaction(t3);
     CHECK_NEAR(out.getBalance(), 0.0, 1e-9);
     CHECK_NEAR(out.getMoneySpent(), 0.0, 1e-9);
+
+    // A row whose EUR value changed (a rate that came later) moves the total and its ledger entry.
+    Wallet updated("BTC");
+    updated.addTransaction(t1);
+    updated.addTransaction(t2);
+    TransactionStruct rated = t2.getTransactionStruct();
+    rated.nativeAmount = 50;
+    BaseTransaction half;
+    half.fromTransactionStruct(rated);
+    updated.updateTransaction(half);
+    CHECK_NEAR(updated.getMoneySpent(), 150.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(updated.getLedger().at(1).spent), 50.0, 1e-9);
+    Wallet drawn("BTC");
+    drawn.withdraw(t2);
+    drawn.updateTransaction(half);
+    CHECK_NEAR(drawn.getMoneySpent(), -50.0, 1e-9);
 }
 
 void testIdCounters() {

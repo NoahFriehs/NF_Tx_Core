@@ -22,9 +22,12 @@ constexpr double kYearDays = 365.0;
 constexpr long long kMinSpanDays = 30;
 //! The MWR bisection bracket (window rate) and its iteration count:
 //! far tighter than the four-decimal display needs, and a bisection has
-//! no Newton-mode divergence.
+//! no Newton-mode divergence. The upper end grows tenfold up to kRateMax
+//! until the sign changes: a gain on a late deposit, carried back over
+//! years, is a huge WINDOW rate and an ordinary yearly one.
 constexpr double kRateLo = -0.999;
 constexpr double kRateHi = 10.0;
+constexpr double kRateMax = 1e12;
 constexpr int kRootIters = 120;
 //! More unvalued periods than this share of the window (V_{t-1} <= 0:
 //! missing prices or an incomplete export) and neither metric is backed.
@@ -60,7 +63,26 @@ struct DayLine {
     double flow;
     //! The benchmark's EUR close of the day; <= 0 = none given.
     double benchmark;
+    //! Everything was sold (on this day or before) and nothing bought since:
+    //! a value of 0 that is no missing price.
+    bool closed = false;
 };
+
+//! Below half a cent nothing is held.
+constexpr double kNothing = 0.005;
+
+//! Marks the closed days and drops those after the last sale: the figures
+//! are those of the time something was held.
+void markClosed(std::vector<DayLine> &days) {
+    bool closed = false;
+    for (DayLine &d: days) {
+        if (std::fabs(d.value) > kNothing) closed = false;
+        else if (d.flow < 0.0) closed = true;
+        else if (d.flow > 0.0) closed = false;
+        d.closed = closed;
+    }
+    while (days.size() > 1 && days.back().closed && days[days.size() - 2].closed) days.pop_back();
+}
 
 std::string metricLines(const std::vector<DayLine> &days, const std::string &twrName,
                         const std::string &mwrName);
@@ -106,6 +128,7 @@ std::string ReturnMetrics::compute(const std::string &series) {
         if (days.empty() || lines[i].day != days.back().day)
             days.push_back(lines[i]);
 
+    markClosed(days);
     std::string result = metricLines(days, "TWR", "MWR");
 
     // The window's profit in EUR: the end value minus the start value and
@@ -156,6 +179,7 @@ std::string metricLines(const std::vector<DayLine> &days, const std::string &twr
     size_t skipped = 0;
     double product = 1.0;
     for (size_t i = 1; i < n; i++) {
+        if (days[i - 1].closed) continue;
         if (days[i - 1].value <= 0.0) {
             skipped++;
             continue;
@@ -222,9 +246,10 @@ std::string metricLines(const std::vector<DayLine> &days, const std::string &twr
                         static_cast<double>(dEnd - days[i].day) / static_cast<double>(spanDays));
             return acc;
         };
-        bool bracketed = f(kRateLo) * f(kRateHi) <= 0.0;
         double lo = kRateLo;
         double hi = kRateHi;
+        while (f(lo) * f(hi) > 0.0 && hi < kRateMax) hi *= 10.0;
+        const bool bracketed = f(lo) * f(hi) <= 0.0;
         if (bracketed) {
             double fLo = f(lo);
             for (int it = 0; it < kRootIters; it++) {

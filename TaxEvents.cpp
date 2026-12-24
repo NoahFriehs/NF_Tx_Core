@@ -54,16 +54,6 @@ std::string brokerKindOf(const TransactionData &d, const std::string &typeString
     return typeString.substr(prefix.size());
 }
 
-//! The row kind a mapped import wrote into the hash ("mp:<profile>:<KIND>[:<id>]").
-std::string mappedKindOf(const std::string &hash) {
-    if (!RowHash::isMapped(hash)) return {};
-    const size_t a = hash.find(':');
-    const size_t b = hash.find(':', a + 1);
-    if (b == std::string::npos) return {};
-    const size_t c = hash.find(':', b + 1);
-    return hash.substr(b + 1, c == std::string::npos ? std::string::npos : c - b - 1);
-}
-
 //! The wallet or depot a row belongs to: its source, a BlockPit row's
 //! integration (its description), a mapped row's profile.
 std::string walletOf(const TransactionData &d) {
@@ -179,7 +169,7 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
         }
     }
     // A mapped file's cash income and tax rows (gross, the tax its own row).
-    const std::string mapped = isFiat(coin) && !IdUtil::isIsin(coin) ? mappedKindOf(d.transactionHash) : std::string();
+    const std::string mapped = isFiat(coin) && !IdUtil::isIsin(coin) ? RowHash::mappedKind(d.transactionHash) : std::string();
     if (mapped == "DIVIDEND" || mapped == "INTEREST") {
         return {make(mapped == "DIVIDEND" ? Kind::Dividend : Kind::Interest, "EUR", 0, amount, coin.empty() ? "EUR" : coin)};
     }

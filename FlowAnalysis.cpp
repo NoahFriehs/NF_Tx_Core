@@ -165,8 +165,14 @@ double median(std::vector<double> v) {
 //! trade's cash leg, and buys no cash leg of the same source paid for.
 std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
     std::set<std::string> tradeStamps, cashStamps;
+    // A mapped row names its kind. A file with days only gives every row of a
+    // day one stamp: there a deposit must not pass for a trade's cash leg.
+    const auto transfer = [](const BaseTransaction &tx) {
+        const std::string kind = RowHash::mappedKind(tx.getTransactionHash());
+        return kind == "DEPOSIT" || kind == "WITHDRAWAL";
+    };
     for (const auto &tx: ledger) {
-        if (tx.getSource() == RowSourceTag::kBank) continue;
+        if (tx.getSource() == RowSourceTag::kBank || transfer(tx)) continue;
         const std::string stamp = stampOf(tx.getTransactionData().transactionDate, sourceOf(tx, false));
         (BaseTransaction::isFiatCurrency(tx.getCurrencyType()) ? cashStamps : tradeStamps).insert(stamp);
     }
@@ -190,7 +196,7 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
                 blockPit && (d.transactionTypeOrdinal == crypto_transfer || d.transactionTypeOrdinal == crypto_deposit ||
                              d.transactionTypeOrdinal == crypto_withdrawal);
         if (d.currencyType == "EUR") {
-            if (tradeStamps.count(stamp) > 0) continue;   // a trade's cash leg
+            if (tradeStamps.count(stamp) > 0 && !transfer(tx)) continue;   // a trade's cash leg
             // Earnings put no money in (their "spent" is 0).
             if (blockPitTransfer) o.role = d.amount > 0 ? Role::Deposit : Role::Payout;
             // Bitpanda's own rows carry none either; only a deposit or a
@@ -427,6 +433,29 @@ void linkExact(Analysis &a) {
     }
 }
 
+//! A Curve debit for several payments: those of one day, else of the
+//! shortest run of days (the latest first) in the settlement window that
+//! add up to it.
+void linkBatch(Analysis &a, BankRow &r) {
+    for (long long days = 1; days <= kSettleDays + 1; ++days) {
+        for (long long last = r.day; last - days + 1 >= r.day - kSettleDays; --last) {
+            long long sum = 0;
+            std::vector<CardPay *> batch;
+            for (auto &p: a.cards) {
+                if (p.used || !p.curve || p.day > last || p.day <= last - days) continue;
+                sum += p.cents;
+                batch.push_back(&p);
+            }
+            if (batch.empty() || sum != -r.cents) continue;
+            for (auto *p: batch) p->used = true;
+            link(r, Kind::Spend, "BATCH");
+            r.card = batch.front();
+            r.otherCents = sum;
+            return;
+        }
+    }
+}
+
 //! The settlement guard: a bank outflow that pays a card payment, a day's
 //! Curve payments or a card top-up is the card's money - the card rows are
 //! the counted spend.
@@ -446,29 +475,32 @@ void linkCards(Analysis &a) {
             r.otherCents = p.cents;
             break;
         }
-        if (!r.how.empty() || !viaCurve) continue;
-        long long sum = 0;
-        std::vector<CardPay *> batch;
-        for (auto &p: a.cards) {
-            if (p.used || !p.curve || p.day > r.day || p.day < r.day - kSettleDays) continue;
-            sum += p.cents;
-            batch.push_back(&p);
-        }
-        if (batch.empty() || sum != -r.cents) continue;
-        for (auto *p: batch) p->used = true;
-        link(r, Kind::Spend, "BATCH");
-        r.card = batch.front();
-        r.otherCents = sum;
+        if (r.how.empty() && viaCurve) linkBatch(a, r);
     }
+    // The closest day first, like the transfers: an equal purchase days
+    // before must not take the top-up its own transfer paid.
+    struct Pair {
+        long long gap;
+        BankRow *bank;
+        CardPay *card;
+    };
+    std::vector<Pair> pairs;
     for (auto &r: a.bank) {
         if (!linkable(r) || r.cents >= 0) continue;
         for (auto &p: a.cards) {
-            if (p.used || !p.topUp || p.cents != -r.cents || std::llabs(p.day - r.day) > kSettleDays) continue;
+            const long long gap = std::llabs(p.day - r.day);
+            if (!p.used && p.topUp && p.cents == -r.cents && gap <= kSettleDays) pairs.push_back({gap, &r, &p});
+        }
+    }
+    std::stable_sort(pairs.begin(), pairs.end(), [](const Pair &x, const Pair &y) { return x.gap < y.gap; });
+    for (const Pair &pair: pairs) {
+        BankRow &r = *pair.bank;
+        CardPay &p = *pair.card;
+        if (!p.used && r.how.empty()) {
             p.used = true;
             link(r, Kind::Spend, "TOPUP");
             r.card = &p;
             r.otherCents = p.cents;
-            break;
         }
     }
     for (auto &r: a.bank)
@@ -684,22 +716,35 @@ bool steady(const std::vector<const BankRow *> &rows) {
     return std::all_of(gaps.begin(), gaps.end(), [g](double x) { return x <= 3 * g; });
 }
 
+//! Bank data that begins later in a month than this starts inside it.
+constexpr int kFirstDays = 5;
+
 Measured measuredOf(const Analysis &a) {
     Measured m;
     int first, last;
     const auto months = monthsOf(a, first, last);
     if (first < 0) return m;
-    // The last month counts when the data reaches (nearly) its end.
-    long long lastDay = 0;
-    for (const auto &r: a.bank) lastDay = std::max(lastDay, r.day);
+    // The last month counts when the data reaches (nearly) its end, the
+    // first when it begins with it: an export cut at a day misses that
+    // month's rent or salary.
+    long long firstDay = a.bank.front().day, lastDay = 0;
+    std::set<int> withRows;
+    for (const auto &r: a.bank) {
+        firstDay = std::min(firstDay, r.day);
+        lastDay = std::max(lastDay, r.day);
+        withRows.insert(monthIndexOfDay(r.day));
+    }
     int y, mo, d;
+    DateUtil::civilFromEpochDay(firstDay, y, mo, d);
+    if (d > kFirstDays) ++first;
     DateUtil::civilFromEpochDay(lastDay, y, mo, d);
     const int end = d >= DateUtil::daysInMonth(y, mo) - 3 ? last : last - 1;
     m.months = end - first + 1;
     if (m.months < 12) return m;
     long long expenses = 0, saved = 0;
     for (int i = end - 11; i <= end; ++i) {
-        const auto it = months.find(i);
+        // A card payment alone does not make it a bank month.
+        const auto it = withRows.count(i) > 0 ? months.find(i) : months.end();
         if (it == months.end()) continue;
         const Month &x = it->second;
         expenses += x.spend + x.fees + x.cash;

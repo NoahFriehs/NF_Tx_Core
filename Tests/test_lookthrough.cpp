@@ -121,10 +121,21 @@ static void testLookThroughRawFields() {
     CHECK_NEAR(fetched.at("IE00B4L5Y983").at("SECTOR").at("IT"), 80, 1e-9);
 }
 
+static void testLookThroughStockSplit() {
+    SECTION("look-through: a sector entered for one stock leaves its country, region and holding");
+    const std::map<std::string, double> values = {{"US0378331005", 200}};
+    const LookThrough::Compositions manual = {{"US0378331005", {{"SECTOR", {{"IT", 100}}}}}};
+    CHECK_NEAR(slice(LookThrough::compute("SECTOR", values, {}, manual), "IT"), 200, 1e-9);
+    CHECK_NEAR(slice(LookThrough::compute("COUNTRY", values, {}, manual), "US"), 200, 1e-9);
+    CHECK_NEAR(slice(LookThrough::compute("REGION", values, {}, manual), "NORTH_AMERICA"), 200, 1e-9);
+    CHECK_NEAR(slice(LookThrough::compute("HOLDING", values, {}, manual), "US0378331005"), 200, 1e-9);
+}
+
 void testLookThrough() {
     testLookThroughRawFields();
     testLookThroughSlices();
     testLookThroughScaling();
     testLookThroughUnpriced();
     testFundSplitSheet();
+    testLookThroughStockSplit();
 }

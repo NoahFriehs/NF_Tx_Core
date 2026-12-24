@@ -75,11 +75,11 @@ std::string lineOf(const FireSettings &s);
 //!   "FN;<investable>;<expensesYear|->;<AUTO|MEASURED|MANUAL|NONE>;<expenseMonths>;
 //!    <fireNumber|->;<progress|->;<savingsMonth|->;<AUTO|MEASURED|MANUAL|NONE>;
 //!    <months|->;<fireMonth YYYY-MM|->"
-//!       expenses AUTO = the net spend of the 12 months up to the latest month
-//!       with a row, annualized when fewer months have data (at least 3 -
+//!       expenses AUTO = the net spend of the 12 complete months up to the
+//!       latest one with a row (the running month is left out), annualized when fewer months have data (at least 3 -
 //!       below that NONE, <expenseMonths> still the span); no FIRE number
 //!       without positive expenses. savings AUTO = the series' inflow of its
-//!       last 365 days per month (scaled to a shorter span). months = until
+//!       last 365 days per month (scaled to a shorter span, NONE below 30 days). months = until
 //!       the FIRE number at the real return, "-" beyond 100 years. A flat
 //!       saving shrinks by the inflation every month here and in every
 //!       section below (CO's monthlyNeeded = its first month).
