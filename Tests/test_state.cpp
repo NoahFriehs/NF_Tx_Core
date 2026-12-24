@@ -544,6 +544,39 @@ void testOwnExportRestore() {
         CHECK(lockups == 1);
     }
 
+    SECTION("own export: a restored row paid with a fee in another coin survives save and load");
+    for (const char *fee: {"ZRX", "BNB"}) {   // the fee coin's wallet sorts after / before the row's
+        auto tm = buildTmFromBlockPitLines({
+                blockPitHeader(),
+                bpLine("01.01.2024 10:00:00", "Kraken", "Gift Received", "", "", fee, "1000"),
+                bpLine("02.01.2024 10:00:00", "Kraken", "Deposit", "", "", "ETH", "100", fee, "5"),
+                bpLine("03.01.2024 10:00:00", "Kraken", "Staking", "", "", "ETH", "2", fee, "0.01"),
+        });
+        BalanceSheet empty;
+        std::string section;
+        TransactionManager restored;
+        CHECK(restored.restoreOwnExport(
+                      fileLines(CsvExport::buildCsvFile(*tm, empty, SheetSerde::todayWallClock())), section) > 0);
+        const auto namesItsCoin = [](TransactionManager &m) {
+            size_t right = 0;
+            for (const auto &tx: m.getTransactions())
+                if (tx.getCurrencyType() == "ETH" && (tx.getAmount() == 100.0L || tx.getAmount() == 2.0L)) ++right;
+            return right;
+        };
+        CHECK(namesItsCoin(*tm) == 2);
+        CHECK(namesItsCoin(restored) == 2);
+        checkLedgersSurviveLoad(restored, (std::string("restoredfee") + fee).c_str());
+        const std::string dir = std::filesystem::temp_directory_path().string() + "/nf_restored_fee_" + fee + "/";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        CHECK(restored.saveData(dir));
+        TransactionManager loaded;
+        loaded.loadData(dir);
+        CHECK(loaded.getTransactions().size() == restored.getTransactions().size());
+        CHECK(namesItsCoin(loaded) == 2);
+        std::filesystem::remove_all(dir);
+    }
+
     SECTION("own export: detected from its header (v1, v2 and v3)");
     {
         CHECK(TransactionParser::detectMode({CsvExport::kHeaderLine}) == Mode::OwnExport);

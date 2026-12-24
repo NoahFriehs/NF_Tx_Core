@@ -121,6 +121,25 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
     std::map<int, Group> groups;
     std::vector<std::pair<size_t, int>> listedApart;   // "unbooked" rows: index in `transactions`, group
 
+    // Every copy of a row names the wallet of the row itself (the primary
+    // copy): that is how a load tells the row from its fee settled in
+    // another coin. The primary copy may come after the others in the file.
+    std::map<int, std::pair<std::string, std::string>> rowWallets;   // group -> wallet kind, name
+    if (v3) {
+        for (size_t i = 1; i < lines.size() && headerOf(lines[i]) != CsvExport::kBalanceSheetMarker; ++i) {
+            CsvExport::Row row;
+            if (!CsvExport::parseRow(headerOf(lines[i]), row, true) || !row.primary) continue;
+            if (row.walletKind == "unbooked" || row.walletKind == "unbooked-card") continue;
+            rowWallets.try_emplace(row.group, row.walletKind, row.wallet);
+        }
+    }
+    const auto walletOf = [this](const std::string &kind, const std::string &name) -> Wallet & {
+        const bool outside = kind == "outside";
+        Wallet &wallet = getOrCreateWallet(kind == "card" ? cardWallets : outside ? outWallets : wallets, name);
+        if (outside) wallet.setIsOutWallet(true);
+        return wallet;
+    };
+
     size_t restored = 0;
     size_t failed = 0;
     bool inSheet = false;
@@ -163,13 +182,11 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
             }
             BaseTransaction tx;
             tx.fromTransactionStruct(v3Struct(row, group.id, card));
+            if (const auto own = rowWallets.find(row.group); own != rowWallets.end())
+                tx.setFromWalletId(walletOf(own->second.first, own->second.second).getWalletId());
 
             if (row.walletKind != "unbooked" && row.walletKind != "unbooked-card") {
-                const bool outside = row.walletKind == "outside";
-                std::map<std::string, Wallet> &target = card ? cardWallets : outside ? outWallets : wallets;
-                Wallet &wallet = getOrCreateWallet(target, row.wallet);
-                if (outside) wallet.setIsOutWallet(true);
-                wallet.restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta});
+                walletOf(row.walletKind, row.wallet).restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta});
                 group.booked = true;
             } else if (!card && row.primary && !group.inBucket) {
                 listedApart.emplace_back(transactions.size(), row.group);
@@ -188,10 +205,7 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
         const std::string walletId = row.walletKind + ";" + row.wallet;
 
         const bool card = row.walletKind == "card";
-        const bool outside = row.walletKind == "outside";
-        std::map<std::string, Wallet> &target = card ? cardWallets : outside ? outWallets : wallets;
-        Wallet &wallet = getOrCreateWallet(target, row.wallet);
-        if (outside) wallet.setIsOutWallet(true);
+        Wallet &wallet = walletOf(row.walletKind, row.wallet);
 
         auto paired = unpaired.end();
         if (!card) {
