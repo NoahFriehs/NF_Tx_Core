@@ -6,6 +6,8 @@
 #include "FileLog.h"
 #include "ExportCsv.h"
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 
 namespace {
@@ -27,6 +29,16 @@ long long minuteOf(const std::tm &date) {
             60) + date.tm_min;
 }
 
+//! The amount column holds ten digits, the balance delta all of them: where
+//! the delta is the same amount, it gives the digits.
+long double exactAmount(const CsvExport::Row &row) {
+    char buf[40];
+    std::snprintf(buf, sizeof(buf), "%.10g", static_cast<double>(std::fabs(row.balanceDelta)));
+    const long double rounded = std::strtod(buf, nullptr);
+    if (row.balanceDelta == 0.0L || std::fabs(rounded - std::fabs(row.amount)) > 1e-12L * rounded) return row.amount;
+    return std::copysign(std::fabs(row.balanceDelta), row.amount);
+}
+
 //! A v3 row as exported whole: no inference from its delta.
 TransactionStruct v3Struct(const CsvExport::Row &row, int id, bool card) {
     TransactionStruct s;
@@ -35,7 +47,7 @@ TransactionStruct v3Struct(const CsvExport::Row &row, int id, bool card) {
     s.description = row.description;
     s.currencyType = row.currency;
     s.toCurrencyType = row.toCurrency;
-    s.amount = row.amount;
+    s.amount = exactAmount(row);
     s.toAmount = row.toAmount;
     s.nativeAmount = row.nativeAmount;
     s.amountBonus = row.amountBonus;
@@ -60,7 +72,7 @@ TransactionStruct v2Struct(const CsvExport::Row &row) {
     s.transactionDate = row.date;
     s.description = row.description;
     s.currencyType = row.currency;
-    s.amount = row.amount;
+    s.amount = exactAmount(row);
     s.transactionTypeString = row.txKind;
     s.transactionType = ttConverter(row.txKind);
     s.amountBonus = row.bonusDelta;
@@ -130,7 +142,7 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
             CsvExport::Row row;
             if (!CsvExport::parseRow(headerOf(lines[i]), row, true) || !row.primary) continue;
             if (row.walletKind == "unbooked" || row.walletKind == "unbooked-card") continue;
-            rowWallets.try_emplace(row.group, row.walletKind, row.wallet);
+            rowWallets.try_emplace(row.group, row.walletKind == "outside" ? "crypto" : row.walletKind, row.wallet);
         }
     }
     const auto walletOf = [this](const std::string &kind, const std::string &name) -> Wallet & {
@@ -138,6 +150,10 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
         Wallet &wallet = getOrCreateWallet(kind == "card" ? cardWallets : outside ? outWallets : wallets, name);
         if (outside) wallet.setIsOutWallet(true);
         return wallet;
+    };
+    // The outside copy of a transfer belongs to its coin's wallet, as after an import.
+    const auto ownerOf = [&walletOf](const CsvExport::Row &row) {
+        return row.walletKind == "outside" ? walletOf("crypto", row.wallet).getWalletId() : -1;
     };
 
     size_t restored = 0;
@@ -186,7 +202,7 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
                 tx.setFromWalletId(walletOf(own->second.first, own->second.second).getWalletId());
 
             if (row.walletKind != "unbooked" && row.walletKind != "unbooked-card") {
-                walletOf(row.walletKind, row.wallet).restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta});
+                walletOf(row.walletKind, row.wallet).restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta}, ownerOf(row));
                 group.booked = true;
             } else if (!card && row.primary && !group.inBucket) {
                 listedApart.emplace_back(transactions.size(), row.group);
@@ -224,7 +240,7 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
         }
         BaseTransaction tx;
         tx.fromTransactionStruct(s);
-        wallet.restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta});
+        wallet.restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta}, ownerOf(row));
 
         if (card) {
             cardTransactions.push_back(tx);

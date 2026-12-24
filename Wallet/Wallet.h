@@ -95,8 +95,9 @@ public:
     bool restoreLedger(std::vector<LedgerDelta> deltas);
 
     //! Appends a row restored from the app's own export together with the
-    //! delta it applied when it was first booked.
-    void restoreRow(BaseTransaction &transaction, const LedgerDelta &delta);
+    //! delta it applied when it was first booked. [ownerId] = the wallet the
+    //! row names when that is another one (an outside copy names its coin's).
+    void restoreRow(BaseTransaction &transaction, const LedgerDelta &delta, int ownerId = -1);
 
     //! Return WalletData
     std::unique_ptr<WalletData> getWalletData() const;

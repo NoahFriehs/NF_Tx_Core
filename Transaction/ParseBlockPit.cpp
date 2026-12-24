@@ -194,6 +194,8 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
             credit("Transfer In", STRING);   // degenerate Trade: a plain credit
         } else if (hasOutgoing) {
             debit("Transfer Out", STRING);   // degenerate Trade: a plain debit
+        } else {
+            throw std::invalid_argument("BlockPit trade without an asset on either side");
         }
     } else if (label == "Bounty" || label == "Cashback") {
         credit("bounty", crypto_bounty_credited);

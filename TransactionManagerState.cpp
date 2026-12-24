@@ -88,7 +88,7 @@ bool TransactionManager::saveData(const std::string &dirPath) {
     return true;
 }
 
-void TransactionManager::loadData(const std::string &dirPath) {
+bool TransactionManager::loadData(const std::string &dirPath) {
     std::lock_guard<std::mutex> lock(mutex);
     FileLog::i("TransactionManager", "Loading data from dir: " + dirPath);
     saveDir_ = dirPath;   // a loaded store becomes the auto-save target
@@ -119,9 +119,24 @@ void TransactionManager::loadData(const std::string &dirPath) {
                        std::to_string(stateVersion) + "/" + std::to_string(walletVersion) +
                        "/" + std::to_string(cardVersion) + "); treating the store as absent");
         }
-        setTransactionManagerState(TransactionManagerState());
-        FileLog::i("TransactionManager", "No usable save store; continuing with empty state");
-        return;
+        // The rows come back from the files; the sheet has no other source,
+        // so it survives whenever its own file reads.
+        TransactionManagerState kept;
+        if (stateVersion > 0) {
+            kept.balanceSheetText = state.balanceSheetText;
+            kept.txIdCounter = state.txIdCounter;
+            kept.walletIdCounter = state.walletIdCounter;
+        } else if (checkIfFileExists(dirPath + "state")) {
+            // The next save writes over it: keep what a later build may read.
+            std::error_code ec;
+            std::filesystem::copy_file(dirPath + "state", dirPath + "state.damaged",
+                                       std::filesystem::copy_options::overwrite_existing, ec);
+            FileLog::e("TransactionManager", ec ? "The unreadable state file could not be set aside: " + ec.message()
+                                                : std::string("The unreadable state file is kept as state.damaged"));
+        }
+        setTransactionManagerState(kept);
+        FileLog::i("TransactionManager", "No usable save store; continuing without its rows");
+        return false;
     }
 
     upgradedLegacy_ = stateVersion < BinaryUtil::kVersionCurrent ||
@@ -225,6 +240,7 @@ void TransactionManager::loadData(const std::string &dirPath) {
     rebuildLedgers();
 
     FileLog::i("TransactionManager", "Finished loading data");
+    return true;
 }
 
 TransactionManagerState TransactionManager::getTransactionManagerState() {
@@ -269,9 +285,8 @@ void TransactionManager::setTransactionManagerState(const TransactionManagerStat
 bool TransactionManager::checkSavedData(const std::string &dirPath) {
     std::lock_guard<std::mutex> lock(mutex);
     // Must use the same dirPath prefix that saveData/loadData write to.
-    return checkIfFileExists(dirPath + "wallets") &&
-           checkIfFileExists(dirPath + "cardWallets") &&
-           checkIfFileExists(dirPath + "state");
+    // The state file alone is worth a load: it holds the user's own entries.
+    return checkIfFileExists(dirPath + "state");
 }
 
 bool TransactionManager::checkIfFileExists(const std::string &file) {

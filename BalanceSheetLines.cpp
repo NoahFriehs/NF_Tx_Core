@@ -80,6 +80,18 @@ bool validLabel(const std::string &label) {
                         [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; });
 }
 
+//! A note may be pasted with line breaks; the stored line cannot hold them.
+std::string noteOf(const std::string &field) {
+    if (field == "-") return "";
+    std::string out;
+    for (const char c: field) {
+        const bool control = static_cast<unsigned char>(c) < 0x20 || c == 0x7f;
+        if (!control) out += c;
+        else if (!out.empty() && out.back() != ' ') out += ' ';
+    }
+    return out;
+}
+
 //! A market ticker: 1..16 chars of [A-Z0-9.^=-] (Yahoo's vocabulary:
 //! "VWCE.DE", "^GSPC", "EURUSD=X", "BRK-B").
 bool validTicker(const std::string &symbol) {
@@ -110,7 +122,7 @@ bool BalanceSheet::parseAssetLine(const std::string &line, std::string &outId,
     if (!SheetSerde::parseDecimal(f[4], value) || value < 0.0) return false;
     int y, m, d, h, mi, s;
     if (!SheetSerde::parseTimestamp(f[5], y, m, d, h, mi, s)) return false;
-    const std::string note = f[6] == "-" ? std::string() : f[6];
+    const std::string note = noteOf(f[6]);
     if (note.size() > kMaxLabelLength) return false;
 
     out = Asset();
@@ -181,7 +193,7 @@ bool BalanceSheet::parseManualLine(const std::string &line, std::string &outId,
     if (!SheetSerde::parseDecimal(f[5], amount) || amount < 0.0) return false;
     if (!SheetSerde::parseDecimal(f[6], eur) || eur < 0.0) return false;
     if (spend ? eur <= 0.0 : amount <= 0.0) return false;
-    const std::string note = f[7] == "-" ? std::string() : f[7];
+    const std::string note = noteOf(f[7]);
     if (note.size() > kMaxLabelLength) return false;
 
     out = ManualTx();

@@ -91,7 +91,8 @@ public:
 
     //! Load the data from a directory; the sheet section of the store is
     //! read back into the holder (pre-v5 stores load an empty sheet).
-    void loadData(const std::string &dirPath);
+    //! false = no usable rows (see TransactionManager::loadData).
+    bool loadData(const std::string &dirPath);
 
     //! Check if the data is saved in the given directory
     bool checkSavedData(const std::string &dirPath) {

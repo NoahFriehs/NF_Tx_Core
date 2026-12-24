@@ -203,8 +203,15 @@ Wallet *TransactionManager::getNonStrictWallet(std::string &tt) {
     // of a word ("SPAR" in "SPARKASSE") is another merchant, and the top-up
     // wallet is never a merchant's.
     const auto firstWord = [](const std::string &s) { return s.substr(0, s.find(' ')); };
+    // An account's or a mapped file's wallet carries its own name.
+    const auto namedByFile = [](const Wallet &w) {
+        const auto &rows = w.transactionsView();
+        if (rows.empty()) return false;
+        const std::string source = rows.front().getSource();
+        return source == RowSourceTag::kBank || source == RowSourceTag::kMapped || source == RowSourceTag::kTradeRepublic;
+    };
     for (auto &[name, w]: cardWallets) {
-        if (name == "EUR -> EUR") continue;
+        if (name == "EUR -> EUR" || namedByFile(w)) continue;
         if (!prefix.empty()) {
             if (firstWord(w.getCurrencyType()) == prefix) {
                 // The save keys card wallets by this name: two wallets
@@ -225,6 +232,8 @@ Wallet *TransactionManager::getNonStrictWallet(std::string &tt) {
     }
 
     //if no Wallet found, create new one
+    if (const auto taken = cardWallets.find(modifiedTT); taken != cardWallets.end() && namedByFile(taken->second))
+        modifiedTT += " (card)";
     modifiedTT = checkCardTxTypes(tt, modifiedTT);
     Wallet wallet(modifiedTT);
     cardWallets.insert(std::pair<std::string, Wallet>(modifiedTT, wallet));

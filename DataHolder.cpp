@@ -34,10 +34,10 @@ bool DataHolder::saveData(const std::string &dirPath) {
     return transactionManager->saveData(dirPath);
 }
 
-void DataHolder::loadData(const std::string &dirPath) {
+bool DataHolder::loadData(const std::string &dirPath) {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     if (!transactionManager) throw std::runtime_error("TransactionManager not initialized");
-    transactionManager->loadData(dirPath);
+    const bool usable = transactionManager->loadData(dirPath);
     const std::string text = transactionManager->getBalanceSheetText();
     // A pre-v5 store carries the empty section (the in-memory upgrade); a
     // v5 store carries the written sheet. A corrupted section degrades
@@ -50,6 +50,7 @@ void DataHolder::loadData(const std::string &dirPath) {
                            " line(s) rejected (skipped)");
     }
     syncManualLocked();
+    return usable;
 }
 
 BaseTransaction DataHolder::manualRow(const ManualTx &t) {

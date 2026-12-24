@@ -367,7 +367,8 @@ public:
     bool saveData(const std::string &dirPath);
 
     //! Load the data from the given directory
-    void loadData(const std::string &dirPath);
+    //! false = no usable rows; a sheet that still reads is kept either way.
+    bool loadData(const std::string &dirPath);
 
     //! Check if the data is saved in the given directory
     bool checkSavedData(const std::string &dirPath);

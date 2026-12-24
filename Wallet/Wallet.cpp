@@ -235,8 +235,8 @@ bool Wallet::restoreLedger(std::vector<LedgerDelta> deltas) {
     return true;
 }
 
-void Wallet::restoreRow(BaseTransaction &transaction, const LedgerDelta &delta) {
-    transaction.setWalletId(walletId);
+void Wallet::restoreRow(BaseTransaction &transaction, const LedgerDelta &delta, int ownerId) {
+    transaction.setWalletId(ownerId >= 0 ? ownerId : walletId);
     transactions.push_back(transaction);
     balance += delta.balance;
     moneySpent += delta.spent;

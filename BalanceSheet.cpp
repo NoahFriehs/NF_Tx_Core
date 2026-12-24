@@ -589,7 +589,7 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
     if (withSheetValues) {
         for (const auto &[key, day]: raiseLatches_) {
             if (!text.empty()) text += '\n';
-            text += "RX;" + SheetSerde::escapeField(key.first) + ";" + SheetSerde::escapeField(key.second) + ";" + day;
+            text += "RX;" + (key.first.empty() ? "-" : SheetSerde::escapeField(key.first)) + ";" + SheetSerde::escapeField(key.second) + ";" + day;
         }
         for (const auto &[day, eur]: sheetValues_) {
             if (!text.empty()) text += '\n';
@@ -663,7 +663,7 @@ bool BalanceSheet::loadLine(const std::string &line) {
         const std::vector<std::string> f = SheetSerde::splitLine(line);
         int y, m, d;
         if (f.size() != 4 || f[2].empty() || !SheetSerde::parseDate(f[3], y, m, d)) return false;
-        raiseLatches_[{f[1], f[2]}] = f[3];
+        raiseLatches_[{f[1] == "-" ? std::string() : f[1], f[2]}] = f[3];
         return true;
     }
     if (kind == "SV") {

@@ -98,6 +98,7 @@ void testKrakenLedgerEarnMoves();
 void testDailySeriesFiatScope();
 void testThirdTokenFeeSurvivesLoad();
 void testCardWalletWordMatch();
+void testSafety();
 void testOnchainProfile();
 void testBlockPitFixture();
 void testImportStateSemantics();
@@ -270,6 +271,7 @@ int main() {
     testLookThrough();
     testFlows();
     testNfcore();
+    testSafety();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

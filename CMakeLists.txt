@@ -93,6 +93,7 @@ if(NF_TX_CORE_BUILD_TESTS)
             Tests/test_flatex.cpp
             Tests/test_flow.cpp
             Tests/test_nfcore.cpp
+            Tests/test_safety.cpp
             library.cpp
             nfcore.cpp)
     target_link_libraries(NF_Tx_Core_Tests PRIVATE NF_Tx_Core_core)

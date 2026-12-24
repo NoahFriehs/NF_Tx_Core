@@ -32,9 +32,9 @@ bool init(const std::string &logFilePath, const std::string &loadDirPath) {
     DataHolder::getInstance().setTransactionManager(std::move(transactionManager));
     if (!loadDirPath.empty() && DataHolder::getInstance().checkSavedData(loadDirPath)) {
         FileLog::i("library", "Saved data found, loading...");
-        DataHolder::getInstance().loadData(loadDirPath);
-        FileLog::i("library", "Done");
-        return true;
+        const bool usable = DataHolder::getInstance().loadData(loadDirPath);
+        FileLog::i("library", usable ? "Done" : "The saved rows are not readable");
+        return usable;
     }
     FileLog::i("library", "No saved data found");
     return false;
@@ -154,6 +154,9 @@ bool initWithData(const std::vector<std::string> &data, int mode,
 
     long double end = timeSpan.end();
     FileLog::i("library", "Parsing took " + std::to_string(end) + " milliseconds");
+    // The budget is the parser's: the rows it did read are booked in full, and
+    // the cut it reports stays readable.
+    ParseBudget::setMs(0);
 
     if (parser.getTransactions().empty()) {
         // Zero parsable rows: a clean failure, the live model is untouched.
@@ -254,6 +257,9 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
 
     long double end = timeSpan.end();
     FileLog::i("library", "Parsing took " + std::to_string(end) + " milliseconds");
+    // The budget is the parser's: the rows it did read are booked in full, and
+    // the cut it reports stays readable.
+    ParseBudget::setMs(0);
 
     // This file's OWN failed-line count (the Kotlin side accumulates the
     // per-file counts along the sequence).

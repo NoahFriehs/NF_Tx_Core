@@ -709,29 +709,17 @@ void TransactionManager::removeEmptyWallets() {
     for (const auto &tx: transactions) referencedIds.insert(tx.getWalletId());
     for (const auto &tx: cardTransactions) referencedIds.insert(tx.getWalletId());
 
-    for (auto it = wallets.begin(); it != wallets.end();) {
-        auto &wallet = it->second;
-        if (wallet.getTransactions().empty() && !referencedIds.count(wallet.getWalletId())) {
-            it = wallets.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (auto it = outWallets.begin(); it != outWallets.end();) {
-        auto &wallet = it->second;
-        if (wallet.getTransactions().empty() && !referencedIds.count(wallet.getWalletId())) {
-            it = outWallets.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (auto it = cardWallets.begin(); it != cardWallets.end();) {
-        auto &wallet = it->second;
-        if (wallet.getTransactions().empty()
-            && !referencedIds.count(wallet.getWalletId())) {
-            it = cardWallets.erase(it);
-        } else {
-            ++it;
+    // A restore can hold wallets with totals but no rows: those are holdings.
+    const auto holdsNothing = [](const Wallet &wallet) {
+        return std::fabs(wallet.getBalance()) < 1e-6L && std::fabs(wallet.getMoneySpent()) < 0.005L &&
+               std::fabs(wallet.getBonusBalance()) < 1e-6L;
+    };
+    for (auto *map: {&wallets, &outWallets, &cardWallets}) {
+        for (auto it = map->begin(); it != map->end();) {
+            const Wallet &wallet = it->second;
+            const bool empty = wallet.transactionsView().empty() && !referencedIds.count(wallet.getWalletId()) &&
+                               holdsNothing(wallet);
+            it = empty ? map->erase(it) : std::next(it);
         }
     }
 }
