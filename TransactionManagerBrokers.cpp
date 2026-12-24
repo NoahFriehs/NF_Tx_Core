@@ -159,6 +159,42 @@ bool TransactionManager::dropRepeatedTrOpenings(int ownOpeningId) {
     return ownOpeningDropped;
 }
 
+namespace {
+
+const char *const kPrivateOrder = "Private Markets";
+
+struct PrivateOrder {
+    std::tm date{};
+    double cost = 0;
+    std::string description;
+};
+
+//! The private-market orders earlier statements booked as cash and no sale
+//! has taken as its buy yet. A booked buy took every order open at its
+//! time, the oldest first, at their summed cost.
+std::vector<PrivateOrder> openPrivateOrders(const std::vector<BaseTransaction> &rows) {
+    std::vector<PrivateOrder> orders;
+    double taken = 0;
+    for (const auto &tx: rows) {
+        const TransactionData d = tx.getTransactionData();
+        if (!hasTag(tx, TrStatement::kStatementTag) || d.description.rfind(kPrivateOrder, 0) != 0) continue;
+        if (d.currencyType == "EUR" && d.amount < 0) {
+            orders.push_back({d.transactionDate, -static_cast<double>(d.amount), d.description});
+        } else if (tx.getTransactionType() == crypto_purchase) {
+            taken += static_cast<double>(d.nativeAmount);
+        }
+    }
+    std::stable_sort(orders.begin(), orders.end(), [](const PrivateOrder &a, const PrivateOrder &b) {
+        return trDay(a.date) < trDay(b.date);
+    });
+    size_t used = 0;
+    while (used < orders.size() && taken > 0.005) taken -= orders[used++].cost;
+    orders.erase(orders.begin(), orders.begin() + static_cast<long>(used));
+    return orders;
+}
+
+} // namespace
+
 size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &lines) {
     std::lock_guard<std::mutex> lock(mutex);
     const bool csv = TrStatement::looksLikeCsv(lines);
@@ -187,7 +223,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
     size_t covered = 0;
     // Private-market orders (an ELTIF) carry no ISIN or quantity: they wait
     // here until a sale of more than the statement holds names the asset.
-    std::vector<const TrStatement::Row *> privateOrders;
+    std::vector<PrivateOrder> privateOrders = csv ? std::vector<PrivateOrder>{} : openPrivateOrders(transactions);
     std::map<std::string, double> held;
     // An asset this statement buys is no private-market position: an
     // oversale of it stays uncovered instead of consuming the orders.
@@ -238,8 +274,8 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
 
         TrStatement::Trade trade;
         // (The export names a private-market buy in its own position rows.)
-        if (!csv && row.type == "Handel" && row.amount < 0 && row.description.rfind("Private Markets", 0) == 0) {
-            privateOrders.push_back(&row);
+        if (!csv && row.type == "Handel" && row.amount < 0 && row.description.rfind(kPrivateOrder, 0) == 0) {
+            privateOrders.push_back({row.date, -row.amount, row.description});
             continue;
         }
         if (row.hasTrade) {
@@ -268,10 +304,10 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
             FileLog::w("TransactionManager", "Trade Republic: " + std::to_string(privateOrders.size()) +
                                              " private-market order(s) booked as the buy of " + trade.isin);
             double cost = 0;
-            for (const auto *order: privateOrders) cost += std::fabs(order->amount);
+            for (const auto &order: privateOrders) cost += order.cost;
             const double quantity = trade.quantity - std::max(0.0, held[asset]);
-            BaseTransaction buy = make(privateOrders.front()->date, asset, quantity, cost, "crypto_purchase",
-                                       privateOrders.front()->description + " " + trade.isin + " " + trade.name);
+            BaseTransaction buy = make(privateOrders.front().date, asset, quantity, cost, "crypto_purchase",
+                                       privateOrders.front().description + " " + trade.isin + " " + trade.name);
             getOrCreateWallet(wallets, asset).addTransaction(buy);
             transactions.push_back(buy);
             held[asset] += quantity;

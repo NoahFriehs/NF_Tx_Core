@@ -1784,6 +1784,39 @@ void testTradeRepublicStatement() {
         CHECK_NEAR(static_cast<double>(tm.getWallets().at("LU3176111881").getBalance()), 0.0, 1e-12);
     }
 
+    SECTION("trade republic: a private-market order of an earlier statement is the buy of a later sale");
+    {
+        auto whole = loadFixture("tr_private_markets.txt");
+        // The rows from the sale on, and the rows before it, as two statements.
+        size_t sale = 0;
+        for (size_t i = 0; i < whole.size(); ++i)
+            if (whole[i].find("LU3176111881") != std::string::npos && sale == 0) sale = i;
+        while (sale > 0 && whole[sale] != "05") --sale;
+        size_t first = 0;
+        for (size_t i = 0; i < whole.size(); ++i) {
+            if (whole[i].rfind("DATUM TYP", 0) == 0) first = i + 1;
+        }
+        CHECK(first > 0 && sale > first);
+        std::vector<std::string> early(whole.begin(), whole.begin() + static_cast<long>(sale));
+        std::vector<std::string> late(whole.begin(), whole.begin() + static_cast<long>(first));
+        late.insert(late.end(), whole.begin() + static_cast<long>(sale), whole.end());
+        for (auto &l: late)
+            if (l.rfind("Cashkonto", 0) == 0) l = "Cashkonto € 908,00 € 103,29 € 0,00 € 1.011,29";
+        for (const auto *second: {&late, &whole}) {   // a later period, or a longer statement
+            TransactionManager tm;
+            CHECK(tm.importTradeRepublic(early) > 0);
+            CHECK(tm.importTradeRepublic(*second) > 0);
+            CHECK(tm.getWallets().count("LU3176111881") == 1);
+            if (tm.getWallets().count("LU3176111881") == 0) continue;
+            const auto &eltif = tm.getWallets().at("LU3176111881");
+            CHECK_NEAR(static_cast<double>(eltif.getBalance()), 0.0, 1e-12);
+            CHECK_NEAR(static_cast<double>(eltif.getMoneySpent()), -1.29, 1e-9);
+            // Once consumed, the orders are nobody else's buy.
+            CHECK(tm.importTradeRepublic(whole) == 0);
+            CHECK(tm.getWallets().at("LU3176111881").getTransactions().size() == 2);
+        }
+    }
+
     SECTION("trade republic: a private-market order never becomes the buy of an unrelated oversold stock");
     {
         TransactionManager tm;

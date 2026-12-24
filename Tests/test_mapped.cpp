@@ -239,6 +239,30 @@ static void testMappedBroker() {
         CHECK(std::find(tax.begin(), tax.end(), "TK;2025;D;500;0;0;0;0;0;137.5") != tax.end());
     }
 
+    // A transfer on a money account is money in or out, by the file's sign or by its kind.
+    for (const auto target: {MappedCsv::Target::Bank, MappedCsv::Target::Card, MappedCsv::Target::Cash}) {
+        for (const auto sign: {MappedCsv::Sign::AsIs, MappedCsv::Sign::ByKind}) {
+            MappedCsv::Profile account = p;
+            account.id = "u-account";
+            account.name = "Account";
+            account.target = target;
+            account.sign = sign;
+            account.kinds = {{"Gehalt", Kind::Deposit}, {"Übertrag", Kind::TransferOut}, {"Eingang", Kind::TransferIn}};
+            const std::string out = sign == MappedCsv::Sign::AsIs ? "-500,00" : "500,00";
+            TransactionManager tm2;
+            tm2.importMapped({"Datum;Typ;ISIN;Bezeichnung;Stück;Kurs;Betrag;Gebühr;Steuer;Währung;Referenz",
+                              "01.02.2025;Gehalt;;;;;2000,00;;;EUR;T1", "02.02.2025;Übertrag;;;;;" + out + ";;;EUR;T2",
+                              "03.02.2025;Eingang;;;;;50,00;;;EUR;T3", "04.02.2025;Übertrag;;;;;;;;EUR;T4"},
+                             account);
+            const bool cash = target == MappedCsv::Target::Cash;
+            const auto &w = cash ? tm2.getWallets() : tm2.getCardWallets();
+            const auto it = w.find(cash ? "EUR" : "Account");
+            CHECK(it != w.end());
+            if (it != w.end()) CHECK_NEAR(static_cast<double>(it->second.getBalance()), 1550.0, 1e-9);
+            CHECK(tm2.getFailedLines() == 1);   // the row without an amount
+        }
+    }
+
     // An income row's text with or without the ISIN the import appends is one key.
     BaseTransaction older;
     TransactionStruct o = older.getTransactionStruct();

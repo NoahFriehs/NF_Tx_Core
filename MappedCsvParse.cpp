@@ -393,6 +393,11 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
             ++result.ignored;
             continue;
         }
+        // A money account has no asset to move: a transfer is money in or out.
+        if (profile.target != Target::Crypto && profile.target != Target::Securities) {
+            if (row.kind == Kind::TransferIn) row.kind = Kind::Deposit;
+            if (row.kind == Kind::TransferOut) row.kind = Kind::Withdrawal;
+        }
         double quantity = 0.0, price = 0.0, amount = 0.0;
         const bool hasQuantity = number("quantity", quantity);
         const bool hasPrice = number("price", price);
