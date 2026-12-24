@@ -160,15 +160,22 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             // to the month's length).
             int y, m, d;
             DateUtil::civilFromEpochDay(last, y, m, d);
+            // Paid on a short month's last day: the usual day is the latest
+            // one of the payments before (the 31st after a 28 February).
+            if (d == DateUtil::daysInMonth(y, m)) {
+                for (const auto *r: list) {
+                    int ry, rm, rd;
+                    DateUtil::civilFromEpochDay(r->epochDay, ry, rm, rd);
+                    d = std::max(d, rd);
+                }
+            }
             if (yearly) {
                 ++y;
             } else if (++m > 12) {
                 m = 1;
                 ++y;
             }
-            static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-            const bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-            d = std::min(d, kDays[m - 1] + (m == 2 && leap ? 1 : 0));
+            d = std::min(d, DateUtil::daysInMonth(y, m));
             next = DateUtil::epochDay(y, m, d);
         }
         // Lapsed once two payments are missed - or, for a rhythm that has

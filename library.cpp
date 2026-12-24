@@ -230,9 +230,10 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
     if (mode == Mode::TradeRepublic) {
         const size_t skipsBefore = transactionManager->getDuplicateSkips();
         const size_t booked = transactionManager->importTradeRepublic(data);
-        // A statement whose rows were all booked by an earlier one is fine,
-        // even with an unreadable line.
+        // A statement whose rows an earlier file booked, or whose days the
+        // export covers, is fine, even with an unreadable line.
         return booked > 0 || transactionManager->getDuplicateSkips() > skipsBefore ||
+               transactionManager->getCoveredRows() > 0 ||
                transactionManager->getFailedLines() == 0;
     }
 
@@ -556,9 +557,6 @@ std::vector<std::string> mappedBuiltins() {
     return out;
 }
 
-// The cut result is per-thread state on TransactionManager itself - no live
-// manager is needed, so these are safe to call before any init (they report
-// the not-cut defaults then).
 std::vector<std::string> coreQuery(const std::string &query) {
     // "LOGLEVEL" reads, "LOGLEVEL;<2-6>" sets the core log's level (2 =
     // VERBOSE adds the per-merchant recurring verdicts - merchant names and
@@ -601,6 +599,9 @@ long long getDuplicateSkips(void) {
     }
 }
 
+// The cut result is per-thread state of ParseBudget - no live manager is
+// needed, so these are safe to call before any init (they report the not-cut
+// defaults then).
 int lastParseBudgetCut(void) {
     return ParseBudget::wasCut() ? 1 : 0;
 }

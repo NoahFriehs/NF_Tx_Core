@@ -46,10 +46,19 @@ constexpr long long kHopDays = 2;
 constexpr size_t kMaxUnmatched = 200;
 constexpr size_t kMaxCandidates = 20;
 
-const char *const kFeeWords[] = {"bankgebühr", "kontoführung", "kontofuehrung", "kontoentgelt", "entgelt",
-                                 "spesen", "sollzinsen", "überziehungszinsen", "ueberziehungszinsen",
-                                 "dispozinsen", "kartengebühr", "jahresgebühr"};
-const char *const kCashWords[] = {"geldautomat", "bargeld", "behebung", "bankomat", "atm ", "cash withdrawal"};
+//! A word of a bank text; [whole] = never as a part of another word
+//! ("Netznutzungsentgelt", "Störungsbehebung", "bargeldlos").
+struct Word {
+    const char *text;
+    bool whole = false;
+};
+const Word kFeeWords[] = {{"bankgebühr"}, {"kontoführung"}, {"kontofuehrung"}, {"kontoentgelt"}, {"buchungsentgelt"},
+                          {"kartenentgelt"}, {"überweisungsentgelt"}, {"entgelt", true}, {"spesen"}, {"sollzinsen"},
+                          {"überziehungszinsen"}, {"ueberziehungszinsen"}, {"dispozinsen"}, {"kartengebühr"},
+                          {"jahresgebühr"}};
+const Word kCashWords[] = {{"geldautomat"}, {"bargeld", true}, {"bargeldbehebung"}, {"bargeldabhebung"},
+                           {"bargeldauszahlung"}, {"geldbehebung"}, {"behebung", true}, {"bankomat"}, {"atm "},
+                           {"cash withdrawal"}};
 
 enum class Role { Deposit, Payout, Buy };
 
@@ -149,9 +158,10 @@ std::string stampOf(const std::tm &t, const std::string &source) {
 }
 
 template <size_t N>
-bool hasWord(const std::string &lowered, const char *const (&words)[N]) {
-    return std::any_of(std::begin(words), std::end(words),
-                       [&](const char *w) { return lowered.find(w) != std::string::npos; });
+bool hasWord(const std::string &lowered, const Word (&words)[N]) {
+    return std::any_of(std::begin(words), std::end(words), [&](const Word &w) {
+        return w.whole ? TextUtil::containsWord(lowered, w.text) : lowered.find(w.text) != std::string::npos;
+    });
 }
 
 double median(std::vector<double> v) {
@@ -333,7 +343,10 @@ void bookTheRest(std::vector<BankRow> &rows) {
     std::map<std::string, Partner> partners;
     std::vector<BankRow *> rest;
     for (auto &r: rows) {
-        if (r.unrated || r.kind != Kind::Unknown) continue;
+        // A purchase a card settled, or one the user marked, can be refunded
+        // too; a card top-up is no purchase.
+        const bool spent = r.kind == Kind::Spend && r.cents < 0 && r.how != "TOPUP";
+        if (r.unrated || (r.kind != Kind::Unknown && !spent)) continue;
         rest.push_back(&r);
         Partner &p = partners[r.partnerKey];
         if (r.cents < 0) {
@@ -569,7 +582,7 @@ Analysis analyze(const Input &in) {
     // Fees and cash by their words (outflows: a refunded fee is income).
     for (auto &r: a.bank) {
         if (!open(r) || r.cents >= 0) continue;
-        const std::string text = TextUtil::lower(r.purpose + " " + r.partner + " ");
+        const std::string text = TextUtil::lowerLatin(r.purpose + " " + r.partner + " ");
         if (hasWord(text, kFeeWords)) r.kind = Kind::Fee;
         else if (hasWord(text, kCashWords)) r.kind = Kind::Cash;
     }
@@ -623,8 +636,11 @@ Analysis analyze(const Input &in) {
         r.destination = it->second.destination;
     }
     bookTheRest(a.bank);
+    // A partner is one destination, named as on its newest row.
+    std::map<std::string, std::string> nameOf;
+    for (const auto &r: a.bank) nameOf[r.partnerKey.empty() ? r.partner : r.partnerKey] = r.partner;
     for (auto &r: a.bank)
-        if (r.destination.empty()) r.destination = r.partner;
+        if (r.destination.empty()) r.destination = nameOf[r.partnerKey.empty() ? r.partner : r.partnerKey];
     return a;
 }
 

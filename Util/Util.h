@@ -32,7 +32,8 @@ std::vector<std::string> splitCsvLine(const std::string &input, char delimiter);
 //! (the same first-field shape, e.g. a timestamp) is malformed: its lines
 //! stay as they were, so a stray quote cannot swallow the next row.
 std::vector<std::string> joinQuotedRecords(const std::vector<std::string> &lines, char delimiter,
-                                           size_t maxContinuation = 20);
+                                           size_t maxContinuation = 20,
+                                           std::vector<size_t> *startLines = nullptr);
 
 class TimestampConverter {
 public:

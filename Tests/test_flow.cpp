@@ -1035,7 +1035,44 @@ static void testFlowCutMonths() {
     clearAll();
 }
 
+static void testFlowWords() {
+    SECTION("flows: fee and cash words in capitals, and never inside another word");
+    const auto out = flowsWith({bankRow("02.01.2025", "", "", "-5,10", "KONTOFÜHRUNG", "W1"),
+                                bankRow("03.01.2025", "", "", "-5,30", "BANKGEBÜHR", "W2"),
+                                bankRow("04.01.2025", "Netz AG", "", "-80,00", "Netznutzungsentgelt", "W3"),
+                                bankRow("05.01.2025", "Installateur", "", "-400,00", "Störungsbehebung Heizung", "W4"),
+                                bankRow("06.01.2025", "Kiosk", "", "-33,00", "Bargeldlose Zahlung", "W5"),
+                                bankRow("07.01.2025", "", "", "-50,00", "BARGELDBEHEBUNG 1010", "W6"),
+                                bankRow("08.01.2025", "", "", "-1,00", "Entgelt", "W7"),
+                                bankRow("09.01.2025", "", "", "-20,00", "Behebung Filiale", "W8")},
+                               {}, {});
+    const std::string jan = monthLine(out, "2025-01");
+    CHECK(field(jan, 3) == "513");    // spend
+    CHECK(field(jan, 4) == "11.4");   // fees
+    CHECK(field(jan, 5) == "70");     // cash
+
+    SECTION("flows: a partner written two ways is one destination, under the newest name");
+    const char *iban = "AT000000000000000099";
+    const auto two = withPrefix(flowsWith({bankRow("02.01.2025", "ACME GmbH", iban, "10,00", "", "N1"),
+                                           bankRow("02.02.2025", "Acme GmbH Wien", iban, "20,00", "", "N2")}, {}, {}), "FD;INCOME;");
+    CHECK(two.size() == 1 && two.front().rfind("FD;INCOME;Acme GmbH Wien;30;2;", 0) == 0);
+
+    SECTION("flows: the refund of a purchase a card settled is no income");
+    std::vector<std::string> curve = {curveLines().front(),
+                                      "2025-01-12 12:00:00,Bistro,42.50,EUR,42.50,EUR,Curve Blue,1111,Approved,Dining,"};
+    CHECK(initWithData(std::vector<std::string>{kStmkHeader, bankRow("13.01.2025", "Bistro", "", "-42,50", "CRV*Bistro", "Q1"),
+                                                bankRow("20.01.2025", "Bistro", "", "42,50", "Storno", "Q2")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(curve, Mode::CurveCard, "tests.log", 0));
+    const auto refunded = coreQuery("FLOWS");
+    CHECK(std::any_of(refunded.begin(), refunded.end(), [](const std::string &l) { return l.find(";SETTLED;") != std::string::npos; }));
+    CHECK(field(monthLine(refunded, "2025-01"), 2) == "0");
+    CHECK(field(monthLine(refunded, "2025-01"), 3) == "0");
+    clearAll();
+}
+
 void testFlows() {
+    testFlowWords();
     testFlowSpendInSpending();
     testFlowClassification();
     testFlowSpecialSalaries();

@@ -68,9 +68,10 @@ std::string firstFieldShape(const std::string &line, char delimiter) {
 } // namespace
 
 std::vector<std::string> joinQuotedRecords(const std::vector<std::string> &lines, char delimiter,
-                                           size_t maxContinuation) {
+                                           size_t maxContinuation, std::vector<size_t> *startLines) {
     std::vector<std::string> out;
     out.reserve(lines.size());
+    if (startLines) startLines->clear();
     bool inQuotes = false;
     bool fieldStart = true;
     const auto scan = [&](const std::string &s) {
@@ -111,6 +112,7 @@ std::vector<std::string> joinQuotedRecords(const std::vector<std::string> &lines
         if (!shape.empty() && n >= 3 && n * 2 > closed) recordShape = shape;
     size_t i = 0;
     while (i < lines.size()) {
+        if (startLines) startLines->push_back(i);
         inQuotes = false;
         fieldStart = true;
         scan(lines[i]);

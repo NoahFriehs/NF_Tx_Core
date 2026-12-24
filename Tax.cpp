@@ -191,6 +191,7 @@ struct Computation {
     std::map<int, Year> years;
     std::map<std::string, int> skipped;
     std::map<std::string, double> uncovered;
+    std::map<int, int> uncoveredSales;   // year -> sales whose gain has no cost for a part
     std::map<int, int> leftOut;      // year -> sales and gifts of assets no rule here covers
     std::map<int, int> unpairedIn;   // year -> deposits with no matching withdrawal
     std::map<int, double> paidIn;    // year -> coins received as a payment, EUR
@@ -462,7 +463,10 @@ struct Computation {
                         if (e.qty - sold <= 1e-9) break;
                         if (depot != e.wallet) sellFrom(other);
                     }
-                    if (e.qty - sold > 1e-9) uncovered[e.coin] += e.qty - sold;
+                    if (e.qty - sold > 1e-9) {
+                        uncovered[e.coin] += e.qty - sold;
+                        ++uncoveredSales[year];
+                    }
                     const double gain = proceeds - basis;
                     if (gain >= 0) sy.gains += gain; else sy.losses += -gain;
                     if (gain >= 0) scope.gains += gain; else scope.losses += -gain;
@@ -657,6 +661,7 @@ struct Computation {
                 g.unpriced.insert(unpriced.begin(), unpriced.end());
                 if (c.uncovered > 0) {
                     uncovered[e.coin] += c.uncovered;
+                    if (!neutral) ++uncoveredSales[year];
                     note("UNCOVERED:" + e.coin, e.id);
                 }
                 break;
@@ -680,6 +685,7 @@ struct Computation {
                 realize(e, day, proceeds, c, y);
                 if (c.uncovered > 0) {
                     uncovered[e.coin] += c.uncovered;
+                    ++uncoveredSales[year];
                     note("UNCOVERED:" + e.coin, e.id);
                 }
                 break;
@@ -765,6 +771,8 @@ struct Computation {
         for (const auto &[year, count]: netSales)
             out.push_back("TW;NETSALE;" + std::to_string(year) + ";" + std::to_string(count));
         for (const auto &[coin, qty]: uncovered) out.push_back("TW;UNCOVERED;" + coin + ";" + num(qty));
+        for (const auto &[year, count]: uncoveredSales)
+            out.push_back("TW;UNCOVEREDIN;" + std::to_string(year) + ";" + std::to_string(count));
         for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);
         for (const auto &[year, prices]: incomplete)
             out.push_back("TW;INCOMPLETE;" + std::to_string(year) + ";" + std::to_string(prices.size()));

@@ -158,6 +158,13 @@ void testSmallRules() {
     CHECK(any(lines, "TW;NOPRICE;USD;2021-05-01"));
     CHECK(any(lines, "TI;NOPRICE;" + std::to_string(usd.front().getTransactionId())));
 
+    SECTION("tax: a sale beyond the known buys is noted on the year's filing amounts");
+    const auto beyond = rowsOf({bpLine("01.06.2024 10:00:00", "Wallet", "Trade", "EUR", "100", "ETH", "1"),
+                                bpLine("01.07.2024 10:00:00", "Wallet", "Trade", "ETH", "2", "EUR", "400")});
+    lines = Tax::compute(beyond, "");
+    CHECK(any(lines, "TW;UNCOVEREDIN;2024;1"));
+    CHECK(any(E1kv::compute(lines), "KN;2024;UNCOVERED;1"));
+
     SECTION("income: shares sold beyond the known buys do not eat a later buy");
     const std::string isin = "IE00B4L5Y983";
     auto share = [&](int year, long double qty) {

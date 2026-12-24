@@ -200,6 +200,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
     const bool csv = TrStatement::looksLikeCsv(lines);
     const TrStatement::Statement st = csv ? TrStatement::parseCsv(lines) : TrStatement::parseStatement(lines);
     failedLines = st.failed;
+    coveredRows_ = 0;
     if (st.rows.empty()) return 0;
 
     // Every booked row is tagged with its source: the export (gross, with
@@ -353,6 +354,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
     if (hasCardTxData && std::find(cardTxTypes.begin(), cardTxTypes.end(), "Trade Republic") == cardTxTypes.end())
         cardTxTypes.push_back("Trade Republic");
     appendedDuplicateSkips_ += duplicates;
+    coveredRows_ = covered;
     isReadyFlag = true;
     FileLog::i("TransactionManager", std::string(csv ? "Trade Republic export: " : "Trade Republic statement: ") +
                                              std::to_string(booked) + " row(s) booked, " +

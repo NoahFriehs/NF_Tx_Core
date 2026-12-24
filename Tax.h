@@ -120,7 +120,9 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!       withheld has no deemed distribution entered), NETSALE (year, count -
 //!       statement sales (hash "trs:") with a gain in a withholding year
 //!       without a broker tax row that day: the statement shows proceeds
-//!       after any tax withheld, the gain may be understated), INCOMPLETE
+//!       after any tax withheld, the gain may be understated), UNCOVEREDIN
+//!       (year, count - its sales beyond the known buys, taxed without a
+//!       cost for that part), INCOMPLETE
 //!       (year, count - the year's figures value that many missing prices
 //!       (NOPRICE) at 0 €), OPT2022 / OPT2022ON (year, count - Neu sales of
 //!       1.1.-28.2.2022: speculation unless the option is on / taxed at

@@ -100,6 +100,10 @@ public:
     //! the last manager create/clearAll (0 for a single-file import)
     size_t getDuplicateSkips() const { return appendedDuplicateSkips_; }
 
+    //! Rows of the last Trade Republic statement left out because an
+    //! imported transaction export covers their days.
+    size_t getCoveredRows() const { return coveredRows_; }
+
     //! Number of CSV lines that could not be parsed (set after parsing)
     void setFailedLines(size_t n) { failedLines = n; }
 
@@ -428,6 +432,7 @@ private:
     std::set<AppendKey> appendCryptoKeys_;
     std::set<AppendKey> appendCardKeys_;
     size_t appendedDuplicateSkips_ = 0;
+    size_t coveredRows_ = 0;
 
     bool hasTxData = false;
     bool hasCardTxData = false;

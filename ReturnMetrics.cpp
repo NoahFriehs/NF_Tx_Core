@@ -76,7 +76,7 @@ constexpr double kNothing = 0.005;
 void markClosed(std::vector<DayLine> &days) {
     bool closed = false;
     for (DayLine &d: days) {
-        if (std::fabs(d.value) > kNothing) closed = false;
+        if (d.value > kNothing) closed = false;
         else if (d.flow < 0.0) closed = true;
         else if (d.flow > 0.0) closed = false;
         d.closed = closed;
@@ -197,8 +197,13 @@ std::string metricLines(const std::vector<DayLine> &days, const std::string &twr
     // The valuation guard: a negative portfolio value (negative balances
     // from a partial export) or a window mostly without a valuation backs
     // no return figure - both metrics are marked with the VALUATION reason.
+    // A residue below zero (a sold-out wallet left at -0.000001) is no
+    // partial export: up to 0.01 % of the window's peak it counts as nothing.
+    double peak = 0.0;
+    for (const auto &d: days) peak = std::max(peak, d.value);
+    const double residue = std::max(kNothing, peak * 1e-4);
     const bool negativeValue =
-            std::any_of(days.begin(), days.end(), [](const DayLine &d) { return d.value < 0.0; });
+            std::any_of(days.begin(), days.end(), [&](const DayLine &d) { return d.value < -residue; });
     const bool mostlyUnvalued =
             n > 1 && static_cast<double>(skipped) > kMaxUnvaluedShare * static_cast<double>(n - 1);
     const bool valuationGap = negativeValue || mostlyUnvalued;

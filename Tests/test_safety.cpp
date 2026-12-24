@@ -357,10 +357,12 @@ void testSafety() {
     testKeepNothing();
     testAlertsWithoutPrice();
     testDamagedSaveKeepsSheet();
-    testCutParseKeepsRows();
     testTradeWithoutSides();
     testSheetTextsSurviveLoad();
     testOwnExportRestore();
     testRestoredWalletsWithoutRows();
     testCardPaymentNextToBank();
 }
+
+//! Apart from the others: it parses a 60000-row file several times.
+void testCutParse() { testCutParseKeepsRows(); }

@@ -87,7 +87,6 @@ struct Input {
     //! The user's merchant categories and merges (the card spend's categories).
     std::map<std::string, SpendCategory> categoryOverrides;
     std::map<std::string, std::string> aliases;
-    long long today = 0;   // days since 1970-01-01
 };
 
 //! The FLOWS query lines (amounts EUR, cent-rounded; texts ';;'-escaped, an

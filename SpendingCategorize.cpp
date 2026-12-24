@@ -73,10 +73,10 @@ const Keyword kKeywords[] = {
         {"github", SpendCategory::Subscriptions}, {"streaming", SpendCategory::Subscriptions},
         // groceries
         {"supermarket", SpendCategory::Groceries}, {"supermarkt", SpendCategory::Groceries}, {"grocer", SpendCategory::Groceries},
-        {"billa", SpendCategory::Groceries}, {"spar", SpendCategory::Groceries, true},
+        {"billa", SpendCategory::Groceries, true}, {"spar", SpendCategory::Groceries, true},
         {"eurospar", SpendCategory::Groceries}, {"interspar", SpendCategory::Groceries},
         {"hofer", SpendCategory::Groceries}, {"lidl", SpendCategory::Groceries},
-        {"aldi", SpendCategory::Groceries}, {"rewe", SpendCategory::Groceries},
+        {"aldi", SpendCategory::Groceries, true}, {"rewe", SpendCategory::Groceries, true},
         {"penny", SpendCategory::Groceries}, {"merkur", SpendCategory::Groceries},
         {"mpreis", SpendCategory::Groceries}, {"edeka", SpendCategory::Groceries},
         {"netto", SpendCategory::Groceries}, {"kaufland", SpendCategory::Groceries},
@@ -91,14 +91,14 @@ const Keyword kKeywords[] = {
         {"pizza", SpendCategory::Dining}, {"lieferando", SpendCategory::Dining},
         {"mjam", SpendCategory::Dining}, {"foodora", SpendCategory::Dining},
         {"wolt", SpendCategory::Dining}, {"uber eats", SpendCategory::Dining},
-        {"bar", SpendCategory::Dining}, {"bistro", SpendCategory::Dining},
+        {"bar", SpendCategory::Dining}, {"bistro", SpendCategory::Dining}, {"stromboli", SpendCategory::Dining},
         {"kebab", SpendCategory::Dining}, {"cafeteria", SpendCategory::Dining},
         {"bakery", SpendCategory::Dining}, {"bäckerei", SpendCategory::Dining},
         // transport
         {"uber", SpendCategory::Transport, true}, {"bolt", SpendCategory::Transport, true},
         {"taxi", SpendCategory::Transport}, {"öbb", SpendCategory::Transport},
         {"oebb", SpendCategory::Transport}, {"wiener linien", SpendCategory::Transport},
-        {"bahn", SpendCategory::Transport}, {"flixbus", SpendCategory::Transport},
+        {"bahn", SpendCategory::Transport}, {"verkehrsverbund", SpendCategory::Transport}, {"flixbus", SpendCategory::Transport},
         {"shell", SpendCategory::Transport}, {"omv", SpendCategory::Transport},
         {"bp", SpendCategory::Transport}, {"eni", SpendCategory::Transport},
         {"jet", SpendCategory::Transport}, {"avia", SpendCategory::Transport},
@@ -108,7 +108,7 @@ const Keyword kKeywords[] = {
         // utilities
         {"a1", SpendCategory::Utilities}, {"magenta", SpendCategory::Utilities},
         {"drei", SpendCategory::Utilities, true}, {"spusu", SpendCategory::Utilities},
-        {"wien energie", SpendCategory::Utilities}, {"verbund", SpendCategory::Utilities},
+        {"wien energie", SpendCategory::Utilities}, {"verbund", SpendCategory::Utilities, true},
         {"evn", SpendCategory::Utilities}, {"strom", SpendCategory::Utilities},
         {"vodafone", SpendCategory::Utilities}, {"telekom", SpendCategory::Utilities},
         // entertainment
@@ -135,7 +135,7 @@ const Keyword kKeywords[] = {
         {"amazon", SpendCategory::Shopping}, {"zalando", SpendCategory::Shopping},
         {"ikea", SpendCategory::Shopping}, {"mediamarkt", SpendCategory::Shopping},
         {"saturn", SpendCategory::Shopping}, {"h&m", SpendCategory::Shopping},
-        {"zara", SpendCategory::Shopping}, {"primark", SpendCategory::Shopping},
+        {"zara", SpendCategory::Shopping, true}, {"primark", SpendCategory::Shopping},
         {"dm", SpendCategory::Shopping}, {"müller", SpendCategory::Shopping},
         {"bipa", SpendCategory::Shopping}, {"ebay", SpendCategory::Shopping},
         {"aliexpress", SpendCategory::Shopping}, {"temu", SpendCategory::Shopping},
@@ -158,19 +158,9 @@ const ExportCategory kExportCategories[] = {
         {"health", SpendCategory::Health}, {"cash", SpendCategory::Cash},
 };
 
-bool isWordChar(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80;
-}
-
 bool containsKeyword(std::string_view key, std::string_view word, bool wholeWord) {
     if (word.size() > 3 && !wholeWord) return key.find(word) != std::string_view::npos;
-    for (size_t pos = key.find(word); pos != std::string_view::npos; pos = key.find(word, pos + 1)) {
-        const bool startOk = pos == 0 || !isWordChar(key[pos - 1]);
-        const size_t end = pos + word.size();
-        const bool endOk = end == key.size() || !isWordChar(key[end]);
-        if (startOk && endOk) return true;
-    }
-    return false;
+    return TextUtil::containsWord(key, word);
 }
 
 } // namespace
@@ -207,7 +197,24 @@ namespace {
 
 //! Lower-case text prefixes that are not part of the merchant: refunds,
 //! Curve's "Crv*", and payment processors (Shopify "SP ", Square "SQ *").
-const char *const kMerchantPrefixes[] = {"refund reversal: ", "refund: ", "crv*", "sp ", "sq *"};
+const char *const kMerchantPrefixes[] = {"refund reversal: ", "refund: ", "crv*", "sp *", "sp*", "sp ", "sq *", "sq*"};
+
+//! [text] without the prefixes at its start, however many follow each other;
+//! a text of nothing else stays.
+std::string withoutPrefixes(std::string text) {
+    for (bool found = true; found;) {
+        found = false;
+        const std::string low = TextUtil::lower(text);
+        for (const char *prefix: kMerchantPrefixes) {
+            const std::string p(prefix);
+            if (low.size() <= p.size() || low.compare(0, p.size(), p) != 0) continue;
+            text = text.substr(p.size());
+            found = true;
+            break;
+        }
+    }
+    return text;
+}
 
 //! [text] without its per-payment reference tokens (see merchantKey);
 //! case kept, tokens re-joined by one space. Nothing left = [text].
@@ -243,16 +250,8 @@ std::string withoutReferences(const std::string &text) {
 } // namespace
 
 std::string displayMerchant(const std::string &merchant) {
-    std::string s = merchant;
-    const std::string low = TextUtil::lower(s);
-    for (const char *prefix: kMerchantPrefixes) {
-        const std::string p(prefix);
-        if (low.compare(0, p.size(), p) == 0) {
-            s = s.substr(p.size());
-            break;
-        }
-    }
-    return withoutReferences(s);
+    // Again after the references: the shown name must lead back to its key.
+    return withoutPrefixes(withoutReferences(withoutPrefixes(merchant)));
 }
 
 namespace {
@@ -272,26 +271,13 @@ const char *const kTrailingWords[] = {
         // sales-channel descriptors
         "labs", "online", "shop", "store"};
 
-//! TextUtil::lower plus the Latin-1 capitals ("Ö", "É"; UTF-8 C3 80..9E
-//! without the multiplication sign): card texts come in capitals.
-std::string lowerMerchant(const std::string &text) {
-    std::string out = TextUtil::lower(text);
-    for (size_t i = 0; i + 1 < out.size(); ++i) {
-        if (static_cast<unsigned char>(out[i]) != 0xC3) continue;
-        const auto c = static_cast<unsigned char>(out[i + 1]);
-        if (c >= 0x80 && c <= 0x9E && c != 0x97) out[i + 1] = static_cast<char>(c + 0x20);
-        ++i;
-    }
-    return out;
-}
-
 //! The key before the vendor normalization: lower case, one space between
 //! words, the card prefixes and the per-payment references removed. The
 //! keyword table matches against this form.
 std::string baseKey(const std::string &merchant) {
     std::string out;
     bool space = false;
-    for (char c: lowerMerchant(merchant)) {
+    for (char c: TextUtil::lowerLatin(merchant)) {
         if (std::isspace(static_cast<unsigned char>(c))) {
             space = !out.empty();
             continue;
@@ -300,15 +286,11 @@ std::string baseKey(const std::string &merchant) {
         space = false;
         out += c;
     }
-    for (const char *prefix: kMerchantPrefixes) {
-        const std::string p(prefix);
-        if (out.compare(0, p.size(), p) == 0) out = out.substr(p.size());
-    }
     // Card texts carry per-payment references ("PAYPAL *NETFLIX 1111111111",
     // "AMZN Mktp DE*A1B2C3D4", "BILLA #1234"): drop those tokens so one
     // merchant keeps one key. A reference = a '#' token, 3+ digits, or a
     // long letters-and-digits mix; short tokens like "a1" stay.
-    return withoutReferences(out);
+    return withoutPrefixes(withoutReferences(withoutPrefixes(out)));
 }
 
 } // namespace

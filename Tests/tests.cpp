@@ -100,6 +100,7 @@ void testDailySeriesFiatScope();
 void testThirdTokenFeeSurvivesLoad();
 void testCardWalletWordMatch();
 void testSafety();
+void testCutParse();
 void testImportRules();
 void testTaxRules();
 void testOnchainProfile();
@@ -276,6 +277,7 @@ int main() {
     testFlows();
     testNfcore();
     testSafety();
+    testCutParse();
     testImportRules();
     testTaxRules();
 

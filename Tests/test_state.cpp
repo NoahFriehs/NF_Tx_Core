@@ -1887,6 +1887,14 @@ void testTradeRepublicStatement() {
 // Trade Republic's transaction export: the same booking as the statement,
 // gross income with its own tax rows, trades from the columns, and the
 // export superseding the statement on the days it covers.
+//! [statement] with one booking whose amounts cannot be read.
+static std::vector<std::string> withUnreadableLine(std::vector<std::string> statement) {
+    const auto amount = std::find(statement.begin(), statement.end(), "€ 1.000,00 € 1.010,00");
+    CHECK(amount != statement.end());
+    *amount = "1.000,00";
+    return statement;
+}
+
 void testTradeRepublicExport() {
     SECTION("trade republic export: detected, booked gross with tax rows, positions from the columns");
     {
@@ -1954,6 +1962,27 @@ void testTradeRepublicExport() {
         loaded.loadData(dir);
         CHECK(Tax::compute(loaded.getTransactions(), "") == out);
         std::filesystem::remove_all(dir);
+    }
+
+    SECTION("trade republic: a statement the export covers whole is accepted, also with an unreadable line");
+    {
+        auto csv = loadFixture("tr_transactions.csv");
+        std::string early = csv.at(1);   // widens the export's days to before the statement
+        for (size_t at = early.find("2025-"); at != std::string::npos; at = early.find("2025-", at)) early.replace(at, 5, "2024-");
+        early.replace(early.find("\"t13\""), 5, "\"t00\"");
+        csv.push_back(early);
+        auto statement = loadFixture("tr_statement.txt");
+        const auto check = [&](const std::vector<std::string> &file) {
+            DataHolder::getInstance().resetForTests();
+            CHECK(initWithData(csv, static_cast<int>(Mode::TradeRepublic), "tests.log", 0));
+            const bool accepted = appendWithData(file, static_cast<int>(Mode::TradeRepublic), "tests.log", 0);
+            const size_t failed = DataHolder::getInstance().getTransactionManager()->getFailedLines();
+            DataHolder::getInstance().resetForTests();
+            return std::make_pair(accepted, failed);
+        };
+        CHECK(check(statement) == std::make_pair(true, size_t{0}));
+        const auto [accepted, failed] = check(withUnreadableLine(statement));
+        CHECK(accepted && failed > 0);
     }
 
     SECTION("trade republic export: supersedes the statement on its days, in either order");

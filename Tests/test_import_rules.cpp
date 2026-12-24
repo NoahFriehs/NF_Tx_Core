@@ -153,9 +153,55 @@ void testExchanges() {
     CHECK_NEAR(held(*tm, "USD"), 45.0, 1e-9);
 }
 
+void testLooseCells() {
+    const auto timeOf = [](const std::string &cell) -> std::string {
+        const auto r = MappedCsv::parse({kCoinHeader, cell + ";Deposit;;;10.50;"}, coins());
+        if (r.rows.size() != 1) return "error";
+        char buf[32];
+        std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &r.rows[0].date);
+        return buf;
+    };
+    SECTION("mapped dates: the time survives a comma, a T without seconds and AM / PM");
+    CHECK(timeOf("01/02/2025 11:30 PM") == "2025-02-01 23:30:00");
+    CHECK(timeOf("01/02/2025 12:05:09 am") == "2025-02-01 00:05:09");
+    CHECK(timeOf("02.01.2025, 14:30") == "2025-01-02 14:30:00");
+    CHECK(timeOf("2025-01-02T10:30Z") == "2025-01-02 10:30:00");
+    CHECK(timeOf("2025-01-02T10:30:05.123Z") == "2025-01-02 10:30:05");
+    CHECK(timeOf("2025-01-02 10:30:05+02:00") == "2025-01-02 10:30:05");
+    CHECK(timeOf("02.01.2025") == "2025-01-02 00:00:00");
+    CHECK(timeOf("02.01.2025 Valuta") == "2025-01-02 00:00:00");
+    const auto us = MappedCsv::parse({kCoinHeader, "03/25/2025, 2:05 PM;Deposit;;;10.50;"}, coins());
+    CHECK(us.rows.size() == 1 && us.rows[0].date.tm_mon == 2 && us.rows[0].date.tm_hour == 14);
+
+    SECTION("mapped numbers: the digits of a unit are no digits of the number");
+    double v = 0;
+    CHECK(MappedCsv::parseNumber("100 1INCH", 0, v) && v == 100);
+    CHECK(MappedCsv::parseNumber("5 C98", 0, v) && v == 5);
+    CHECK(MappedCsv::parseNumber("7.5 LUNA2", '.', v) && v == 7.5);
+    CHECK(!MappedCsv::parseNumber("100 USD 5", 0, v));
+    CHECK(MappedCsv::parseNumber("1 234,56 EUR", ',', v) && std::fabs(v - 1234.56) < 1e-9);
+    CHECK(MappedCsv::parseNumber("EUR 1 234 567", ',', v) && v == 1234567);
+    CHECK(MappedCsv::parseNumber("1.5e-7 BTC", '.', v) && std::fabs(v - 1.5e-7) < 1e-15);
+    CHECK(MappedCsv::parseNumber("1234EUR", '.', v) && v == 1234);
+
+    SECTION("mapped cells: a currency sign is its currency");
+    MappedCsv::Profile signs = coins();
+    signs.columns["currency"] = "Cur";
+    const auto cur = MappedCsv::parse({std::string(kCoinHeader) + ";Cur", "2025-01-02;Deposit;;;10;;€", "2025-01-02;Deposit;;;10;;$",
+                                       "2025-01-02;Deposit;;;10;;£", "2025-01-02;Deposit;;;10;;chf"}, signs);
+    CHECK(cur.rows.size() == 4);
+    if (cur.rows.size() == 4)
+        CHECK(cur.rows[0].currency == "EUR" && cur.rows[1].currency == "USD" && cur.rows[2].currency == "GBP" && cur.rows[3].currency == "CHF");
+
+    SECTION("mapped errors: the line number is the file's, also after a line break in quotes");
+    const auto broken = MappedCsv::parse({kCoinHeader, "2025-01-02;Deposit;\"two", "lines\";;10;", "never;Deposit;;;10;"}, coins());
+    CHECK(broken.errors.size() == 1 && broken.errors[0].line == 4);
+}
+
 } // namespace
 
 void testImportRules() {
+    testLooseCells();
     testNumbers();
     testDates();
     testReversal();

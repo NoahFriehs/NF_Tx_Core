@@ -233,8 +233,8 @@ std::vector<std::string> alertCheck();
 //! the period/skip guards and the INSUFFICIENT markers). Stateless -
 //! no DataHolder access, callable from any thread. Empty result for an
 //! empty series. NOTE (dlsym surface contract): plain-C exported name,
-//! but NOT part of the tester's dlsym set (the app calls it through
-//! its JNI pair) - do not add it to the tester for that reason.
+//! but NOT part of the tester's dlsym set (the app reaches it through
+//! an nfcore verb) - do not add it to the tester for that reason.
 std::string computeReturns(const std::string &series);
 
 //! The parse mode a file's first lines ask for (TransactionParser::
@@ -251,7 +251,7 @@ std::vector<std::string> coreQuery(const std::string &query);
 //! The mapping screen's preview of [lines] read through the profile line
 //! [profileLine] (MappedCsv::preview: SIG / ROW / ERR / SUM lines); {"BAD"}
 //! for a malformed profile. Stateless - callable from any thread; not in
-//! the tester's dlsym set (the app calls it through its JNI pair).
+//! the tester's dlsym set (the app reaches it through an nfcore verb).
 std::vector<std::string> previewMapped(const std::vector<std::string> &lines, const std::string &profileLine);
 
 //! The built-in mapping profiles as profile lines (MP;...). Stateless.

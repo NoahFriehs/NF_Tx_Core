@@ -23,6 +23,13 @@ struct Source {
     std::vector<int> ids;
 };
 
+//! A payment to come: the one of a year before, for today's shares.
+struct Expected {
+    long long day;
+    std::string name;
+    double amount;
+};
+
 struct Month {
     double gross = 0;
     double tax = 0;
@@ -40,7 +47,8 @@ std::string sourceOf(const Tax::IncomeRow &r) {
 std::string cadenceOf(const std::vector<long long> &days, long long today) {
     std::vector<long long> recent;
     for (long long d: days)
-        if (d > today - 2 * kYear) recent.push_back(d);
+        // Two bookings of one day (two brokers) are one payment day.
+        if (d > today - 2 * kYear && (recent.empty() || recent.back() != d)) recent.push_back(d);
     if (recent.size() < 2) return "IRREGULAR";
     std::vector<long long> gaps;
     for (size_t i = 1; i < recent.size(); ++i) gaps.push_back(recent[i] - recent[i - 1]);
@@ -69,8 +77,7 @@ namespace Income {
 std::vector<std::string> compute(const Tax::IncomeData &data, long long today) {
     std::map<std::string, Month> months;
     std::map<std::string, Source> sources;
-    std::vector<std::pair<long long, std::string>> expectedKeys;
-    std::vector<std::string> expected;
+    std::vector<Expected> expected;
     double gross12m = 0, tax12m = 0;
     int unpriced = 0;
 
@@ -92,9 +99,13 @@ std::vector<std::string> compute(const Tax::IncomeData &data, long long today) {
         const std::string name = sourceOf(r);
         Source &s = sources[name];
         s.grossAll += r.gross;
-        ++s.payments;
-        s.lastDay = std::max(s.lastDay, day);
-        s.days.push_back(day);
+        // A payment taken back is no payment of its own.
+        const bool takenBack = r.gross < 0;
+        if (!takenBack) {
+            ++s.payments;
+            s.lastDay = std::max(s.lastDay, day);
+            s.days.push_back(day);
+        }
         s.ids.push_back(r.id);
         if (!inWindow) continue;
         s.gross12m += r.gross;
@@ -108,11 +119,23 @@ std::vector<std::string> compute(const Tax::IncomeData &data, long long today) {
             if (r.heldQty > 1e-9) amount = r.gross / r.heldQty * now;
             else s.noQty = true;
         }
+        if (takenBack) {
+            // The newest payments of the source lose what was taken back.
+            for (auto e = expected.rbegin(); e != expected.rend() && amount < 0; ++e) {
+                if (e->name != name) continue;
+                const double part = std::min(e->amount, -amount);
+                e->amount -= part;
+                s.projected -= part;
+                amount += part;
+            }
+            continue;
+        }
         if (amount <= 0) continue;
         s.projected += amount;
-        expectedKeys.emplace_back(day + kYear, name);
-        expected.push_back("IX;" + DateUtil::isoDay(day + kYear) + ";" + name + ";" + num(amount));
+        expected.push_back({day + kYear, name, amount});
     }
+    expected.erase(std::remove_if(expected.begin(), expected.end(), [](const Expected &e) { return e.amount < 0.005; }),
+                   expected.end());
 
     std::vector<std::string> out;
     double projected = 0;
@@ -132,11 +155,8 @@ std::vector<std::string> compute(const Tax::IncomeData &data, long long today) {
     out.push_back("IT;" + num(gross12m) + ";" + num(gross12m - tax12m) + ";" + num(projected));
 
     // The calendar in date order.
-    std::vector<size_t> order(expected.size());
-    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-    std::stable_sort(order.begin(), order.end(),
-                     [&](size_t a, size_t b) { return expectedKeys[a].first < expectedKeys[b].first; });
-    for (size_t i: order) out.push_back(expected[i]);
+    std::stable_sort(expected.begin(), expected.end(), [](const Expected &a, const Expected &b) { return a.day < b.day; });
+    for (const auto &e: expected) out.push_back("IX;" + DateUtil::isoDay(e.day) + ";" + e.name + ";" + num(e.amount));
 
     for (const auto &[key, m]: months) out.push_back("II;M:" + key + ";" + joinIds(m.ids));
     for (const auto &[name, s]: sources) out.push_back("II;S:" + name + ";" + joinIds(s.ids));

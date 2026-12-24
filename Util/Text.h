@@ -11,6 +11,13 @@ namespace TextUtil {
 std::string lower(std::string s);
 std::string upper(std::string s);
 
+//! [lower] plus the Latin-1 capitals of UTF-8 ("Ö", "É").
+std::string lowerLatin(const std::string &s);
+
+//! [word] stands in [text] with no letter or digit beside it (a UTF-8 byte
+//! counts as a letter).
+bool containsWord(std::string_view text, std::string_view word);
+
 //! Every field between [sep]s, empty ones included ("a;;b;" -> a, "", b,
 //! ""; "" -> one empty field). No escapes: the sheet's ';;' escape is
 //! SheetSerde::splitLine.

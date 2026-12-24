@@ -174,7 +174,30 @@ static void testIncomeForeignRate() {
     if (priced != nullptr) CHECK_NEAR(priced->gross, 12.5 * 0.9, 1e-9);
 }
 
+static void testIncomeSameDayAndReversal() {
+    SECTION("income: a payment booked in two rows on one day keeps its quarterly rhythm");
+    Tax::IncomeData data;
+    int id = 1;
+    for (const auto &[y, m]: std::vector<std::pair<int, int>>{{2025, 3}, {2025, 6}, {2025, 9}, {2025, 12}})
+        for (int k = 0; k < 2; ++k) data.rows.push_back(pay(id++, y, m, 15, "IE00B3XXRP09", 5, 10));
+    data.held["IE00B3XXRP09"] = 10;
+    const long long today = DateUtil::epochDay(2025, 12, 31);
+    auto out = Income::compute(data, today);
+    CHECK(std::any_of(out.begin(), out.end(), [](const std::string &l) { return l.rfind("IS;IE00B3XXRP09;", 0) == 0 && l.find(";QUARTERLY;") != std::string::npos; }));
+
+    SECTION("income: a payment taken back is not expected again");
+    Tax::IncomeData taken;
+    taken.held["US0378331005"] = 10;
+    taken.rows = {pay(1, 2025, 10, 1, "US0378331005", 10, 10), pay(2, 2025, 10, 3, "US0378331005", -10, 10),
+                  pay(3, 2025, 10, 4, "US0378331005", 9, 10)};
+    out = Income::compute(taken, today);
+    CHECK(countPrefix(out, "IX;") == 1);
+    CHECK(has(out, "IX;2026-10-04;US0378331005;9"));
+    CHECK(std::any_of(out.begin(), out.end(), [](const std::string &l) { return l.rfind("IS;US0378331005;9;9;2;", 0) == 0 && l.substr(l.rfind(';')) == ";9"; }));
+}
+
 void testIncome() {
+    testIncomeSameDayAndReversal();
     testIncomeForeignRate();
     testIncomeFlags();
     testIncomeCadenceAndProjection();

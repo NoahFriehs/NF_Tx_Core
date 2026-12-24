@@ -95,9 +95,9 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
             s.withheld = num(f[9]);
         } else if (f[0] == "TW" && f.size() >= 4 &&
                    (f[1] == "INCOMPLETE" || f[1] == "DEEMED" || f[1] == "NETSALE" || f[1] == "OPT2022" ||
-                    f[1] == "OPT2022ON" || f[1] == "OLDREWARD" || f[1] == "LEFTOUT")) {
+                    f[1] == "OPT2022ON" || f[1] == "OLDREWARD" || f[1] == "LEFTOUT" || f[1] == "UNCOVEREDIN")) {
             if (!whole(f[2], year)) continue;
-            years[year].warnings.emplace_back(f[1], f[3]);
+            years[year].warnings.emplace_back(f[1] == "UNCOVEREDIN" ? "UNCOVERED" : f[1], f[3]);
             if (f[1] == "LEFTOUT") years[year].leftOut = true;
         }
     }

@@ -166,7 +166,8 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
                                    int year, int month) {
     struct Agg {
         std::string merchant;
-        SpendCategory category = SpendCategory::Other;
+        //! What its rows count as, by money: it stands under the largest.
+        std::map<SpendCategory, double> byCategory;
         double eur = 0.0;
         int payments = 0;
     };
@@ -176,8 +177,8 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
         auto [it, fresh] = byKey.emplace(r.key, Agg());
         if (fresh) {
             it->second.merchant = displayMerchant(r.merchant);
-            it->second.category = categoryOf(r, overrides);
         }
+        it->second.byCategory[categoryOf(r, overrides)] += r.eur;
         it->second.eur += r.eur;
         if (r.eur > 0.0) ++it->second.payments;
     }
@@ -186,8 +187,10 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
                      [](const auto &a, const auto &b) { return a.second.eur > b.second.eur; });
     std::vector<std::string> lines;
     for (const auto &[key, a]: sorted) {
+        const auto main = std::max_element(a.byCategory.begin(), a.byCategory.end(),
+                                           [](const auto &x, const auto &y) { return x.second < y.second; });
         lines.push_back("MER;" + SheetSerde::escapeField(a.merchant) + ";" +
-                        spendCategoryToken(a.category) + ";" + SheetSerde::formatCents(a.eur) + ";" +
+                        spendCategoryToken(main->first) + ";" + SheetSerde::formatCents(a.eur) + ";" +
                         std::to_string(a.payments) + ";" + (overrides.count(key) ? "1" : "0"));
     }
     return lines;

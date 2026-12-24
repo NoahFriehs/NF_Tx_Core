@@ -1,6 +1,9 @@
 // Core unit tests: CSV export, return metrics, mode detection, spending, watchlist, manual entry.
 
 #include "test_util.h"
+#include "../ReturnMetrics.h"
+#include <sstream>
+#include <array>
 
 void testCsvExport() {
     DataHolder::getInstance().resetForTests();
@@ -181,7 +184,46 @@ static std::string rates(const std::string &result) {
     return out;
 }
 
+static void testReturnsWithNegativeDust() {
+    SECTION("returns: a sold-out wallet a hair below zero backs the return, a real minus does not");
+    const auto twr = [](const char *rest) {
+        std::string series = "R;2025-01-01;1000.000000;0.000000\nR;2025-02-15;1100.000000;0.000000\n"
+                             "R;2025-03-01;";
+        return ReturnMetrics::compute(series + rest + ";-1100.000000\nR;2025-03-20;" + rest + ";0.000000");
+    };
+    CHECK(twr("-0.090000").find("VALUATION") == std::string::npos);
+    CHECK(twr("-0.090000").rfind("TWR;0.0999", 0) == 0 || twr("-0.090000").rfind("TWR;0.1", 0) == 0);
+    CHECK(twr("-20.000000").find("VALUATION") != std::string::npos);
+}
+
+static void testExportTextIsNoFormula() {
+    SECTION("export: a text a spreadsheet would run or misquote goes out marked and comes back as it was");
+    for (const char *text: {"=1+1", "+43 660", "-5 Rabatt", "@home", "\"half quote", "%3Dplain", "100% =ok"}) {
+        auto tm = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")});
+        TransactionStruct s = tm->getTransactions().front().getTransactionData().getTransactionStruct();
+        s.description = text;
+        BaseTransaction tx;
+        tx.setTransactionData(s);
+        TransactionManager one;
+        std::vector<BaseTransaction> rows{tx};
+        one.setTransactions(rows, Mode::CDC);
+        one.processTransactions();
+        const std::string file = CsvExport::buildCsvFile(one, BalanceSheet(), SheetSerde::todayWallClock());
+        for (const char first: {'=', '+', '-', '@', '"'}) CHECK(file.find(std::string(";BTC;") + first) == std::string::npos);
+        std::vector<std::string> lines;
+        std::istringstream in(file);
+        for (std::string line; std::getline(in, line);) lines.push_back(line);
+        DataHolder::getInstance().resetForTests();
+        CHECK(initWithData(lines, static_cast<int>(Mode::OwnExport), "tests.log", 0));
+        const auto &back = DataHolder::getInstance().getTransactionManager()->getTransactions();
+        CHECK(back.size() == 1 && back.front().getTransactionData().description == text);
+        DataHolder::getInstance().resetForTests();
+    }
+}
+
 void testReturnMetrics() {
+    testReturnsWithNegativeDust();
+    testExportTextIsNoFormula();
     SECTION("portfolio-return metric: hand-computed TWR + MWR/IRR fixtures");
 
     // Two-deposit drift: +10 % price, a 50 EUR deposit mid-way, +10 % on
@@ -517,7 +559,44 @@ void testCurveTwelveColumns() {
     CHECK((coreQuery("SPEND;2026-04") == std::vector<std::string>{"CAT;GROCERIES;42.5;1", "CAT;DINING;125;1"}));
 }
 
+static void testMerchantRules() {
+    SECTION("spending: a shop's name inside another word is not that shop");
+    const auto categoryFor = [](const std::string &name) {
+        return std::string(spendCategoryToken(Spending::categoryOf(spendRow(name, 2025, 1, 2, 10), {})));
+    };
+    CHECK(categoryFor("Craft Brewery") != "GROCERIES");
+    CHECK(categoryFor("Ristorante Garibaldi") == "DINING");
+    CHECK(categoryFor("Billabong") != "GROCERIES");
+    CHECK(categoryFor("Verkehrsverbund Ost-Region") == "TRANSPORT");
+    CHECK(categoryFor("Stromboli") == "DINING");
+    CHECK(categoryFor("Zaragoza") != "SHOPPING");
+    CHECK(categoryFor("REWE Markt") == "GROCERIES" && categoryFor("ALDI SÜD") == "GROCERIES");
+    CHECK(categoryFor("BILLA PLUS 1234") == "GROCERIES" && categoryFor("Verbund AG") == "UTILITIES");
+    CHECK(categoryFor("Stromrechnung") == "UTILITIES" && categoryFor("ZARA Wien") == "SHOPPING");
+
+    SECTION("spending: a merchant's shown name leads back to its rows");
+    for (const char *text: {"SP*ALLBIRDS", "CRV*SP*ALLBIRDS", "SQ *SP Allbirds", "SP ALLBIRDS", "SP *ALLBIRDS", "Refund: SP*ALLBIRDS"}) {
+        CHECK(Spending::merchantKey(text) == "allbirds");
+        CHECK(Spending::merchantKey(Spending::displayMerchant(text)) == "allbirds");
+    }
+
+    SECTION("spending: a merchant stands under the category most of its money went to");
+    SpendRow food = spendRow("Erika Muster", 2025, 1, 3, 45), rent = spendRow("Erika Muster", 2025, 1, 5, 700);
+    food.keywordText = "Restaurant";
+    rent.keywordText = "Miete";
+    const auto list = Spending::merchants({food, rent}, {}, 2025, 1);
+    CHECK(list.size() == 1 && list.front() == "MER;Erika Muster;HOUSING;745;2;0");
+
+    SECTION("spending: a payment on the month's last day goes back to the 31st");
+    std::vector<SpendRow> ends;
+    for (const auto &[y, m, d]: std::vector<std::array<int, 3>>{{2026, 10, 31}, {2026, 11, 30}, {2026, 12, 31}, {2027, 1, 31}, {2027, 2, 28}})
+        ends.push_back(spendRow("Hosting", y, m, d, 9));
+    const auto rec = Spending::recurring(ends, {}, DateUtil::epochDay(2027, 3, 2));
+    CHECK(rec.size() == 1 && rec.front().find(";2027-02-28;2027-03-31;") != std::string::npos);
+}
+
 void testSpending() {
+    testMerchantRules();
     DataHolder::getInstance().resetForTests();
     SECTION("spending: merchant keys and the category table");
     CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify");

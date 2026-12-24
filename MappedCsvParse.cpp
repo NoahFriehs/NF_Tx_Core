@@ -31,6 +31,15 @@ std::string nameOf(const std::string &cell) {
 // An asset or currency cell as a code.
 std::string codeOf(const std::string &cell) { return TextUtil::upper(nameOf(cell)); }
 
+// A currency cell: a sign stands for its currency.
+std::string currencyOf(const std::string &cell) {
+    const std::string code = codeOf(cell);
+    if (code == "€") return "EUR";
+    if (code == "$" || code == "US$") return "USD";
+    if (code == "£") return "GBP";
+    return code;
+}
+
 // The cash direction a kind books when the file holds magnitudes.
 double directionOf(Kind kind) {
     switch (kind) {
@@ -97,7 +106,44 @@ bool readInt(const std::string &s, size_t &pos, int width, int &out) {
     return true;
 }
 
-bool parseWithFormat(const std::string &s, const std::string &format, std::tm &out) {
+//! The clock an "11:30 PM" means, from the 12-hour [hour] and the text after the time.
+bool applyHalfDay(const std::string &tail, int &hour) {
+    std::string mark;
+    for (char c: tail) {
+        if (std::isalpha(static_cast<unsigned char>(c))) mark += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        else if (c != ' ' && c != '.') break;
+    }
+    if (mark != "am" && mark != "pm") return true;
+    if (hour < 1 || hour > 12) return mark == "pm" && hour > 12;   // "14:30 PM" is 14:30
+    hour = hour % 12 + (mark == "pm" ? 12 : 0);
+    return true;
+}
+
+//! The first "H:MM" or "H:MM:SS" in [tail], what follows a date a format
+//! without a time read ("02.01.2025, 14:30"); none = midnight.
+bool readTimeIn(const std::string &tail, std::tm &tm) {
+    for (size_t i = 0; i < tail.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(tail[i])) || (i > 0 && std::isdigit(static_cast<unsigned char>(tail[i - 1])))) continue;
+        size_t pos = i;
+        int hour = 0, minute = 0, second = 0;
+        if (!readInt(tail, pos, 2, hour) || hour > 23 || pos >= tail.size() || tail[pos] != ':') continue;
+        const size_t minuteAt = ++pos;
+        if (!readInt(tail, pos, 2, minute) || pos - minuteAt != 2 || minute > 59) continue;
+        if (pos + 1 < tail.size() && tail[pos] == ':' && std::isdigit(static_cast<unsigned char>(tail[pos + 1]))) {
+            ++pos;
+            if (!readInt(tail, pos, 2, second) || second > 60) continue;
+        }
+        if (!applyHalfDay(tail.substr(pos), hour)) return false;
+        tm.tm_hour = hour;
+        tm.tm_min = minute;
+        tm.tm_sec = second;
+        return true;
+    }
+    return true;
+}
+
+//! [findTime]: a format without a time still reads one that follows the date.
+bool parseWithFormat(const std::string &s, const std::string &format, std::tm &out, bool findTime = false) {
     std::tm tm{};
     tm.tm_mday = 1;
     int year = -1, month = -1, day = -1;
@@ -151,6 +197,12 @@ bool parseWithFormat(const std::string &s, const std::string &format, std::tm &o
     if (day > kDays[month - 1]) return false;
     const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
     if (month == 2 && day == 29 && !leap) return false;
+    const std::string tail = s.substr(pos);
+    if (format.find("%H") != std::string::npos) {
+        if (!applyHalfDay(tail, tm.tm_hour)) return false;
+    } else if (findTime && !readTimeIn(tail, tm)) {
+        return false;
+    }
     tm.tm_year = year - 1900;
     tm.tm_mon = month - 1;
     tm.tm_mday = day;
@@ -194,6 +246,17 @@ bool groupsThousands(const std::string &s, char decimal) {
 
 } // namespace
 
+namespace {
+
+// The digits at [at], after a blank, are the next group of three ("1 234").
+bool continuesGroups(const std::string &t, size_t at) {
+    size_t n = 0;
+    while (at + n < t.size() && std::isdigit(static_cast<unsigned char>(t[at + n]))) ++n;
+    return n == 3;
+}
+
+} // namespace
+
 bool parseNumber(const std::string &raw, char decimal, double &out) {
     std::string s;
     bool negative = false;
@@ -224,8 +287,25 @@ bool parseNumber(const std::string &raw, char decimal, double &out) {
             }
             if (e.size() > 1) return false;   // "1e+" without digits
         }
+        if (std::isdigit(c) && std::any_of(s.begin(), s.end(), [](unsigned char d) { return std::isdigit(d) != 0; })) {
+            // A code after the number may hold digits: "5 C98", "100 1INCH".
+            const size_t blank = t.find_last_of(' ', i);
+            if (blank != std::string::npos && t.find_first_not_of(' ', blank + 1) == i && !continuesGroups(t, i)) {
+                const size_t end = std::min(t.find(' ', i), t.size());
+                if (!std::any_of(t.begin() + static_cast<long>(i), t.begin() + static_cast<long>(end),
+                                 [](unsigned char l) { return std::isalpha(l) != 0; }))
+                    return false;   // a second number
+                i = end - 1;
+                continue;
+            }
+        }
         if (std::isdigit(c) || c == '.' || c == ',') {
             s += static_cast<char>(c);
+        } else if (std::isalpha(c) && !s.empty() && std::isdigit(static_cast<unsigned char>(s.back()))) {
+            // The unit of the number, whole ("LUNA2"); a number after it is a second one.
+            const size_t end = std::min(t.find(' ', i), t.size());
+            if (t.find_first_of("0123456789", end) != std::string::npos) return false;
+            i = end - 1;
         } else if (c == '-') {
             if (s.empty() || i + 1 == t.size()) negative = !negative;
             else return false;   // a minus inside the digits: not a number
@@ -343,7 +423,7 @@ bool parseDate(const std::string &raw, const std::string &format, std::tm &out) 
             "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%d.%m.%y",
             "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y"};
     for (const auto &f: kAuto)
-        if (parseWithFormat(s, f, out)) return true;
+        if (parseWithFormat(s, f, out, true)) return true;
     return false;
 }
 
@@ -363,7 +443,8 @@ int findHeader(const std::vector<std::string> &lines, const Profile &profile, bo
 
 Result parse(const std::vector<std::string> &physical, const Profile &profile) {
     Result result;
-    const std::vector<std::string> lines = joinQuotedRecords(physical, profile.delimiter);
+    std::vector<size_t> startLines;
+    const std::vector<std::string> lines = joinQuotedRecords(physical, profile.delimiter, 20, &startLines);
     result.header = findHeader(lines, profile, true);
     if (result.header < 0) return result;
     const std::vector<std::string> cells = headerCells(lines[result.header], profile.delimiter);
@@ -373,7 +454,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         if (it != cells.end()) col[field] = static_cast<size_t>(it - cells.begin());
     }
     if (col.count("date") == 0) {
-        result.errors.push_back({static_cast<size_t>(result.header) + 1, "columns"});
+        result.errors.push_back({startLines[static_cast<size_t>(result.header)] + 1, "columns"});
         result.header = -1;
         return result;
     }
@@ -391,7 +472,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
     const auto readDate = [&](const std::string &text, std::tm &out) {
         if (american)
             for (const char *format: {"%m/%d/%Y %H:%M:%S", "%m/%d/%Y %H:%M", "%m/%d/%Y"})
-                if (parseDate(text, format, out)) return true;
+                if (parseWithFormat(trim(text), format, out, true)) return true;
         return parseDate(text, profile.dateFormat, out);
     };
     for (size_t i = static_cast<size_t>(result.header) + 1; i < lines.size(); ++i) {
@@ -409,7 +490,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
             return !c.empty() && parseNumber(c, decimal, out);
         };
         Row row;
-        row.line = i + 1;
+        row.line = startLines[i] + 1;
         if (!readDate(cell("date"), row.date)) {
             result.errors.push_back({row.line, "date"});
             continue;
@@ -496,7 +577,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         }
         row.fee = std::fabs(fee);
         row.tax = std::fabs(tax);
-        row.currency = codeOf(cell("currency"));
+        row.currency = currencyOf(cell("currency"));
         if (row.currency.empty()) row.currency = profile.currency;
         row.name = cell("name");
         row.id = cell("id");
