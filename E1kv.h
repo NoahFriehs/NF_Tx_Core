@@ -47,6 +47,8 @@ constexpr double kCreditableWhtRate = 0.15;
 //!       SPEC_LOSS (a net speculation loss: not offsettable, <arg> = it),
 //!       and the Tax warnings OPT2022 / OPT2022ON / OLDREWARD /
 //!       LEFTOUT (then never FREIGRENZE: the income is not known in full).
+//!       NOTAXROW (<arg> = gains at a withholding provider whose file names no
+//!       KESt: KZ 899 lacks it).
 //!   "KZ;<year>;801;..." the E1 line (speculation income), a positive net.
 std::vector<std::string> compute(const std::vector<std::string> &taxLines,
                                  const std::map<int, double> &foreignWht = {});

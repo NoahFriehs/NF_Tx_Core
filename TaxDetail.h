@@ -32,6 +32,9 @@ inline constexpr double kRate = 0.275;
 inline constexpr double kInterestRate = 0.25;
 // Trade Republic withholds the Austrian KESt from this year on.
 inline constexpr int kWithheldFromYear = 2025;
+// Austrian crypto providers (Bitpanda) must withhold it on income from this
+// year on (income after 31.12.2023).
+inline constexpr int kCryptoWithheldFromYear = 2024;
 
 inline std::string dayOf(const std::tm &t) {
     return DateUtil::isoDay(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
@@ -81,6 +84,10 @@ struct Event {
     bool net = false;
     //! A broker tax row of its own ("Steuern"), not a deemed-distribution tax.
     bool brokerTaxRow = false;
+    //! KESt withheld on crypto income (a crypto figure, not a securities one).
+    bool cryptoTax = false;
+    //! A domestic sale from a file that does not name the KESt withheld.
+    bool taxUnknown = false;
     //! The KESt withheld on a fund's deemed distribution.
     bool deemedTax = false;
     //! A sale booked from the broker's statement (proceeds after its tax).

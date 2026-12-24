@@ -75,8 +75,12 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!       27.5 % of a positive net; rewards = coins received at cost 0;
 //!       spec* = the old regime's speculation income, taxed at the
 //!       progressive rate - not in net or estimate)
-//!   "TD;<YYYY-MM-DD>;<coin>;<qty>;<proceeds>;<basis>;<gain>;<ALT|NEU|SPEC>" per
-//!       disposal portion, chronological
+//!   "TX;<year>;<gains>;<losses>;<income>;<withheld>;<unknown>" the part of
+//!       the TY figures an Austrian provider withheld the KESt on (a domestic
+//!       mapping profile, Bitpanda from 2024) and that KESt; unknown = gains
+//!       whose file does not name it (BlockPit's copy)
+//!   "TD;<YYYY-MM-DD>;<coin>;<qty>;<proceeds>;<basis>;<gain>;<ALT|NEU|SPEC>[;D]" per
+//!       disposal portion, chronological; D = at a provider that withholds
 //!   "TS;<year>;<gains>;<losses>;<dividends>;<interest>;<net>;<kest>;<withheld>;<WITHHELD|OWED>;<disposals>;<deemed>"
 //!       per year with a security sale, dividend, interest, tax row or
 //!       deemed distribution (net = gains - losses + dividends + interest +
@@ -88,7 +92,7 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!   "TC;<year>;<base>;<interest>;<estimate>;<withheld>" per year: crypto and
 //!       securities offset (base = crypto net + securities gains - losses +
 //!       dividends + deemed; estimate = 27.5 % of a positive base + 25 % of
-//!       the interest; withheld = the securities' withheld KESt)
+//!       the interest; withheld = the KESt withheld on both)
 //!   "TK;<year>;<F|D>;<gains>;<losses>;<dividends>;<fundDistributions>;<interest>;<deemed>;<withheld>"
 //!       the year's securities figures split for the E1kv: D = the KESt was
 //!       withheld (Trade Republic from 2025, a domestic mapping profile,

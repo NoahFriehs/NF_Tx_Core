@@ -8,6 +8,7 @@
 #include <ctime>
 #include "TransactionManager.h"
 #include "RowSource.h"
+#include "TradeRepublic.h"
 #include "Transaction/Bitpanda.h"
 #include "FileLog.h"
 #include "ParseBudget.h"
@@ -348,7 +349,55 @@ private:
     std::map<std::string, std::string> renamed;   // the exchange's ticker -> BlockPit's
 };
 
+// The ids of [rows] BlockPit holds too.
+std::set<int> heldByBlockPit(BlockPitLegs &blockPit, const std::vector<const BaseTransaction *> &rows) {
+    // The ids first: a match by amount must not take a leg an id names.
+    std::vector<bool> gone(rows.size(), false);
+    for (size_t i = 0; i < rows.size(); ++i) gone[i] = blockPit.takeById(*rows[i]);
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (!gone[i]) gone[i] = blockPit.takeByLegs(*rows[i]) || blockPit.takeSplit(*rows[i]);
+    blockPit.takeRenames(rows, gone);
+    blockPit.takeCollected(rows, gone);
+    std::set<int> ids;
+    std::map<int, const BaseTransaction *> byId;
+    for (const auto *tx: rows) byId[tx->getTransactionId()] = tx;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (!gone[i]) continue;
+        const BaseTransaction &tx = *rows[i];
+        ids.insert(tx.getTransactionId());
+        // A mapped or Trade Republic trade is two rows, the cash booked just
+        // before the asset: BlockPit's trade moves that cash itself.
+        const std::string &hash = tx.getTransactionHash();
+        if (!RowHash::isMapped(hash) && !TrStatement::isTradeRepublicHash(hash)) continue;
+        const auto cash = byId.find(tx.getTransactionId() - 1);
+        if (cash == byId.end() || cash->second->getTransactionHash() != hash ||
+            !BaseTransaction::isFiatCurrency(cash->second->getCurrencyType()))
+            continue;
+        std::tm a = tx.getTransactionData().transactionDate, b = cash->second->getTransactionData().transactionDate;
+        if (timegm(&a) == timegm(&b)) ids.insert(cash->first);
+    }
+    return ids;
+}
+
 } // namespace
+
+size_t TransactionManager::dropBookedBlockPitOverlaps(int firstNewId) {
+    BlockPitLegs blockPit;
+    std::vector<const BaseTransaction *> rows;
+    for (const auto &tx: transactions) {
+        if (isBlockPitRow(tx)) blockPit.add(tx);
+        else if (tx.getTransactionId() >= firstNewId) rows.push_back(&tx);
+    }
+    if (blockPit.empty() || rows.empty()) return 0;
+    const std::set<int> ids = heldByBlockPit(blockPit, rows);
+    if (ids.empty()) return 0;
+    const auto trades = std::count_if(rows.begin(), rows.end(), [&](const BaseTransaction *tx) {
+        return ids.count(tx->getTransactionId()) > 0 && !BaseTransaction::isFiatCurrency(tx->getCurrencyType());
+    });
+    removeTransactionsWhere([&](const BaseTransaction &tx) { return ids.count(tx.getTransactionId()) > 0; },
+                            "already in the BlockPit export");
+    return static_cast<size_t>(trades);
+}
 
 size_t TransactionManager::dropBlockPitOverlaps(std::vector<BaseTransaction> &fresh, bool freshIsBlockPit) {
     // BlockPit gathers the exchanges' rows: next to an exchange's own
@@ -362,16 +411,7 @@ size_t TransactionManager::dropBlockPitOverlaps(std::vector<BaseTransaction> &fr
     std::vector<const BaseTransaction *> rows;
     for (const auto &tx: freshIsBlockPit ? transactions : fresh)
         if (!freshIsBlockPit || !isBlockPitRow(tx)) rows.push_back(&tx);
-    // The ids first: a match by amount must not take a leg an id names.
-    std::vector<bool> gone(rows.size(), false);
-    for (size_t i = 0; i < rows.size(); ++i) gone[i] = blockPit.takeById(*rows[i]);
-    for (size_t i = 0; i < rows.size(); ++i)
-        if (!gone[i]) gone[i] = blockPit.takeByLegs(*rows[i]) || blockPit.takeSplit(*rows[i]);
-    blockPit.takeRenames(rows, gone);
-    blockPit.takeCollected(rows, gone);
-    std::set<int> ids;
-    for (size_t i = 0; i < rows.size(); ++i)
-        if (gone[i]) ids.insert(rows[i]->getTransactionId());
+    const std::set<int> ids = heldByBlockPit(blockPit, rows);
     const auto matched = [&](const BaseTransaction &tx) { return ids.count(tx.getTransactionId()) > 0; };
     size_t dropped = 0;
     if (freshIsBlockPit) {

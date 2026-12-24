@@ -1071,8 +1071,8 @@ void testTaxOverview() {
         const std::string px = "PX;ETH;2024-02-01;2000|PX;BTC;2024-03-01;5000";
         const auto plain = Tax::compute(tm->getTransactions(), px);
         // Unmarked: both valued on arrival, no income.
-        CHECK(hasLine(plain, "TD;2024-06-01;ETH;1;3000;2000;1000;NEU"));
-        CHECK(hasLine(plain, "TD;2024-07-01;BTC;0.1;6000;500;5500;NEU"));
+        CHECK(hasLine(plain, "TD;2024-06-01;ETH;1;3000;2000;1000;NEU;D"));
+        CHECK(hasLine(plain, "TD;2024-07-01;BTC;0.1;6000;500;5500;NEU;D"));
         CHECK(std::none_of(plain.begin(), plain.end(), [](const std::string &l) { return l.rfind("TOI;", 0) == 0; }));
 
         // ETH a payment, BTC a gift whose donor bought it in 2020 for 300.
@@ -1082,14 +1082,14 @@ void testTaxOverview() {
         };
         const auto out = Tax::compute(tm->getTransactions(), px, {}, {}, marks);
         CHECK(hasLine(out, "TOI;2024;2000"));
-        CHECK(hasLine(out, "TD;2024-06-01;ETH;1;3000;2000;1000;NEU"));
+        CHECK(hasLine(out, "TD;2024-06-01;ETH;1;3000;2000;1000;NEU;D"));
         // The donor's 2020 buy: Alt, tax-free.
-        CHECK(hasLine(out, "TD;2024-07-01;BTC;0.1;6000;300;5700;ALT"));
+        CHECK(hasLine(out, "TD;2024-07-01;BTC;0.1;6000;300;5700;ALT;D"));
 
         // A gift without the donor's cost: basis 0 + the warning.
         const std::vector<Tax::Received> bare{{"BTC", "2024-03-01 10:00", 0.1, true, -1, ""}};
         const auto noCost = Tax::compute(tm->getTransactions(), px, {}, {}, bare);
-        CHECK(hasLine(noCost, "TD;2024-07-01;BTC;0.1;6000;0;6000;NEU"));
+        CHECK(hasLine(noCost, "TD;2024-07-01;BTC;0.1;6000;0;6000;NEU;D"));
         CHECK(hasLine(noCost, "TW;GIFTBASIS;BTC;2024-03-01"));
         // Another amount does not match the mark.
         const std::vector<Tax::Received> other{{"BTC", "2024-03-01 10:00", 0.2, true, -1, ""}};
@@ -1113,12 +1113,12 @@ void testTaxOverview() {
         // Neu at 15000; sold for 30000 -> a taxable 15000.
         CHECK(hasLine(out, "TD;2023-01-01;BTC;1;15000;6000;9000;ALT"));
         CHECK(hasLine(out, "TY;2023;0;0;15000;0;0;1;0;0;0;0"));
-        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;15000;15000;NEU"));
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;15000;15000;NEU;D"));
         CHECK(hasLine(out, "TY;2024;15000;0;0;15000;4125;1;0;0;0;0"));
         // Without the swap day's price: flagged, the ETH at cost 0.
         const auto noPx = Tax::compute(tm->getTransactions(), "PX;BTC;2020-01-01;6000");
         CHECK(hasLine(noPx, "TW;NOPRICE;BTC;2023-01-01"));
-        CHECK(hasLine(noPx, "TD;2024-01-01;ETH;20;30000;0;30000;NEU"));
+        CHECK(hasLine(noPx, "TD;2024-01-01;ETH;20;30000;0;30000;NEU;D"));
     }
 
     SECTION("tax: two swap rows in one minute each carry their own basis (BlockPit)");
@@ -1133,8 +1133,8 @@ void testTaxOverview() {
                 bpLine("01.02.2024 10:00:00", "Kraken", "Trade", "ADA", "1000", "EUR", "1500"),
         }, Mode::BlockPit);
         const auto out = Tax::compute(tm->getTransactions(), "");
-        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;10000;20000;NEU"));
-        CHECK(hasLine(out, "TD;2024-02-01;ADA;1000;1500;1000;500;NEU"));
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;10000;20000;NEU;D"));
+        CHECK(hasLine(out, "TD;2024-02-01;ADA;1000;1500;1000;500;NEU;D"));
     }
 
     SECTION("tax: a Kraken trade quoted in a coin is a swap that carries the basis");
@@ -1212,11 +1212,11 @@ void testTaxOverview() {
         // Alt BTC held five months: speculation 2000; the ETH is a fresh
         // Alt lot at 8000 and its 2024 sale tax-free.
         CHECK(hasLine(out, "TD;2020-06-01;BTC;1;8000;6000;2000;SPEC"));
-        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;8000;22000;ALT"));
+        CHECK(hasLine(out, "TD;2024-01-01;ETH;20;30000;8000;22000;ALT;D"));
         // Neu SOL swapped in 2021: speculation 700; the ADA is Neu at 1000,
         // its 2024 sale a 27.5 % loss of 500.
         CHECK(hasLine(out, "TD;2021-09-01;SOL;10;1000;300;700;SPEC"));
-        CHECK(hasLine(out, "TD;2024-02-01;ADA;1000;500;1000;-500;NEU"));
+        CHECK(hasLine(out, "TD;2024-02-01;ADA;1000;500;1000;-500;NEU;D"));
         CHECK(hasLine(out, "TY;2024;0;500;30000;-500;0;2;0;0;0;0"));
         // Without the swap day's price the realization is valued 0, flagged.
         const auto noPx = Tax::compute(tm->getTransactions(), "PX;BTC;2020-01-01;6000|PX;SOL;2021-06-01;30");
@@ -1282,7 +1282,7 @@ void testTaxAustrianRules() {
         // 0.5 ETH interest at 2000 = 1000 income; the staked 0.5 at cost 0.
         CHECK(hasLine(out, "TY;2023;0;0;0;1000;275;0;1;0;0;1000"));
         // 1 ETH, cost 1000, sold for 3000.
-        CHECK(hasLine(out, "TD;2024-06-01;ETH;1;3000;1000;2000;NEU"));
+        CHECK(hasLine(out, "TD;2024-06-01;ETH;1;3000;1000;2000;NEU;D"));
         CHECK(hasLine(out, "TY;2024;2000;0;0;2000;550;1;0;0;0;0"));
         const auto e1kv = E1kv::compute(out, {});
         CHECK(hasLine(e1kv, "KZ;2023;172;1000.00;INCOME:2023"));

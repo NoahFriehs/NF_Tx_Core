@@ -12,6 +12,9 @@
 
 
 // Function to convert a string to TransactionType
+//! A Crypto.com kind that locks or unlocks coins: they stay the user's.
+bool isCdcLockKind(const std::string &kind);
+
 TransactionType ttConverter(const std::string &s);
 
 //! Split a CSV line with RFC-4180 quote handling: a quoted field keeps
@@ -74,5 +77,12 @@ double notesFee(const std::string &notes);
 
 //! [notes] with the order fee [fee] appended (unchanged when fee <= 0).
 std::string withNotesFee(const std::string &notes, double fee);
+
+//! The KESt an export names on its row ("EUR | KESt: 22"), in the row's
+//! fiat; negative = paid back. 0 = none kept.
+double notesWithheld(const std::string &notes);
+
+//! [notes] with the withheld KESt [tax] appended (unchanged when 0).
+std::string withNotesWithheld(const std::string &notes, double tax);
 
 #endif //NF_TX_CORE_UTIL_H

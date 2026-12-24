@@ -45,6 +45,12 @@ struct Year {
     //! Neu sales of 1.1.-28.2.2022 (the option's subject) and rewards
     //! received before the regime end.
     int optionSales = 0, oldRewards = 0;
+    //! The part of the figures above an Austrian provider withheld the KESt
+    //! on, the KESt withheld (EUR, any provider's), and the domestic gains
+    //! whose file does not name it.
+    double domesticGains = 0, domesticLosses = 0, domesticIncome = 0, withheld = 0, domesticWithheld = 0;
+    int taxUnknown = 0;
+    bool domestic = false;
 };
 
 //! A security position: the moving-average pool.
@@ -354,7 +360,7 @@ struct Computation {
         const bool neuAtRate = !oldRegime || (option2022 && e.day >= kOptionFromDay);
         auto row = [&](double qty, double share, double basis, const char *tag) {
             disposals.push_back("TD;" + day + ";" + e.coin + ";" + num(qty) + ";" + num(share) + ";" +
-                                num(basis) + ";" + num(share - basis) + ";" + tag);
+                                num(basis) + ";" + num(share - basis) + ";" + tag + (e.domestic ? ";D" : ""));
         };
         auto spec = [&](double gain) { if (gain >= 0) y.specGains += gain; else y.specLosses += -gain; };
         if (c.altQty > 0) {
@@ -374,6 +380,11 @@ struct Computation {
             if (oldRegime && e.day >= kOptionFromDay) ++y.optionSales;
             if (neuAtRate) {
                 if (gain >= 0) y.gains += gain; else y.losses += -gain;
+                if (e.domestic) {
+                    y.domestic = true;
+                    if (gain >= 0) y.domesticGains += gain; else y.domesticLosses += -gain;
+                    if (e.taxUnknown && gain > 0.005) ++y.taxUnknown;
+                }
             } else {
                 spec(gain);
             }
@@ -390,6 +401,16 @@ struct Computation {
         const int year = e.date.tm_year + 1900;
         const std::string y4 = std::to_string(year);
         closeYearsBefore(year);
+        if (e.kind == Kind::TaxPaid && e.cryptoTax) {
+            const double paid = eur(e.value, e.valueCur, day);
+            years[year].withheld += paid;
+            if (e.domestic) {
+                years[year].domestic = true;
+                years[year].domesticWithheld += paid;
+            }
+            note("TAXPAID:" + y4, e.id);
+            return;
+        }
         if (e.kind == Kind::SecBuy || e.kind == Kind::SecSell || e.kind == Kind::Dividend ||
             e.kind == Kind::Interest || e.kind == Kind::TaxPaid) {
             SecYear &sy = secYears[year];
@@ -492,6 +513,10 @@ struct Computation {
                 const double value = valueOf(e, day, unpriced);
                 acquire(h, e.day, e.qty, value, false, unpriced);
                 years[year].income += value;
+                if (e.domestic) {
+                    years[year].domestic = true;
+                    years[year].domesticIncome += value;
+                }
                 note("INCOME:" + y4, e.id);
                 break;
             }
@@ -657,6 +682,10 @@ struct Computation {
                           num(y.taxFreeAlt) + ";" + num(net) + ";" + num(std::max(0.0, net) * kRate) + ";" +
                           std::to_string(y.disposals) + ";" + std::to_string(y.rewards) + ";" + num(y.specGains) +
                           ";" + num(y.specLosses) + ";" + num(y.income));
+            if (y.domestic)
+                out.push_back("TX;" + std::to_string(year) + ";" + num(y.domesticGains) + ";" + num(y.domesticLosses) +
+                              ";" + num(y.domesticIncome) + ";" + num(y.domesticWithheld) + ";" +
+                              std::to_string(y.taxUnknown));
             if (y.optionSales > 0)
                 out.push_back(std::string("TW;") + (option2022 ? "OPT2022ON;" : "OPT2022;") + std::to_string(year) +
                               ";" + std::to_string(y.optionSales));
@@ -691,12 +720,14 @@ struct Computation {
         for (const auto &[year, sy]: secYears) allYears.insert(year);
         for (const int year: allYears) {
             double base = 0, interest = 0, withheld = 0;
-            if (const auto y = years.find(year); y != years.end())
+            if (const auto y = years.find(year); y != years.end()) {
                 base += y->second.gains - y->second.losses + y->second.income;
+                withheld += y->second.withheld;
+            }
             if (const auto sy = secYears.find(year); sy != secYears.end()) {
                 base += sy->second.gains - sy->second.losses + sy->second.dividends + sy->second.deemed;
                 interest = sy->second.interest;
-                withheld = sy->second.withheld;
+                withheld += sy->second.withheld;
             }
             const double estimate = std::max(0.0, base) * kRate + std::max(0.0, interest) * kInterestRate;
             out.push_back("TC;" + std::to_string(year) + ";" + num(base) + ";" + num(interest) + ";" + num(estimate) +

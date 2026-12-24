@@ -31,6 +31,10 @@ struct Figures {
 
 struct YearData {
     double cryptoGains = 0, cryptoLosses = 0, cryptoIncome = 0, specGains = 0, specLosses = 0;
+    //! The part of the crypto figures the KESt was withheld on.
+    double heldGains = 0, heldLosses = 0, heldIncome = 0, cryptoWithheld = 0;
+    int taxUnknown = 0;
+    bool cryptoHeld = false;
     int rewards = 0;
     bool crypto = false;
     //! Sales in no figure: the year's income is not known in full.
@@ -68,6 +72,16 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
                 y.specLosses = num(f[10]);
             }
             if (f.size() >= 12) y.cryptoIncome = num(f[11]);
+        } else if (f[0] == "TX" && f.size() >= 7) {
+            int unknown = 0;
+            if (!whole(f[1], year) || !whole(f[6], unknown)) continue;
+            YearData &y = years[year];
+            y.cryptoHeld = true;
+            y.heldGains = num(f[2]);
+            y.heldLosses = num(f[3]);
+            y.heldIncome = num(f[4]);
+            y.cryptoWithheld = num(f[5]);
+            y.taxUnknown = unknown;
         } else if (f[0] == "TK" && f.size() >= 10) {
             if (!whole(f[1], year)) continue;
             Figures &s = f[2] == "D" ? years[year].domestic : years[year].foreign;
@@ -104,11 +118,17 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
         }
         if (year > kLastFormYear) kn("FORM", std::to_string(kLastFormYear));
 
-        // 1.3.5 crypto (every provider here is foreign: "ohne KESt-Abzug").
+        // 1.3.5 crypto: "mit KESt-Abzug" (171 / 173 / 175) and without it.
+        const double ownGains = y.cryptoGains - y.heldGains;
+        const double ownLosses = y.cryptoLosses - y.heldLosses;
+        const double ownIncome = y.cryptoIncome - y.heldIncome;
         if (year >= kFirstCryptoFormYear) {
-            kz(172, y.cryptoIncome, "INCOME:" + y4);
-            kz(174, y.cryptoGains, "SELL:" + y4);
-            kz(176, y.cryptoLosses, "SELL:" + y4);
+            kz(171, y.heldIncome, "INCOME:" + y4);
+            kz(172, ownIncome, "INCOME:" + y4);
+            kz(173, y.heldGains, "SELL:" + y4);
+            kz(174, ownGains, "SELL:" + y4);
+            kz(175, y.heldLosses, "SELL:" + y4);
+            kz(176, ownLosses, "SELL:" + y4);
             if (y.rewards > 0) kn("CRYPTO_INCOME", std::to_string(y.rewards));
         }
 
@@ -139,8 +159,9 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
         kz(897, d.fund, "DIV:" + y4);
         kz(936, d.deemed, "-");
         kz(860, d.interest, "INT:" + y4);
-        kz(899, d.withheld, "TAXPAID:" + y4);
-        if (d.any) kn("WITHHELD", "-");
+        kz(899, d.withheld + y.cryptoWithheld, "TAXPAID:" + y4);
+        if (d.any || y.cryptoHeld) kn("WITHHELD", "-");
+        if (y.taxUnknown > 0) kn("NOTAXROW", std::to_string(y.taxUnknown));
 
         // 1.6 creditable foreign tax on 27.5 % income, without KESt (998).
         const double foreignDividends = fo.dividends + fo.fund;
@@ -153,10 +174,12 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
             kn("FOREIGN_WHT", "-");
         }
 
-        const double declared = y.cryptoGains - y.cryptoLosses + y.cryptoIncome + fo.gains - fo.losses + fo.dividends + fo.fund +
+        const double declared = ownGains - ownLosses + ownIncome + fo.gains - fo.losses + fo.dividends + fo.fund +
                                 fo.deemed + fo.interest;
         // 2021's E1kv has no crypto point: crypto alone declares nothing there.
-        const bool kvCrypto = y.crypto && year >= kFirstCryptoFormYear;
+        // Nor does crypto the provider already withheld on.
+        const bool allHeld = y.cryptoHeld && std::fabs(ownGains) + std::fabs(ownLosses) + std::fabs(ownIncome) < 0.005;
+        const bool kvCrypto = y.crypto && !allHeld && year >= kFirstCryptoFormYear;
         // Not with an E1 speculation amount: that one must be declared.
         if ((kvCrypto || fo.any) && !y.leftOut && declared <= 22.0 && spec <= 0.005) kn("FREIGRENZE", cents(declared));
         for (const auto &[code, arg]: y.warnings) kn(code, arg);

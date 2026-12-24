@@ -10,6 +10,7 @@
 #include "../FileLog.h"
 #include "../ParseBudget.h"
 #include "../RowSource.h"
+#include "../SheetSerde.h"
 #include "../Util/Date.h"
 #include "../Util/Util.h"
 
@@ -22,7 +23,7 @@ constexpr long long kSplitDays = 30;   // a split may arrive in several rows
 
 struct Columns {
     int id = -1, time = -1, type = -1, direction = -1, fiatAmount = -1, fiat = -1, quantity = -1, asset = -1,
-        assetClass = -1, fee = -1, feeAsset = -1;
+        assetClass = -1, fee = -1, feeAsset = -1, tax = -1;
 };
 
 enum class Role { Plain, Internal, Migration, Split, Fee, Swap, SwapSale };
@@ -32,6 +33,7 @@ struct Row {
     bool incoming = false;
     long long time = 0;   // UTC seconds
     long double cash = 0.0L, quantity = 0.0L, fee = 0.0L;
+    double tax = 0.0;   // the KESt withheld; negative = paid back
     Role role = Role::Plain;
     // A swap (the purchase row): the coin that went, under the sale's id.
     std::string fromAsset, fromId;
@@ -64,7 +66,7 @@ bool readHeader(const std::string &line, Columns &out) {
         return it == f.end() ? -1 : static_cast<int>(it - f.begin());
     };
     out = {at("Transaction ID"), at("Timestamp"), at("Transaction Type"), at("In/Out"), at("Amount Fiat"), at("Fiat"),
-           at("Amount Asset"), at("Asset"), at("Asset class"), at("Fee"), at("Fee asset")};
+           at("Amount Asset"), at("Asset"), at("Asset class"), at("Fee"), at("Fee asset"), at("Tax Fiat")};
     return std::min({out.id, out.time, out.type, out.direction, out.fiatAmount, out.fiat, out.quantity, out.asset,
                      out.assetClass}) >= 0;
 }
@@ -133,6 +135,7 @@ Row readRow(const std::string &line, const Columns &c) {
     r.assetClass = col(c.assetClass);
     r.fee = amountOf(col(c.fee));
     r.feeAsset = col(c.feeAsset);
+    if (!SheetSerde::parseDecimal(col(c.tax), r.tax)) r.tax = 0.0;   // "-" and an empty cell are none
     const bool stakeMove = r.type.rfind("transfer(", 0) == 0;
     if (!r.isTrade() && !r.isTransfer() && !stakeMove && r.type != "deposit" && r.type != "withdrawal" &&
         r.type != "reward")
@@ -280,6 +283,7 @@ BaseTransaction book(const Row &r) {
     } else {
         kind(r.role == Role::Fee ? "Fee" : "Lost", STRING);
     }
+    if (r.tax != 0.0 && !r.isCash()) s.notes = withNotesWithheld(s.notes.empty() ? "EUR" : s.notes, r.tax);
     if (r.isNoCoin()) s.notes += (s.notes.empty() ? "" : " | ") + (kClassTag + r.assetClass);
     BaseTransaction tx;
     tx.fromTransactionStruct(s);

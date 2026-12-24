@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <map>
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 
 TransactionType ttConverter(const std::string &s) {
@@ -38,9 +39,15 @@ TransactionType ttConverter(const std::string &s) {
     if (lowercase == "bounty" || lowercase == "cashback") return crypto_bounty_credited;
     if (lowercase == "gift received") return crypto_gift_received;
     if (lowercase == "stock_split") return stock_split;
+    if (lowercase == "crypto_to_exchange_transfer" || lowercase == "exchange_to_crypto_transfer") return crypto_transfer;
+    if (lowercase == "referral_gift" || lowercase == "referral_bonus" || lowercase == "mco_stake_reward")
+        return crypto_bounty_credited;
+    if (lowercase == "reimbursement_reverted") return card_cashback_reverted;
 
     return STRING;
 }
+
+bool isCdcLockKind(const std::string &kind) { return TextUtil::lower(kind).find("lock") != std::string::npos; }
 
 namespace {
 
@@ -286,20 +293,29 @@ bool notesConvertedToEur(const std::string &notes) { return notes.rfind("EUR (",
 
 namespace {
 const std::string kFeeTag = " | Fee: ";
+const std::string kWithheldTag = " | KESt: ";
+
+//! The number behind [tag] in the notes; 0 = none.
+double taggedNumber(const std::string &notes, const std::string &tag) {
+    const size_t at = notes.find(tag);
+    if (at == std::string::npos) return 0.0;
+    const size_t from = at + tag.size();
+    const size_t end = notes.find(" | ", from);
+    double v = 0;
+    return SheetSerde::parseDecimal(notes.substr(from, end == std::string::npos ? std::string::npos : end - from), v) ? v : 0.0;
+}
 }
 
-double notesFee(const std::string &notes) {
-    const size_t at = notes.find(kFeeTag);
-    if (at == std::string::npos) return 0.0;
-    const size_t from = at + kFeeTag.size();
-    const size_t end = notes.find(" | ", from);
-    double fee = 0;
-    return SheetSerde::parseDecimal(notes.substr(from, end == std::string::npos ? std::string::npos : end - from), fee)
-                   ? std::max(0.0, fee)
-                   : 0.0;
-}
+double notesFee(const std::string &notes) { return std::max(0.0, taggedNumber(notes, kFeeTag)); }
 
 std::string withNotesFee(const std::string &notes, double fee) {
     if (!(fee > 0.0005)) return notes;
     return notes + kFeeTag + SheetSerde::formatDecimal(fee);
+}
+
+double notesWithheld(const std::string &notes) { return taggedNumber(notes, kWithheldTag); }
+
+std::string withNotesWithheld(const std::string &notes, double tax) {
+    if (!(std::fabs(tax) > 0.0005)) return notes;
+    return notes + kWithheldTag + SheetSerde::formatDecimalSigned(tax);
 }

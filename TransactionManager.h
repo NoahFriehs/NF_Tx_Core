@@ -90,6 +90,11 @@ public:
     //! already holds (see the definition). Returns the rows dropped.
     size_t dropBlockPitOverlaps(std::vector<BaseTransaction> &fresh, bool freshIsBlockPit);
 
+    //! The same for rows an import booked by itself (mapped, Trade
+    //! Republic): those from the id [firstNewId] on that BlockPit holds.
+    //! Returns the trades and transfers dropped (a trade's cash row goes along).
+    size_t dropBookedBlockPitOverlaps(int firstNewId);
+
     //! Rows skipped as exact-tuple duplicates by appendTransactions since
     //! the last manager create/clearAll (0 for a single-file import)
     size_t getDuplicateSkips() const { return appendedDuplicateSkips_; }
@@ -481,6 +486,12 @@ private:
 
     //! Re-reads krakenCash from the cash wallets' stored rows (before an append).
     void rebuildKrakenCash();
+
+    //! True when a Kraken trade in [begin, end) is older than one before it.
+    bool krakenRowsOlderThan(size_t begin, size_t end) const;
+
+    //! Makes every Kraken buy's draw on the cash wallets again, by date.
+    void redrawKrakenCash();
 
     //! Brings the rows of an older save or the own export up to date
     //! (upgradeLegacyRow) - the lists and every wallet's stored rows. Runs

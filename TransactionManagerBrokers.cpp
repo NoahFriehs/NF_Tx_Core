@@ -211,6 +211,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
     // Duplicates are rows an EARLIER file booked (overlapping statements);
     // identical rows inside this statement are separate rows.
     const auto before = appendCryptoKeys_;
+    const int firstNewId = BaseTransaction::getTxIdCounter();
     std::string hash = kStatementTag;
     auto make = [&hash](const std::tm &date, const std::string &currency, long double amount, long double spent,
                         const std::string &kind, const std::string &description) {
@@ -341,6 +342,10 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
     }
 
     if (dropRepeatedTrOpenings(openingId)) --booked;
+    if (const size_t dropped = dropBookedBlockPitOverlaps(firstNewId); dropped > 0) {
+        booked -= std::min(booked, dropped);
+        duplicates += dropped;
+    }
 
     hasTxData = hasTxData || booked > 0;
     if (std::find(currencies.begin(), currencies.end(), "EUR") == currencies.end()) currencies.push_back("EUR");
@@ -513,6 +518,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     // Duplicates are rows an EARLIER file booked; identical rows inside
     // this file are separate rows.
     const auto beforeCrypto = appendCryptoKeys_;
+    const int firstNewId = BaseTransaction::getTxIdCounter();
     const auto beforeCard = appendCardKeys_;
     // The stored mapped rows by key: a re-import refreshes a matched row's
     // tag (a profile's domestic switch), text and party in place.
@@ -678,6 +684,10 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         ++booked;
     }
 
+    if (const size_t dropped = dropBookedBlockPitOverlaps(firstNewId); dropped > 0) {
+        booked -= std::min(booked, dropped);
+        duplicates += dropped;
+    }
     hasTxData = hasTxData || !transactions.empty();
     appendedDuplicateSkips_ += duplicates + updated;
     isReadyFlag = true;

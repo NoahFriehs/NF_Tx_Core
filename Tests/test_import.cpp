@@ -1600,7 +1600,7 @@ void testBitpandaSharesAndMetalsLeftOutOfTax() {
     SECTION("bitpanda tax: the E1kv names the left-out rows and never says nothing is to declare");
     const auto form = E1kv::compute(tax);
     CHECK(has(form, "KN;2024;LEFTOUT;3"));
-    CHECK(has(form, "KZ;2024;174;30.00;SELL:2024"));
+    CHECK(has(form, "KZ;2024;173;30.00;SELL:2024"));
     auto small = own;
     small[8] = "Ta8,2024-05-01T13:00:00Z,sell,incoming,110.00,EUR,1.0,ETH,Cryptocurrency";
     TransactionParser smallParser(small);
@@ -1644,6 +1644,207 @@ void testBitpandaSharesAndMetalsLeftOutOfTax() {
     CHECK(has(valued, "TW;LEFTOUT;2023;1"));
     CHECK(!any(valued, "TW;LEFTOUT;2024") && !any(valued, "TW;UNPAIREDIN"));
     CHECK(has(Tax::compute(swapped, "PX;BTC;2023-02-01;20000"), "TW;INCOMPLETE;2024;1"));
+}
+
+void testDomesticCryptoOnTheE1kv() {
+    auto has = [](const std::vector<std::string> &lines, const std::string &line) {
+        return std::find(lines.begin(), lines.end(), line) != lines.end();
+    };
+    auto any = [](const std::vector<std::string> &lines, const std::string &prefix) {
+        return std::any_of(lines.begin(), lines.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+    };
+    SECTION("e1kv: crypto the KESt was withheld on goes to 171 / 173 / 175, the rest stays in 172 / 174 / 176");
+    const auto form = E1kv::compute({"TY;2025;100;30;0;85;23.375;3;0;0;0;15", "TX;2025;80;20;10;12.5;0"});
+    CHECK(has(form, "KZ;2025;171;10.00;INCOME:2025") && has(form, "KZ;2025;172;5.00;INCOME:2025"));
+    CHECK(has(form, "KZ;2025;173;80.00;SELL:2025") && has(form, "KZ;2025;174;20.00;SELL:2025"));
+    CHECK(has(form, "KZ;2025;175;20.00;SELL:2025") && has(form, "KZ;2025;176;10.00;SELL:2025"));
+    CHECK(has(form, "KZ;2025;899;12.50;TAXPAID:2025"));
+    CHECK(has(form, "KN;2025;WITHHELD;-"));
+    CHECK(has(form, "KN;2025;FREIGRENZE;15.00"));   // 20 - 10 + 5 self-declared
+    const auto onlyDomestic = E1kv::compute({"TY;2025;80;0;0;80;22;1;0;0;0;0", "TX;2025;80;0;0;22;0"});
+    CHECK(!any(onlyDomestic, "KZ;2025;174") && !any(onlyDomestic, "KN;2025;FREIGRENZE"));
+
+    SECTION("e1kv: a domestic crypto profile's sale - gross gain, its tax counted as withheld");
+    for (const bool domestic: {true, false}) {
+        MappedCsv::Profile p;
+        CHECK(MappedCsv::fromLine(std::string("MP;u-coin;Coin;d=%3B|dc=.|c.date=Date|c.kind=Kind|c.asset=Asset|c.quantity=Qty|"
+                                              "c.amount=Amount|c.tax=Tax|k.Buy=BUY|k.Sell=SELL|kd=IGNORE|sg=bykind|cu=EUR|"
+                                              "t=crypto|cl=1") + (domestic ? "|dm=1" : ""), p));
+        TransactionManager tm;
+        CHECK(tm.importMapped({"Date;Kind;Asset;Qty;Amount;Tax", "2024-02-01 10:00:00;Buy;BTC;0.01;300;",
+                               "2025-02-01 10:00:00;Sell;BTC;0.01;500;55"}, p) == 2);
+        const auto tax = Tax::compute(tm.getTransactions(), "");
+        CHECK(any(tax, "TY;2025;200;0;0;200;55;1;"));
+        CHECK(has(tax, "TC;2025;200;0;55;55"));
+        const auto out = E1kv::compute(tax);
+        CHECK(has(out, std::string("KZ;2025;") + (domestic ? "173" : "174") + ";200.00;SELL:2025"));
+        CHECK(any(out, "KZ;2025;899;55.00") == domestic);
+    }
+
+    SECTION("e1kv: Bitpanda withholds from 2024 on; a copy without the tax column says the amount is missing");
+    TransactionParser parser({"\"Transaction ID\",Timestamp,\"Transaction Type\",In/Out,\"Amount Fiat\",Fiat,\"Amount Asset\",Asset,"
+                              "\"Asset class\",\"Tax Fiat\"",
+                              "Tb1,2022-06-03T10:00:00Z,buy,outgoing,300.00,EUR,3.0,ETH,Cryptocurrency,0.00",
+                              "Tb2,2023-06-03T10:00:00Z,sell,incoming,150.00,EUR,1.0,ETH,Cryptocurrency,0.00",
+                              "Tb3,2025-06-03T10:00:00Z,sell,incoming,180.00,EUR,1.0,ETH,Cryptocurrency,22.00"});
+    parser.parseFromCsv(Mode::BitpandaCsv);
+    CHECK(parser.getFailedLines() == 0);
+    auto rows = parser.getTransactions();
+    auto out = E1kv::compute(Tax::compute(rows, ""));
+    CHECK(has(out, "KZ;2023;174;50.00;SELL:2023") && !any(out, "KZ;2023;173"));
+    CHECK(has(out, "KZ;2025;173;80.00;SELL:2025") && !any(out, "KZ;2025;174"));
+    CHECK(has(out, "KZ;2025;899;22.00;TAXPAID:2025"));
+    CHECK(!any(out, "KN;2025;NOTAXROW"));
+    rows.pop_back();
+    rows.push_back(parseBlockPit(bpLine("03.06.2025 10:00:00", "Bitpanda", "Trade", "ETH", "1", "EUR", "180")));
+    out = E1kv::compute(Tax::compute(rows, ""));
+    CHECK(has(out, "KZ;2025;173;80.00;SELL:2025"));
+    CHECK(has(out, "KN;2025;NOTAXROW;1"));
+    CHECK(!any(out, "KZ;2025;899"));
+}
+
+void testBlockPitNextToOwnWalletAndBroker() {
+    const auto bookBlockPit = [](TransactionManager &tm, const std::vector<std::string> &lines) {
+        std::vector<std::string> all{blockPitHeader()};
+        all.insert(all.end(), lines.begin(), lines.end());
+        TransactionParser p(all);
+        p.parseFromCsv(Mode::BlockPit);
+        auto rows = p.getTransactions();
+        tm.appendTransactions(rows, Mode::BlockPit);
+    };
+    const auto held = [](TransactionManager &tm, const char *coin) {
+        const auto it = tm.getWallets().find(coin);
+        return it == tm.getWallets().end() ? 0.0 : static_cast<double>(it->second.getBalance());
+    };
+    SECTION("blockpit next to the on-chain sync: a deposit both hold counts once, in either order");
+    const auto chain = loadFixture("onchain_btc.csv");
+    const MappedCsv::Profile *onchain = MappedCsv::matchBuiltin(chain);
+    CHECK(onchain != nullptr);
+    if (onchain == nullptr) return;
+    for (const bool blockPitFirst: {false, true}) {
+        TransactionManager tm;
+        const auto blockPit = [&] {
+            bookBlockPit(tm, {bpLine("07.03.2024 09:00:20", "Wallet", "Deposit", "", "", "BTC", "0.0002", "", "", "", "",
+                                     "API", "Bitcoin")});
+        };
+        if (blockPitFirst) blockPit();
+        tm.importMapped(chain, *onchain);
+        if (!blockPitFirst) blockPit();
+        CHECK_NEAR(held(tm, "BTC"), 0.0002 - 0.00005, 1e-12);
+        CHECK(tm.getTransactions().size() == 2);
+        CHECK(tm.getDuplicateSkips() == 1);
+        // The same file again adds nothing.
+        tm.importMapped(chain, *onchain);
+        CHECK_NEAR(held(tm, "BTC"), 0.0002 - 0.00005, 1e-12);
+    }
+
+    SECTION("blockpit next to a mapped or Trade Republic trade: neither the coin nor its cash counts twice");
+    MappedCsv::Profile broker;
+    CHECK(MappedCsv::fromLine("MP;u-coin;Coin;d=%3B|dc=.|c.date=Date|c.kind=Kind|c.asset=Asset|c.quantity=Qty|c.amount=Amount|"
+                              "k.Buy=BUY|k.Sell=SELL|kd=IGNORE|sg=bykind|cu=EUR|t=crypto|cl=1", broker));
+    auto tr = loadFixture("tr_transactions.csv");
+    CHECK(!tr.empty());
+    if (tr.empty()) return;
+    tr.resize(1);
+    tr.push_back("\"2025-02-01T10:00:00.000Z\",\"2025-02-01\",\"DEFAULT\",\"TRADING\",\"BUY\",\"CRYPTO\",\"Bitcoin\",\"BTC\","
+                 "\"0.0100000000\",\"50000.0\",\"-500.00\",\"-1.00\",\"\",\"EUR\",\"\",\"\",\"\",\"Buy trade BTC\",\"c1\",\"\",\"\",\"\",\"\"");
+    for (const bool mapped: {true, false}) {
+        double cash[2] = {0, 0};
+        for (const bool blockPitFirst: {false, true}) {
+            TransactionManager tm;
+            const auto blockPit = [&] {
+                bookBlockPit(tm, {bpLine("01.02.2025 10:00:10", "Broker", "Trade", "EUR", "501", "BTC", "0.01", "", "", "", "",
+                                         "API", "Broker")});
+            };
+            const auto own = [&] {
+                if (mapped) tm.importMapped({"Date;Kind;Asset;Qty;Amount", "2025-02-01 10:00:00;Buy;BTC;0.01;501"}, broker);
+                else tm.importTradeRepublic(tr);
+            };
+            if (blockPitFirst) blockPit(); else own();
+            if (blockPitFirst) own(); else blockPit();
+            CHECK_NEAR(held(tm, "BTC"), 0.01, 1e-12);
+            CHECK_NEAR(static_cast<double>(tm.getWallets().at("BTC").getMoneySpent()), 501.0, 1e-9);
+            CHECK(tm.getTransactions().size() == 1);
+            cash[blockPitFirst] = held(tm, "EUR");
+            checkLedgersSurviveLoad(tm, "blockpit_next_to_broker");
+        }
+        TransactionManager alone;
+        bookBlockPit(alone, {bpLine("01.02.2025 10:00:10", "Broker", "Trade", "EUR", "501", "BTC", "0.01", "", "", "", "",
+                                    "API", "Broker")});
+        CHECK_NEAR(cash[0], held(alone, "EUR"), 1e-9);
+        CHECK_NEAR(cash[1], held(alone, "EUR"), 1e-9);
+    }
+}
+
+void testKrakenOlderFileAfterNewer() {
+    SECTION("kraken: an older file imported after a newer one pays nothing with later sales");
+    const auto lines = loadFixture("kraken_trades.csv");
+    if (lines.empty()) return;
+    const std::string buy = R"("T1","O1","XETHZEUR","2022-03-02 10:00:00","buy","limit",1000.0,1000.0,0.0,1,0.0,"x","L1")";
+    const std::string sell = R"("T2","O2","XETHZEUR","2023-03-02 10:00:00","sell","limit",2400.0,1200.0,0.0,0.5,0.0,"x","L2")";
+    const std::string again = R"("T3","O3","XETHZEUR","2024-03-02 10:00:00","buy","limit",3000.0,300.0,0.0,0.1,0.0,"x","L3")";
+    const auto parse = [&](const std::vector<std::string> &rows) {
+        std::vector<std::string> all{lines[0]};
+        all.insert(all.end(), rows.begin(), rows.end());
+        TransactionParser p(all);
+        p.parseFromCsv(Mode::Kraken);
+        return p.getTransactions();
+    };
+    const auto check = [](TransactionManager &tm) {
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("EUR").getBalance()), 900.0, 1e-9);   // 1200 - 300
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("ETH").getBalance()), 0.6, 1e-12);
+    };
+    TransactionManager inOrder, reversed;
+    auto older = parse({buy}), newer = parse({sell, again});
+    inOrder.appendTransactions(older, Mode::Kraken);
+    inOrder.appendTransactions(newer, Mode::Kraken);
+    check(inOrder);
+    older = parse({buy});
+    newer = parse({sell, again});
+    reversed.appendTransactions(newer, Mode::Kraken);
+    reversed.appendTransactions(older, Mode::Kraken);
+    check(reversed);
+    CHECK_NEAR(static_cast<double>(reversed.getTotalMoneySpent()), static_cast<double>(inOrder.getTotalMoneySpent()), 1e-9);
+    checkLedgersSurviveLoad(reversed, "kraken_older_after_newer");
+}
+
+void testCdcUnknownKindsMoveTheirCoin() {
+    auto line = [](const char *ts, const char *cur, const char *amount, const char *toCur, const char *toAmount,
+                   const char *native, const char *kind) {
+        return std::string(ts) + ",x," + cur + "," + amount + "," + toCur + "," + toAmount + ",EUR," + native + "," + native +
+               "," + kind + ",";
+    };
+    SECTION("CDC: a kind the app does not know moves its coin by its columns and sign");
+    auto tm = buildTmFromCdcLines({
+            CDC_HEADER,
+            line("2024-01-01 10:00:00", "CRO", "1000", "", "", "100", "crypto_purchase"),
+            line("2024-01-02 10:00:00", "CRO", "-100", "", "", "-12", "card_top_up"),
+            line("2024-01-03 10:00:00", "CRO", "-50", "", "", "-6", "crypto_payment"),
+            line("2024-01-04 10:00:00", "CRO", "-200", "", "", "-24", "crypto_to_exchange_transfer"),
+            line("2024-01-05 10:00:00", "CRO", "70", "", "", "8", "exchange_to_crypto_transfer"),
+            line("2024-01-06 10:00:00", "CRO", "25", "", "", "3", "referral_gift"),
+            line("2024-01-07 10:00:00", "CRO", "-5", "", "", "-1", "reimbursement_reverted"),
+            line("2024-01-08 10:00:00", "CRO", "11", "", "", "1", "some_new_kind"),
+            line("2024-01-09 10:00:00", "EUR", "-40", "BTC", "0.001", "40", "recurring_buy_order"),
+            // Locked, not gone.
+            line("2024-01-10 10:00:00", "CRO", "-300", "", "", "-36", "lockup_upgrade"),
+    });
+    const auto &w = tm->getWallets();
+    CHECK_NEAR(static_cast<double>(w.at("CRO").getBalance()), 1000.0 - 100 - 50 - 200 + 70 + 25 - 5 + 11, 1e-9);
+    CHECK(w.count("BTC") == 1);
+    if (w.count("BTC") == 1) CHECK_NEAR(static_cast<double>(w.at("BTC").getBalance()), 0.001, 1e-12);
+    CHECK_NEAR(static_cast<double>(w.at("CRO").getBonusBalance()), 25.0 - 5, 1e-9);
+    checkLedgersSurviveLoad(*tm, "cdc_unknown_kinds");
+
+    SECTION("CDC tax: coins paid with are sold at their value; an unknown kind is still named");
+    const auto tax = Tax::compute(tm->getTransactions(), "PX;CRO;2024-01-05;0.1|PX;CRO;2024-01-08;0.1");
+    const auto any = [&](const std::string &prefix) {
+        return std::any_of(tax.begin(), tax.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+    };
+    CHECK(any("TD;2024-01-02;CRO;100;12;10;2;NEU"));
+    CHECK(any("TD;2024-01-03;CRO;50;6;5;1;NEU"));
+    CHECK(any("TW;SKIPPED;some_new_kind;1"));
+    CHECK(!any("TW;SKIPPED;card_top_up") && !any("TW;SKIPPED;lockup_upgrade"));
 }
 
 void testBitpandaNextToBlockPit() {

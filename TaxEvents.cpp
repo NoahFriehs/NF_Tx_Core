@@ -117,6 +117,18 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
         return std::vector<Event>{x};
     };
 
+    // A sale into a fiat to-side: its proceeds (before any tax a mapped or
+    // flatex row took off, the native is after it) in [cur].
+    const bool isMapped = RowHash::isMapped(d.transactionHash);
+    double sold = to == "EUR" ? toAmount : native;
+    if (isMapped && to != "EUR") {
+        // The to-side stays in the file's currency; the native may be
+        // converted ("EUR (USD -109.5)"): its rate is the row's.
+        const double before = convertedFrom(d.notes, to);
+        if (to == nativeCur) sold = toAmount;
+        else if (before > 0) sold = toAmount * native / before;
+    }
+    const std::string cur = to == "EUR" ? "EUR" : nativeCur;
     if (IdUtil::isIsin(coin)) {
         // A security: bought (a positive purchase), sold (a negative manual
         // purchase or the broker's sale with its EUR proceeds). The order
@@ -129,20 +141,10 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 if (amount < 0) return {make(Kind::SecSell, coin, -amount, native + fee, nativeCur)};
                 return {};
             case crypto_viban_exchange: {
-                const bool mapped = RowHash::isMapped(d.transactionHash);
-                double sold = to == "EUR" ? toAmount : native;
-                if (mapped && to != "EUR") {
-                    // The to-side stays in the file's currency; the native may
-                    // be converted ("EUR (USD -109.5)"): its rate is the row's.
-                    const double before = convertedFrom(d.notes, to);
-                    if (to == nativeCur) sold = toAmount;
-                    else if (before > 0) sold = toAmount * native / before;
-                }
-                const std::string cur = to == "EUR" ? "EUR" : nativeCur;
                 Event x = make(Kind::SecSell, coin, std::fabs(amount), sold + fee, cur);
                 x.statementSale = d.transactionHash.rfind(TrStatement::kStatementTag, 0) == 0;
                 // A flatex or mapped sale: its proceeds before the KESt (to-side), the cash after it (native).
-                if ((mapped || FlatexNote::isFlatexHash(d.transactionHash)) && sold - native > 0.005) {
+                if ((isMapped || FlatexNote::isFlatexHash(d.transactionHash)) && sold - native > 0.005) {
                     Event tax = make(Kind::TaxPaid, "EUR", 0, sold - native, cur);
                     tax.brokerTaxRow = true;
                     return {x, tax};
@@ -219,8 +221,12 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                          coin == "EUR" ? "EUR" : nativeCur)};
         case crypto_viban_exchange:
             if (isFiat(coin)) return {};
-            return {make(Kind::Sell, coin, std::fabs(amount), to == "EUR" ? toAmount : native,
-                         to == "EUR" ? "EUR" : nativeCur)};
+            if (isMapped && sold - native > 0.005) {
+                Event tax = make(Kind::TaxPaid, coin, 0, sold - native, cur);
+                tax.cryptoTax = true;
+                return {make(Kind::Sell, coin, std::fabs(amount), sold, cur), tax};
+            }
+            return {make(Kind::Sell, coin, std::fabs(amount), sold, cur)};
         case crypto_withdrawal:
             if (isFiat(coin)) return {};
             return {make(Kind::TransferOut, coin, std::fabs(amount), 0, "")};
@@ -288,6 +294,12 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 return {make(Kind::SwapOut, to, toAmount, 0, ""), make(Kind::SwapIn, coin, std::fabs(amount), 0, "")};
             }
             if (isFiat(coin)) return {};
+            if (d.source == RowSourceTag::kCdc) {
+                // Paying with a coin sells it at what it bought.
+                if (amount < 0 && (d.transactionTypeString == "card_top_up" || d.transactionTypeString == "crypto_payment"))
+                    return {make(Kind::Sell, coin, -amount, native, nativeCur)};
+                if (isCdcLockKind(d.transactionTypeString)) return {};
+            }
             if (amount < 0 && (d.transactionTypeString == "Fee" || d.transactionTypeString == "Lost")) {
                 // A network fee or a lost balance: the coins leave the lots
                 // at their cost, with no proceeds and no price needed.
@@ -376,7 +388,23 @@ std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
     const std::set<std::string> nonCoins = Bitpanda::nonCoins(rows);
     for (const auto &tx: rows) {
         std::vector<Event> own = eventsOf(tx);
-        if (Bitpanda::holdsRow(tx.getTransactionData())) own = withoutNonCoins(std::move(own), nonCoins);
+        if (const TransactionData d = tx.getTransactionData(); Bitpanda::holdsRow(d)) {
+            const bool withheld = d.transactionDate.tm_year + 1900 >= kCryptoWithheldFromYear;
+            const double tax = notesWithheld(d.notes);
+            if (!own.empty() && tax != 0.0) {
+                Event paid = own.back();
+                paid.kind = Kind::TaxPaid;
+                paid.value = tax;
+                paid.valueCur = d.toCurrencyType.empty() || !isFiat(d.toCurrencyType) ? "EUR" : d.toCurrencyType;
+                paid.cryptoTax = true;
+                own.push_back(std::move(paid));
+            }
+            for (auto &e: own) {
+                e.domestic = withheld;
+                e.taxUnknown = withheld && d.source != RowSourceTag::kBitpanda;
+            }
+            own = withoutNonCoins(std::move(own), nonCoins);
+        }
         for (auto &e: own) events.push_back(std::move(e));
     }
     // Chronological by the second, not by the file (an export may be newest

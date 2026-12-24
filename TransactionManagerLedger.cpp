@@ -13,7 +13,9 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <limits>
 #include <tuple>
+#include "Util/Util.h"
 
 void TransactionManager::createWallets() {
     if (hasTxData) createCDCWallets();
@@ -284,12 +286,67 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                 }
                 FileLog::w("TransactionManager",
                            "Unknown transaction type: " + tx.getTransactionTypeString());
+                // A Crypto.com kind without a name here still moves its coin,
+                // like a transfer - except into or out of a lock.
+                if (tx.getSource() == RowSourceTag::kCdc && !isCdcLockKind(tx.getTransactionTypeString())) {
+                    BaseTransaction innerTx = tx;
+                    innerTx.setNativeAmount(0.0L);
+                    wallet->addTransaction(innerTx);
+                    getOrCreateWallet(outWallets, tx.getCurrencyType()).withdraw(tx);
+                }
                 break;
             case NONE:
                 FileLog::e("TransactionManager", "Transaction type is NONE");
                 throw std::invalid_argument("Transaction type is NONE");
         }
 
+    }
+    if (begin > 0 && krakenRowsOlderThan(begin, end)) redrawKrakenCash();
+}
+
+namespace {
+
+bool isKrakenSale(const BaseTransaction &tx) {
+    return tx.getTransactionType() == crypto_viban_exchange && tx.getTransactionTypeString() == "sell";
+}
+
+bool isKrakenBuy(const BaseTransaction &tx) {
+    return tx.getTransactionType() == crypto_purchase && tx.getTransactionTypeString() == "buy";
+}
+
+} // namespace
+
+bool TransactionManager::krakenRowsOlderThan(size_t begin, size_t end) const {
+    long long newestBooked = std::numeric_limits<long long>::min();
+    long long oldestNew = std::numeric_limits<long long>::max();
+    for (size_t i = 0; i < end; ++i) {
+        if (!isKrakenSale(transactions[i]) && !isKrakenBuy(transactions[i])) continue;
+        std::tm t = transactions[i].getTransactionData().transactionDate;
+        const long long at = static_cast<long long>(timegm(&t));
+        if (i < begin) newestBooked = std::max(newestBooked, at);
+        else oldestNew = std::min(oldestNew, at);
+    }
+    return oldestNew < newestBooked;
+}
+
+void TransactionManager::redrawKrakenCash() {
+    // An older file came after a newer one: its buys must not have drawn on
+    // later sales, and its sales fund the newer file's buys. Every draw is
+    // taken back and made again in date order.
+    for (auto &[currency, wallet]: wallets) {
+        if (!BaseTransaction::isFiatCurrency(wallet.getCurrencyType())) continue;
+        for (auto &row: wallet.getTransactions())
+            if (isKrakenBuy(row) && row.getCurrencyType() != wallet.getCurrencyType()) wallet.removeTransaction(row);
+    }
+    krakenCash.clear();
+    for (const size_t i: oldestFirst(0, transactions.size())) {
+        const BaseTransaction &tx = transactions[i];
+        if (isKrakenBuy(tx)) {
+            drawExchangeCash(tx);
+        } else if (isKrakenSale(tx)) {
+            const std::string quote = tx.getNotes();
+            krakenCash[BaseTransaction::isFiatCurrency(quote) ? quote : std::string("EUR")] += std::fabs(tx.getNativeAmount());
+        }
     }
 }
 

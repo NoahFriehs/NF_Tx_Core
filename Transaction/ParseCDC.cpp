@@ -27,11 +27,17 @@ void BaseTransaction::parseCDC(const std::string &txString) {
     notes = tx[6];
 
     if (tx.size() == 11) transactionHash = tx[10];
+    const std::string &to = tx[4];
+    if (transactionType == STRING && !to.empty() && !tx[5].empty()) {
+        // A kind without a name here: its columns say what it is.
+        if (isFiatCurrency(currencyType) && !isFiatCurrency(to)) transactionType = viban_purchase;
+        else if (!isFiatCurrency(currencyType) && isFiatCurrency(to) && amount < 0) transactionType = crypto_viban_exchange;
+    }
     if (transactionType == viban_purchase) {
         toCurrencyType = tx[4];
         toAmount = std::stold(tx[5]);
     }
-    if (transactionTypeString == "crypto_exchange" && !tx[4].empty() && !tx[5].empty()) {
+    if (transactionType == STRING && !to.empty() && !tx[5].empty() && !isFiatCurrency(currencyType) && !isFiatCurrency(to)) {
         // An in-app coin -> coin conversion: the export's Currency/Amount
         // is the coin given (negative), To Currency/To Amount the coin
         // received. Booked as a swap - the row's own coin is the incoming
