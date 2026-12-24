@@ -62,8 +62,9 @@ struct Received {
 //! "FX;<cur>;<YYYY-MM-DD>" (EUR per unit of a currency on a day) and
 //! "PX;<coin>;<YYYY-MM-DD>" (EUR per coin on a transfer-in day, and a
 //! fund's price at the ends of a withholding year it was held through).
-//! [thisYear] as for compute().
-std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thisYear = 0);
+//! [thisYear] and [received] as for compute().
+std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thisYear = 0,
+                               const std::vector<Received> &received = {});
 
 //! The overview of [rows]; [prices] = needs() lines with ";<value>"
 //! appended, '|'-joined. Lines:

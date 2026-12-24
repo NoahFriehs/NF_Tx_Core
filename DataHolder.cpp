@@ -402,8 +402,15 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
             if (!c.empty()) currencies.insert(c);
         return transactionManager->getSpentSeriesOf(currencies, window);
     }
+    const auto receivedMarks = [this] {
+        std::vector<Tax::Received> received;
+        for (const auto &r: sheet_.getReceivedMarks())
+            received.push_back({r.coin, r.minute, r.amount, r.gift, r.basisEur, r.acqDay});
+        return received;
+    };
     if (head == "TAXNEEDS")
-        return Tax::needs(transactionManager->getTransactions(), SheetSerde::todayWallClock().tm_year + 1900);
+        return Tax::needs(transactionManager->getTransactions(), SheetSerde::todayWallClock().tm_year + 1900,
+                          receivedMarks());
     if (head == "INCOME") {
         // "INCOME;<prices>": the TAXNEEDS lines with their values, '|'-joined.
         const std::tm today = SheetSerde::todayWallClock();
@@ -427,10 +434,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         for (const auto &d: sheet_.getDeemed()) deemed[{d.year, d.isin}] = d.eur;
         std::set<int> options, neuFirst;
         for (const auto &o: sheet_.getTaxOptions()) (o.kind == "NEUFIRST" ? neuFirst : options).insert(o.year);
-        std::vector<Tax::Received> received;
-        for (const auto &r: sheet_.getReceivedMarks())
-            received.push_back({r.coin, r.minute, r.amount, r.gift, r.basisEur, r.acqDay});
-        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed, options, received,
+        const auto lines = Tax::compute(transactionManager->getTransactions(), arg, deemed, options, receivedMarks(),
                                         SheetSerde::todayWallClock().tm_year + 1900, neuFirst);
         if (head == "TAX") return lines;
         std::map<int, double> foreignWht;

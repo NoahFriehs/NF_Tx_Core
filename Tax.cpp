@@ -56,6 +56,8 @@ struct Year {
 //! A security position: the moving-average pool.
 struct Position {
     double qty = 0, cost = 0;
+    //! Held at a bank that withholds the KESt in every year.
+    bool domestic = false;
     Unpriced unpriced;
 };
 
@@ -96,9 +98,10 @@ double grossOf(const Event &e, double eurValue, int year) {
 
 namespace Tax {
 
-std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thisYear) {
+std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thisYear,
+                               const std::vector<Received> &received) {
     std::set<std::string> out;
-    const std::vector<Event> events = allEvents(rows);
+    const std::vector<Event> events = allEvents(rows, received);
     // Funds held at the end of a withholding year: the flat estimate of
     // their deemed distribution needs the year's first and last price.
     const int openFrom = thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900;
@@ -124,6 +127,14 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
         if (e.day < kNeuFromDay && (e.kind == Kind::Buy || e.kind == Kind::Reward || e.kind == Kind::TransferIn ||
                                     e.kind == Kind::SwapIn))
             altCoins.insert(e.coin);
+        // A gift continues the donor's acquisition day.
+        if (e.kind == Kind::TransferIn && !e.split) {
+            const Received *mark = detail::markOf(received, e);
+            int y = 0, m = 0, d = 0;
+            if (mark != nullptr && mark->gift && SheetSerde::parseDate(mark->acqDay, y, m, d) &&
+                DateUtil::epochDay(y, m, d) < kNeuFromDay)
+                altCoins.insert(e.coin);
+        }
         if (IdUtil::isFundIsin(e.coin) && e.kind == Kind::SecBuy) fundQty[e.coin] += e.qty;
         if (IdUtil::isFundIsin(e.coin) && e.kind == Kind::SecSell) fundQty[e.coin] = std::max(0.0, fundQty[e.coin] - e.qty);
         const bool trade = e.kind == Kind::Buy || e.kind == Kind::Sell;
@@ -212,7 +223,7 @@ struct Computation {
     Computation(const std::vector<BaseTransaction> &rows, const std::string &prices,
                 const std::map<std::pair<int, std::string>, double> &deemed, const std::set<int> &options,
                 const std::vector<Received> &received, int thisYear, const std::set<int> &neuFirst)
-        : deemed(deemed), received(received), price(parsePrices(prices)), events(allEvents(rows)),
+        : deemed(deemed), received(received), price(parsePrices(prices)), events(allEvents(rows, received)),
           option2022(options.count(kOptionYear) > 0),
           openFrom(thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900),
           neuFirst(neuFirst) {
@@ -280,20 +291,6 @@ struct Computation {
         return qty;
     }
 
-    const Received *markOf(const Event &e) const {
-        char minute[64]; // room for any int tm field, not only real dates
-        std::snprintf(minute, sizeof(minute), "%04d-%02d-%02d %02d:%02d", e.date.tm_year + 1900,
-                      e.date.tm_mon + 1, e.date.tm_mday, e.date.tm_hour, e.date.tm_min);
-        // The app knows the row's amount to 6 decimals only: the nearest mark within that rounding.
-        const Received *best = nullptr;
-        for (const auto &r: received) {
-            const double off = std::fabs(r.amount - e.qty);
-            if (r.coin != e.coin || r.minute != minute || off > 5.1e-7 + 1e-9 * r.amount) continue;
-            if (best == nullptr || off < std::fabs(best->amount - e.qty)) best = &r;
-        }
-        return best;
-    }
-
     void note(const std::string &ref, int id) {
         auto &list = ids[ref];
         if (list.empty() || list.back() != id) list.push_back(id);
@@ -316,7 +313,10 @@ struct Computation {
                     if (it != deemed.end()) deemedFunds.push_back("TDC;" + y4 + ";" + isin + ";" + num(it->second));
                     continue;
                 }
+                double atBank = 0;   // of [qty]: taxed by the bank, nothing for the user to look up
+                for (const auto &[depot, p]: depots) atBank += p.domestic ? p.qty : 0;
                 if (it == deemed.end()) {
+                    if (!withheldYear && qty - atBank <= 1e-9) continue;
                     if (!withheldYear) {
                         deemedYears.insert(lastYear);
                         deemedFunds.push_back(head + "-");
@@ -344,9 +344,19 @@ struct Computation {
                 // The fund's deemed distribution raises each depot's basis by its share.
                 for (auto &[depot, p]: depots) p.cost += it->second * p.qty / qty;
                 secYears[lastYear].deemed += it->second;
-                // An entered deemed distribution: a foreign fund, self-declared.
-                secYears[lastYear].foreign.deemed += it->second;
-                secYears[lastYear].foreign.any = true;
+                // Self-declared, but for the part a bank here withheld the tax on.
+                SecYear &sy = secYears[lastYear];
+                const double withheldPart = it->second * atBank / qty;
+                if (withheldPart > 0) {
+                    sy.domestic.deemed += withheldPart;
+                    sy.domestic.withheld += withheldPart * kRate;
+                    sy.domestic.any = true;
+                    sy.withheld += withheldPart * kRate;
+                }
+                if (qty - atBank > 1e-9) {
+                    sy.foreign.deemed += it->second - withheldPart;
+                    sy.foreign.any = true;
+                }
                 deemedFunds.push_back(head + num(it->second));
             }
         }
@@ -420,6 +430,7 @@ struct Computation {
             switch (e.kind) {
                 case Kind::SecBuy:
                     p.qty += e.qty;
+                    p.domestic = e.domestic;
                     p.cost += eur(e.value, e.valueCur, day, &p.unpriced);
                     break;
                 case Kind::SecSell: {
@@ -527,7 +538,7 @@ struct Computation {
                 note("REWARD:" + y4, e.id);
                 break;
             case Kind::TransferIn: {
-                const Received *mark = e.split ? nullptr : markOf(e);
+                const Received *mark = e.split ? nullptr : detail::markOf(received, e);
                 if (mark != nullptr && mark->gift) {
                     // The donor's cost and day carry over; without them the
                     // whole sale counts as gain until the user enters them.

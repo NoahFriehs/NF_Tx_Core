@@ -1,9 +1,11 @@
 // Tax: the tax events of a row and the pairing of moves between own wallets.
 
 #include "TaxDetail.h"
+#include "Tax.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <regex>
@@ -151,8 +153,20 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 }
                 return {x};
             }
+            case stock_split:
+            case crypto_earn_interest_paid:
+            case admin_wallet_credited:
+            case crypto_airdrop_credited:
+            case crypto_bounty_credited:
+            case crypto_gift_received:
+            case referral_card_cashback:
+                // New or free shares cost nothing: the average cost spreads over them.
+                if (amount > 0) return {make(Kind::SecBuy, coin, amount, 0, "EUR")};
+                return amount < 0 ? skip(d.transactionTypeString) : std::vector<Event>{};
             default:
-                return {};
+                // Shares moved in or out without their cost: named, not guessed.
+                return amount != 0 ? skip(d.transactionTypeString.empty() ? "unknown" : d.transactionTypeString)
+                                   : std::vector<Event>{};
         }
     }
     // Income names its security: a fund's distribution is reported apart.
@@ -236,7 +250,8 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
             return {make(Kind::TransferIn, coin, std::fabs(amount), native, native > 0 ? nativeCur : "")};
         case crypto_transfer:
             if (isFiat(coin)) return {};
-            if (amount >= 0) return {make(Kind::TransferIn, coin, amount, 0, "")};
+            // Crypto.com names the value of a transfer between app users too.
+            if (amount >= 0) return {make(Kind::TransferIn, coin, amount, native, native > 0 ? nativeCur : "")};
             return {make(Kind::TransferOut, coin, -amount, 0, "")};
         case stock_split:
             // The new shares at 0 €: the basis spreads over them (a moving
@@ -346,32 +361,37 @@ constexpr double kMoveFeeShare = 0.02;
 constexpr long long kQuickMoveMinutes = 15;
 constexpr double kQuickMoveFeeShare = 0.10;
 
-//! Pairs each withdrawal with the nearest-in-time deposit of the same coin
-//! that fits the window and the fee share: a move keeps the coins' lots
+//! Pairs withdrawals with deposits of the same coin that fit the window and
+//! the fee share, the closest in time first: a move keeps the coins' lots
 //! (acquisition day, basis), so the deposit is dropped and the withdrawal
-//! only takes out what the fee cost. Unpaired legs stay transfers.
-void pairMoves(std::vector<Event> &events) {
-    std::vector<bool> taken(events.size(), false);
+//! only takes out what the fee cost. Unpaired legs stay transfers, and so
+//! does a deposit the user marked as someone else's.
+void pairMoves(std::vector<Event> &events, const std::vector<Received> &received) {
+    std::map<std::string, std::vector<size_t>> deposits;
+    for (size_t i = 0; i < events.size(); ++i) {
+        const Event &in = events[i];
+        if (in.kind == Kind::TransferIn && !in.split && markOf(received, in) == nullptr) deposits[in.coin].push_back(i);
+    }
+    std::vector<std::tuple<long long, size_t, size_t>> fits;   // gap, withdrawal, deposit
     for (size_t o = 0; o < events.size(); ++o) {
-        Event &out = events[o];
+        const Event &out = events[o];
         if (out.kind != Kind::TransferOut || out.cost || out.qty <= 0) continue;
-        size_t best = events.size();
-        long long bestGap = 0;
-        for (size_t i = 0; i < events.size(); ++i) {
+        const auto of = deposits.find(out.coin);
+        if (of == deposits.end()) continue;
+        for (size_t i: of->second) {
             const Event &in = events[i];
-            if (taken[i] || in.kind != Kind::TransferIn || in.split || in.coin != out.coin) continue;
             const long long gap = std::llabs(in.minute - out.minute);
             if (gap > kMoveWindowMinutes) continue;
             const double feeShare = gap <= kQuickMoveMinutes ? kQuickMoveFeeShare : kMoveFeeShare;
             if (in.qty > out.qty * (1 + 1e-9) || out.qty - in.qty > feeShare * out.qty) continue;
-            if (best == events.size() || gap < bestGap) {
-                best = i;
-                bestGap = gap;
-            }
+            fits.emplace_back(gap, o, i);
         }
-        if (best == events.size()) continue;
-        taken[best] = true;
-        Event &in = events[best];
+    }
+    std::sort(fits.begin(), fits.end());
+    for (const auto &[gap, o, i]: fits) {
+        Event &out = events[o];
+        Event &in = events[i];
+        if (out.moved || in.moved) continue;
         in.kind = Kind::Ignore;
         in.moved = true;
         out.moved = true;
@@ -383,7 +403,22 @@ void pairMoves(std::vector<Event> &events) {
 
 } // namespace
 
-std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
+const Received *markOf(const std::vector<Received> &received, const Event &e) {
+    if (received.empty()) return nullptr;
+    char minute[64]; // room for any int tm field, not only real dates
+    std::snprintf(minute, sizeof(minute), "%04d-%02d-%02d %02d:%02d", e.date.tm_year + 1900,
+                  e.date.tm_mon + 1, e.date.tm_mday, e.date.tm_hour, e.date.tm_min);
+    // The app knows the row's amount to 6 decimals only: the nearest mark within that rounding.
+    const Received *best = nullptr;
+    for (const auto &r: received) {
+        const double off = std::fabs(r.amount - e.qty);
+        if (r.coin != e.coin || r.minute != minute || off > 5.1e-7 + 1e-9 * r.amount) continue;
+        if (best == nullptr || off < std::fabs(best->amount - e.qty)) best = &r;
+    }
+    return best;
+}
+
+std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows, const std::vector<Received> &received) {
     std::vector<Event> events;
     const std::set<std::string> nonCoins = Bitpanda::nonCoins(rows);
     for (const auto &tx: rows) {
@@ -437,7 +472,7 @@ std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
     sorted.reserve(events.size());
     for (const auto &[time, i]: order) sorted.push_back(std::move(events[i]));
     events = std::move(sorted);
-    pairMoves(events);
+    pairMoves(events, received);
     return events;
 }
 

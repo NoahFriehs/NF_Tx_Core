@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "SheetSerde.h"
+#include "Tax.h"
 #include "Transaction/BaseTransaction.h"
 #include "Util/Date.h"
 
@@ -143,8 +144,12 @@ double moveLots(Holding &from, Holding &to, double qty);
 
 void acquire(Holding &h, long day, double qty, double cost, bool forceNeu, const Unpriced &unpriced = {});
 
-//! Every tax event of [rows], chronological, own-wallet moves paired.
-std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows);
+//! The user's mark on the incoming transfer [e]; null = none.
+const Received *markOf(const std::vector<Received> &received, const Event &e);
+
+//! Every tax event of [rows], chronological, own-wallet moves paired - but
+//! never a deposit the user marked as someone else's ([received]).
+std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows, const std::vector<Received> &received = {});
 
 } // namespace Tax::detail
 

@@ -100,6 +100,7 @@ void testThirdTokenFeeSurvivesLoad();
 void testCardWalletWordMatch();
 void testSafety();
 void testImportRules();
+void testTaxRules();
 void testOnchainProfile();
 void testBlockPitFixture();
 void testImportStateSemantics();
@@ -274,6 +275,7 @@ int main() {
     testNfcore();
     testSafety();
     testImportRules();
+    testTaxRules();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");
