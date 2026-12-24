@@ -134,6 +134,52 @@ void testDomesticFund() {
     CHECK(any(Tax::compute(foreign.getTransactions(), "", {}, {}, {}, 2025), "TDF;2023"));
 }
 
+void testSmallRules() {
+    SECTION("tax: with the 2022 option a swap of coins bought since 2021-03 needs no price and is no sale");
+    const auto swap = rowsOf({bpLine("01.06.2021 10:00:00", "Wallet", "Trade", "EUR", "100", "SOL", "1"),
+                              bpLine("01.02.2022 10:00:00", "Wallet", "Trade", "SOL", "1", "ADA", "50")});
+    Lines lines = Tax::compute(swap, "", {}, {2022});
+    CHECK(!any(lines, "TW;NOPRICE;SOL;"));
+    CHECK(!any(lines, "TW;INCOMPLETE;2022;"));
+    CHECK(!any(lines, "TI;SELL:2022;"));
+    CHECK(any(lines, "TW;OPT2022ON;2022;1"));
+    // Without it the swap is a sale and needs its price.
+    lines = Tax::compute(swap, "");
+    CHECK(any(lines, "TW;NOPRICE;SOL;2022-02-01"));
+    CHECK(any(lines, "TI;SELL:2022;"));
+    // Alt coins in it are still sold at the market value.
+    const auto alt = rowsOf({bpLine("01.01.2021 10:00:00", "Wallet", "Trade", "EUR", "100", "SOL", "1"),
+                             bpLine("01.02.2022 10:00:00", "Wallet", "Trade", "SOL", "1", "ADA", "50")});
+    CHECK(any(Tax::compute(alt, "", {}, {2022}), "TW;NOPRICE;SOL;2022-02-01"));
+
+    SECTION("tax: a missing exchange rate names the row behind it");
+    const auto usd = rowsOf({bpLine("01.05.2021 10:00:00", "Wallet", "Trade", "USD", "100", "SOL", "1")});
+    lines = Tax::compute(usd, "");
+    CHECK(any(lines, "TW;NOPRICE;USD;2021-05-01"));
+    CHECK(any(lines, "TI;NOPRICE;" + std::to_string(usd.front().getTransactionId())));
+
+    SECTION("income: shares sold beyond the known buys do not eat a later buy");
+    const std::string isin = "IE00B4L5Y983";
+    auto share = [&](int year, long double qty) {
+        TransactionStruct s = usd.front().getTransactionData().getTransactionStruct();
+        s.transactionId = year;
+        s.transactionDate.tm_year = year - 1900;
+        s.currencyType = isin;
+        s.toCurrencyType = "";
+        s.toAmount = 0;
+        s.amount = qty;
+        s.nativeAmount = qty * 10;
+        s.transactionType = crypto_purchase;
+        s.transactionHash = "tr:" + std::to_string(year);
+        s.source = RowSourceTag::kTradeRepublic;
+        BaseTransaction tx;
+        tx.setTransactionData(s);
+        return tx;
+    };
+    const auto held = Tax::income({share(2024, -10), share(2025, 10)}, "").held;
+    CHECK(held.count(isin) == 1 && std::fabs(held.at(isin) - 10) < 1e-9);
+}
+
 } // namespace
 
 void testAustrianDay() {
@@ -194,6 +240,7 @@ void testAustrianDay() {
 }
 
 void testTaxRules() {
+    testSmallRules();
     testAustrianDay();
     testThirdCoinFee();
     testMarks();

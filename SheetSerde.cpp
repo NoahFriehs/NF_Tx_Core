@@ -19,11 +19,14 @@
 namespace SheetSerde {
 
 std::string escapeField(const std::string &s) {
+    // The separator before a leading ';' would read as the escape: drop it.
+    const size_t start = s.find_first_not_of(';');
+    if (start == std::string::npos) return s.empty() ? "" : "-";
     std::string out;
     out.reserve(s.size());
-    for (char c: s) {
-        if (c == ';') out += ';';
-        out += c;
+    for (size_t i = start; i < s.size(); ++i) {
+        if (s[i] == ';') out += ';';
+        out += s[i];
     }
     return out;
 }
@@ -82,6 +85,13 @@ std::string formatDecimal(double v) {
     if (!std::isfinite(v) || v < 0.0) v = 0.0;
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.10g", v);
+    return std::string(buf);
+}
+
+std::string formatEntry(double v) {
+    if (!std::isfinite(v) || v < 0.0) v = 0.0;
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.15g", v);
     return std::string(buf);
 }
 

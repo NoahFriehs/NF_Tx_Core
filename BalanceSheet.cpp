@@ -82,6 +82,13 @@ void BalanceSheet::setRaiseLatch(const std::string &creditor, const std::string 
     raiseLatches_[{creditor, mandate}] = day;
 }
 
+void BalanceSheet::dropBudgetLatches(const std::string &budgetId) {
+    for (auto it = budgetLatches_.begin(); it != budgetLatches_.end();) {
+        if (it->first.substr(0, it->first.find(';')) == budgetId) it = budgetLatches_.erase(it);
+        else ++it;
+    }
+}
+
 bool BalanceSheet::pruneBudgetLatches(const std::string &month) {
     bool dropped = false;
     for (auto it = budgetLatches_.begin(); it != budgetLatches_.end();) {
@@ -203,7 +210,17 @@ bool BalanceSheet::setLine(const std::string &line) {
         aliases_ = std::move(next);
         return true;
     }
-    if (kind == "BG") return upsertLine(line, budgets_, &parseBudgetLine, "setLine rejected a budget line");
+    if (kind == "BG") {
+        const std::vector<Budget> before = budgets_;
+        if (!upsertLine(line, budgets_, &parseBudgetLine, "setLine rejected a budget line")) return false;
+        // Another limit or category is another budget to watch: it notifies again.
+        for (const auto &old: before) {
+            const auto now = std::find_if(budgets_.begin(), budgets_.end(), [&](const Budget &b) { return b.id == old.id; });
+            if (now != budgets_.end() && (now->limitEur != old.limitEur || now->category != old.category))
+                dropBudgetLatches(old.id);
+        }
+        return true;
+    }
     if (kind == "FS") return upsertLine(line, fundSplits_, &parseFundSplitLine, "setLine rejected a fund split line");
     if (kind == "GI") {
         return upsertLine(line, receivedMarks_, &parseReceivedLine, "setLine rejected a received-transfer line");
@@ -386,6 +403,7 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const Budget &x) { return x.id == bid; });
         if (it == budgets_.end()) return false;
         budgets_.erase(it);
+        dropBudgetLatches(bid);
         return true;
     }
     // "AL" is a two-char kind: it dispatches BEFORE the single-char

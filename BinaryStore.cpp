@@ -1,4 +1,4 @@
-// The save files: the atomic staged write and the v2 to v7 readers.
+// The save files: the atomic staged write and the readers of every version since v2.
 
 #include "BinaryUtil.h"
 
@@ -140,6 +140,7 @@ int readWalletStore(const std::string &path, std::vector<WalletStruct> &out) {
         // least as many wallets as `count` allows.
         const TxRecordLayout layout = txLayoutOf(version);
         const uint32_t count = r.count(static_cast<int>(kMinWalletSize));
+        if (!r.ok()) return 0;
         FileLog::d("BinaryUtil", "Reading v" + std::to_string(version) + " wallet store " + path);
         bool complete = true;
         for (uint32_t i = 0; i < count; i++) {
@@ -157,7 +158,7 @@ int readWalletStore(const std::string &path, std::vector<WalletStruct> &out) {
             }
             out.push_back(std::move(w));
         }
-        if (!complete) {
+        if (!complete || !r.ok()) {
             FileLog::e("BinaryUtil",
                        "Wallet store " + path + " (v" + std::to_string(version) +
                                ") failed mid-record; treating the store as unreadable");
@@ -244,8 +245,8 @@ int readStateFile(const std::string &path, TransactionManagerState &st) {
                     rows->push_back(tx.getTransactionStruct());
                 }
             }
-            if (!r.ok()) return 0;
         }
+        if (!r.ok()) return 0;
     } else {
         V2::State v;
         if (!r.raw(&v, sizeof(v))) return 0;

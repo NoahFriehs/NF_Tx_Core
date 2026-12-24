@@ -248,9 +248,112 @@ void testKeepNothing() {
     FileLog::init("tests.log", true, FileLog::kError);
 }
 
+bool holds(const std::string &text, const std::string &part) { return text.find(part) != std::string::npos; }
+
+void testBudgetLatchFollowsTheBudget() {
+    const std::tm asOf = SheetSerde::todayWallClock();
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("BG;b1;GROCERIES;100"));
+    sheet.setBudgetLatch("b1", "2026-01", 100);
+
+    SECTION("budget: saved again unchanged it stays notified, a new limit or category notifies again");
+    CHECK(sheet.setLine("BG;b1;GROCERIES;100"));
+    CHECK(sheet.budgetLatch("b1", "2026-01") == 100);
+    CHECK(sheet.setLine("BG;b1;GROCERIES;300"));
+    CHECK(sheet.budgetLatch("b1", "2026-01") == 0);
+    sheet.setBudgetLatch("b1", "2026-01", 80);
+    CHECK(sheet.setLine("BG;b1;DINING;300"));
+    CHECK(sheet.budgetLatch("b1", "2026-01") == 0);
+
+    SECTION("budget: deleted, nothing of it stays in the sheet");
+    sheet.setBudgetLatch("b1", "2026-01", 80);
+    CHECK(sheet.deleteEntry("BGb1"));
+    CHECK(sheet.serialize(asOf, false).empty());
+}
+
+void testTextsStartingWithTheSeparator() {
+    SECTION("sheet: a text that starts with ';' never moves into the field before it");
+    const auto fields = SheetSerde::splitLine("L;id1;" + SheetSerde::escapeField(";ab;c") + ";5");
+    CHECK(fields == (std::vector<std::string>{"L", "id1", "ab;c", "5"}));
+    CHECK(SheetSerde::splitLine("a;" + SheetSerde::escapeField(";;") + ";b").size() == 3);
+
+    SECTION("sheet: a fund split's keys survive save + load");
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("FS;f1;IE00B4L5Y983;REGION;a;;b=10|c=20"));
+    BalanceSheet loaded;
+    CHECK(loaded.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0);
+    CHECK(loaded.listLines("FS", SheetSerde::todayWallClock()) == sheet.listLines("FS", SheetSerde::todayWallClock()));
+
+    SECTION("sheet: an amount keeps every digit the user typed");
+    for (const char *typed: {"1234567.12345678", "123456789.12", "12345678901.5", "0.1", "33.33"})
+        CHECK(SheetSerde::formatEntry(std::strtod(typed, nullptr)) == typed);
+}
+
+void testCutStoreIsUnreadable() {
+    SECTION("load: a save file cut at any byte is unreadable, never a store with rows missing");
+    const std::string dir = freshDir("cut");
+    auto tm = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")});
+    tm->setBalanceSheetText(kNote);
+    CHECK(tm->saveData(dir));
+    auto readablePrefixes = [&](const std::string &name, const std::function<int(const std::string &)> &read) {
+        std::ifstream in(dir + name, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        int readable = 0;
+        for (size_t size = 0; size < bytes.size(); ++size) {
+            std::ofstream(dir + "part", std::ios::binary | std::ios::trunc).write(bytes.data(), static_cast<std::streamsize>(size));
+            if (read(dir + "part") != 0) ++readable;
+        }
+        CHECK(read(dir + name) == BinaryUtil::kVersionCurrent);
+        return readable;
+    };
+    CHECK(readablePrefixes("wallets", [](const std::string &path) {
+              std::vector<WalletStruct> out;
+              return BinaryUtil::readWalletStore(path, out);
+          }) == 0);
+    CHECK(readablePrefixes("state", [](const std::string &path) {
+              TransactionManagerState out;
+              return BinaryUtil::readStateFile(path, out);
+          }) == 0);
+}
+
+void testTaxOptionKeepsManualRows() {
+    const std::string dir = freshDir("options");
+    DataHolder &holder = DataHolder::getInstance();
+    holder.resetForTests();
+    CHECK(initWithData({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")},
+                       static_cast<int>(Mode::CDC), "tests.log", 0));
+    CHECK(holder.sheetSet(kNote));
+    auto manualId = [&] {
+        for (const auto &tx: holder.getTransactionManager()->getTransactions())
+            if (tx.getTransactionHash().rfind("manual:", 0) == 0) return tx.getTransactionId();
+        return -1;
+    };
+    SECTION("sheet: a tax option or tax price removed leaves the manual rows alone");
+    const int id = manualId();
+    CHECK(id >= 0);
+    CHECK(holder.sheetSet("TO;o2022;2022"));
+    CHECK(holder.sheetDelete("TOo2022"));
+    CHECK(manualId() == id);
+    CHECK(holder.sheetDelete("Tt1"));
+    CHECK(manualId() == -1);
+
+    SECTION("load: a loaded core counts as initialized, a second init keeps it");
+    CHECK(holder.saveData(dir));
+    holder.resetForTests();
+    CHECK(init("tests.log", dir));
+    CHECK(holder.isInitialized());
+    CHECK(init("tests.log", ""));
+    CHECK(holder.getTransactionManager()->getTransactions().size() == 1);
+    holder.resetForTests();
+}
+
 } // namespace
 
 void testSafety() {
+    testBudgetLatchFollowsTheBudget();
+    testTextsStartingWithTheSeparator();
+    testCutStoreIsUnreadable();
+    testTaxOptionKeepsManualRows();
     testKeepNothing();
     testAlertsWithoutPrice();
     testDamagedSaveKeepsSheet();

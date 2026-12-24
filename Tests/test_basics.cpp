@@ -667,7 +667,7 @@ void testBinaryUtil() {
         CHECK(BinaryUtil::readWalletStore(dir + "no_such_file", in) == 0);
     }
 
-    // corrupt counts are clamped by the remaining file bytes, never fatal
+    // a count the file cannot hold makes it unreadable, never a crash
     {
         std::ofstream f(dir + "badcount", std::ios::binary);
         f.write("CWCP", 4);
@@ -675,9 +675,7 @@ void testBinaryUtil() {
         f.write("\xff\xff\xff\xff", 4);   // count = 4 GiB, file has nothing
         f.close();
         std::vector<WalletStruct> in;
-        // The crafted header says v3: the reader honours it (layout v3),
-        // clamps the count to zero, and reports the file's version.
-        CHECK(BinaryUtil::readWalletStore(dir + "badcount", in) == BinaryUtil::kVersionV3);
+        CHECK(BinaryUtil::readWalletStore(dir + "badcount", in) == 0);
         CHECK(in.empty());
 
         std::ofstream g(dir + "badstring", std::ios::binary);
@@ -690,10 +688,7 @@ void testBinaryUtil() {
         g.close();
         TransactionManagerState st;
         st.txIdCounter = -1;
-        // Crafted v3 header: the reader honours the version byte.
-        CHECK(BinaryUtil::readStateFile(dir + "badstring", st) == BinaryUtil::kVersionV3);
-        CHECK(st.hasTxData);
-        CHECK(st.txIdCounter == 1);
+        CHECK(BinaryUtil::readStateFile(dir + "badstring", st) == 0);
         CHECK(st.currencies.empty());
     }
 

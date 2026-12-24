@@ -1,4 +1,4 @@
-// Native binary persistence (format v7; v2 to v6 readable legacy).
+// Native binary persistence (writes kVersionCurrent; every version since v2 is readable).
 //
 // The portable layout (v3/v4) is an explicit byte layout:
 //   * all integers   : fixed width, little-endian
@@ -14,7 +14,7 @@
 // carries no ABI data, so the format is portable between architectures,
 // compilers and endiannesses.
 //
-// Version history (the reader accepts 2 to 7; writes are always v7):
+// Version history (the reader accepts 2 to kVersionCurrent; writes are always the latter):
 //   v2 - raw memory dumps of fixed-size C structs. Reading requires the
 //        writing machine's long double ABI (checked via the v2 header);
 //        a v2 file from another ABI is rejected.
@@ -83,11 +83,11 @@ bool writeWalletStore(const std::string &path, const std::vector<WalletStruct> &
 
 bool writeStateFile(const std::string &path, const TransactionManagerState &st, bool stageOnly = false);
 
-// Returns the version that was read (2 to 5) or 0 (missing/invalid, or a
+// Returns the version that was read (2 to kVersionCurrent) or 0 (missing/invalid, or a
 // MID-RECORD failure -> out empty).
 int readWalletStore(const std::string &path, std::vector<WalletStruct> &out);
 
-// Returns the version that was read (2 to 6) or 0 (out left default).
+// Returns the version that was read (2 to kVersionCurrent) or 0 (out left default).
 int readStateFile(const std::string &path, TransactionManagerState &st);
 
 } // namespace BinaryUtil

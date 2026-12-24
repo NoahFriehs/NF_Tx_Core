@@ -185,6 +185,7 @@ struct Computation {
     //! and in the cost of what it sold.
     std::map<int, Unpriced> incomplete;
     int bookYear = 0;   // the tax year of the event being booked
+    int bookId = 0;     // and its row
     // coin -> wallet -> lots: the moving average is kept per wallet.
     std::map<std::string, std::map<std::string, Holding>> holdings;
     std::map<int, Year> years;
@@ -243,6 +244,7 @@ struct Computation {
     void miss(const std::string &key, Unpriced *unpriced) {
         missing.insert(key);
         incomplete[bookYear].insert(key);
+        note("NOPRICE", bookId);
         if (unpriced != nullptr) unpriced->insert(key);
     }
 
@@ -262,7 +264,6 @@ struct Computation {
         auto it = price.find("PX;" + e.coin + ";" + e.priceDay);
         if (it != price.end()) return e.qty * it->second;
         miss(e.coin + ";" + e.priceDay, &unpriced);
-        note("NOPRICE", e.id);
         return 0.0;
     }
 
@@ -417,6 +418,7 @@ struct Computation {
         const int year = e.date.tm_year + 1900;
         const std::string y4 = std::to_string(year);
         bookYear = year;
+        bookId = e.id;
         closeYearsBefore(year);
         if (e.kind == Kind::TaxPaid && e.cryptoTax) {
             const double paid = eur(e.value, e.valueCur, e.priceDay);
@@ -628,14 +630,19 @@ struct Computation {
                 }
                 // Old regime: a swap is a sale at the out coin's market value.
                 g.realizes = true;
-                Unpriced unpriced;
-                const double value = marketValue(e, unpriced);
                 Consumed c = take(e.coin, e.wallet, e.qty, DateUtil::sameDayYearBefore(e.day), false);
+                // With the option a Neu swap is tax-neutral: its basis carries,
+                // only Alt coins in it are sold and need the market value.
+                const bool neutral = option2022 && e.day >= kOptionFromDay;
+                Unpriced unpriced;
                 Year &y = years[year];
-                ++y.disposals;
-                note("SELL:" + y4, e.id);
-                if (option2022 && e.day >= kOptionFromDay) {
-                    // With the option a Neu swap is tax-neutral: its basis carries.
+                double value = 0;
+                if (!neutral || c.altQty + c.specAltQty > 0) {
+                    value = marketValue(e, unpriced);
+                    ++y.disposals;
+                    note("SELL:" + y4, e.id);
+                }
+                if (neutral) {
                     const double neuShare = value * (c.neuQty + c.uncovered) / e.qty;
                     carried += c.neuBasis + (value - neuShare);
                     if (c.neuQty + c.uncovered > 0) ++y.optionSales;
@@ -810,7 +817,7 @@ IncomeData income(const std::vector<BaseTransaction> &rows, const std::string &p
                 out.held[e.coin] += e.qty;
                 break;
             case Kind::SecSell:
-                out.held[e.coin] -= e.qty;
+                out.held[e.coin] = std::max(0.0, out.held[e.coin] - e.qty);
                 break;
             case Kind::Dividend:
             case Kind::Interest:

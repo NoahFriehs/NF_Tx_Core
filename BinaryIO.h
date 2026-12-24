@@ -114,7 +114,7 @@ public:
     bool ok() const { return ok_; }
     size_t remaining() const { return pos_ <= size_ ? size_ - pos_ : 0; }
 
-    // Read the CWCP header. Returns the version (2 to 6) or 0, and on
+    // Read the CWCP header. Returns the version (2 to kVersionCurrent) or 0, and on
     // success leaves the stream positioned right after the header. For
     // v2 the long double ABI of the writing machine is validated here.
     int peekVersion() {
@@ -215,9 +215,9 @@ public:
         return n == 0 || raw(s.data(), n);
     }
 
-    // Element count of a following list. The count is clamped to what the
-    // remaining file bytes can hold at minElementSize bytes per element,
-    // so a garbage count can only shorten the list, never blow up.
+    // Element count of a following list. More elements than the remaining
+    // bytes can hold at minElementSize bytes each is a cut or corrupt file:
+    // a read failure, never a shorter list.
     uint32_t count(int minElementSize) {
         uint32_t n = 0;
         if (!u32(n)) {
@@ -228,11 +228,8 @@ public:
                 (minElementSize > 0) ? remaining() / static_cast<size_t>(minElementSize)
                                      : remaining();
         if (n > holdable) {
-            FileLog::e("BinaryUtil",
-                       "Implausible item count " + std::to_string(n) +
-                               " (file only holds " + std::to_string(holdable) +
-                               "), clamping");
-            n = static_cast<uint32_t>(holdable);
+            fail("item count " + std::to_string(n) + ", the file only holds " + std::to_string(holdable));
+            return 0;
         }
         return n;
     }

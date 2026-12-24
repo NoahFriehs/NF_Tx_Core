@@ -217,9 +217,9 @@ std::string BalanceSheet::lineOf(const ManualTx &t) {
     line += ';';
     line += SheetSerde::escapeField(t.symbol);
     line += ';';
-    line += SheetSerde::formatDecimal(t.amount);
+    line += SheetSerde::formatEntry(t.amount);
     line += ';';
-    line += SheetSerde::formatDecimal(t.eur);
+    line += SheetSerde::formatEntry(t.eur);
     line += ';';
     line += t.note.empty() ? std::string("-") : SheetSerde::escapeField(t.note);
     return line;
@@ -405,7 +405,7 @@ bool BalanceSheet::parseTaxPriceLine(const std::string &line, std::string &outId
 }
 
 std::string BalanceSheet::taxPriceLine(const TaxPrice &t) {
-    return "TP;" + t.id + ";" + t.kind + ";" + t.symbol + ";" + t.day + ";" + SheetSerde::formatDecimal(t.eur);
+    return "TP;" + t.id + ";" + t.kind + ";" + t.symbol + ";" + t.day + ";" + SheetSerde::formatEntry(t.eur);
 }
 
 bool BalanceSheet::parseBankBalanceLine(const std::string &line, std::string &outId, BankBalance &out) {
@@ -518,8 +518,8 @@ bool BalanceSheet::parseReceivedLine(const std::string &line, std::string &outId
 }
 
 std::string BalanceSheet::receivedLine(const ReceivedMark &r) {
-    return "GI;" + r.id + ";" + r.coin + ";" + r.minute + ";" + SheetSerde::formatDecimal(r.amount) + ";" +
-           (r.gift ? "GIFT" : "INCOME") + ";" + (r.basisEur >= 0 ? SheetSerde::formatDecimal(r.basisEur) : "-") +
+    return "GI;" + r.id + ";" + r.coin + ";" + r.minute + ";" + SheetSerde::formatEntry(r.amount) + ";" +
+           (r.gift ? "GIFT" : "INCOME") + ";" + (r.basisEur >= 0 ? SheetSerde::formatEntry(r.basisEur) : "-") +
            ";" + (r.acqDay.empty() ? "-" : r.acqDay);
 }
 
@@ -572,13 +572,13 @@ std::string BalanceSheet::fundSplitLine(const FundSplit &s) {
     std::string list;
     for (const auto &[key, pct]: s.weights) {
         if (!list.empty()) list += '|';
-        list += key + "=" + SheetSerde::formatDecimal(pct);
+        list += key + "=" + SheetSerde::formatEntry(pct);
     }
-    return "FS;" + s.id + ";" + s.isin + ";" + s.dimension + ";" + list;
+    return "FS;" + s.id + ";" + s.isin + ";" + s.dimension + ";" + SheetSerde::escapeField(list);
 }
 
 std::string BalanceSheet::foreignTaxLine(const ForeignTax &t) {
-    return "QW;" + t.id + ";" + std::to_string(t.year) + ";" + SheetSerde::formatDecimal(t.eur);
+    return "QW;" + t.id + ";" + std::to_string(t.year) + ";" + SheetSerde::formatEntry(t.eur);
 }
 
 std::string BalanceSheet::taxOptionLine(const TaxOption &t) {
@@ -586,7 +586,7 @@ std::string BalanceSheet::taxOptionLine(const TaxOption &t) {
 }
 
 std::string BalanceSheet::deemedLine(const DeemedDistribution &d) {
-    return "DD;" + d.id + ";" + std::to_string(d.year) + ";" + d.isin + ";" + SheetSerde::formatDecimal(d.eur);
+    return "DD;" + d.id + ";" + std::to_string(d.year) + ";" + d.isin + ";" + SheetSerde::formatEntry(d.eur);
 }
 
 std::string BalanceSheet::watchLine(const WatchItem &w) {
@@ -595,7 +595,7 @@ std::string BalanceSheet::watchLine(const WatchItem &w) {
 
 std::string BalanceSheet::budgetLine(const Budget &b) {
     return "BG;" + b.id + ";" + spendCategoryToken(b.category) + ";" +
-           SheetSerde::formatDecimal(b.limitEur);
+           SheetSerde::formatEntry(b.limitEur);
 }
 
 bool BalanceSheet::parseGoalLine(const std::string &line, std::string &outId,
@@ -738,9 +738,9 @@ std::string BalanceSheet::liabilityLine(const Liability &l) {
     line += ';';
     line += SheetSerde::escapeField(l.label);
     line += ';';
-    line += SheetSerde::formatDecimal(l.principalEur);
+    line += SheetSerde::formatEntry(l.principalEur);
     line += ';';
-    line += SheetSerde::formatDecimal(l.annualRatePct);
+    line += SheetSerde::formatEntry(l.annualRatePct);
     line += ';';
     line += SheetSerde::formatDate(l.startYear, l.startMonth, l.startDay);
     line += ';';
@@ -749,7 +749,7 @@ std::string BalanceSheet::liabilityLine(const Liability &l) {
             : std::string("-");
     line += ';';
     line += l.monthlyPaymentEur > 0.0
-            ? SheetSerde::formatDecimal(l.monthlyPaymentEur)
+            ? SheetSerde::formatEntry(l.monthlyPaymentEur)
             : std::string("-");
     return line;
 }
@@ -773,7 +773,7 @@ std::string BalanceSheet::assetLine(const Asset &a) {
     line += ';';
     line += categoryToken(a.category);
     line += ';';
-    line += SheetSerde::formatDecimal(a.valueEur);
+    line += SheetSerde::formatEntry(a.valueEur);
     line += ';';
     line += a.updated;
     line += ';';
@@ -795,7 +795,7 @@ std::string BalanceSheet::alertLine(const PriceAlert &a) {
     line += ';';
     line += directionToken(a.direction);
     line += ';';
-    line += SheetSerde::formatDecimal(a.thresholdEur);
+    line += SheetSerde::formatEntry(a.thresholdEur);
     line += ';';
     line += a.fired ? std::string("1") : std::string("0");
     line += ';';
@@ -814,7 +814,7 @@ std::string BalanceSheet::goalLine(const Goal &g) {
     line += ';';
     line += SheetSerde::escapeField(g.label);
     line += ';';
-    line += SheetSerde::formatDecimal(g.targetEur);
+    line += SheetSerde::formatEntry(g.targetEur);
     line += ';';
     line += g.hasTargetDate ? g.targetDate : std::string("-");
     line += ';';

@@ -398,6 +398,7 @@ private:
     FireSettings fire_;
     bool fireSet_ = false;
     std::map<std::string, int> budgetLatches_;
+    void dropBudgetLatches(const std::string &budgetId);
     std::map<std::pair<std::string, std::string>, std::string> raiseLatches_;
     std::map<std::string, double> sheetValues_;
 };

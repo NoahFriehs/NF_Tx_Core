@@ -50,6 +50,7 @@ bool DataHolder::loadData(const std::string &dirPath) {
                            " line(s) rejected (skipped)");
     }
     syncManualLocked();
+    if (usable) initialized_ = transactionManager->isReady();
     return usable;
 }
 
@@ -250,11 +251,13 @@ bool DataHolder::sheetDelete(const std::string &kindId) {
         FileLog::e("DataHolder", "sheetDelete before init: no live core");
         return false;
     }
+    const size_t manualBefore = sheet_.getManualTxs().size();
     if (!sheet_.deleteEntry(kindId)) {
         FileLog::e("DataHolder", "sheetDelete: unknown sheet entry " + kindId);
         return false;
     }
-    if (kindId[0] == 'T') syncManualLocked();
+    // Only a manual entry (not a tax option "TO" or tax price "TP") has rows.
+    if (sheet_.getManualTxs().size() != manualBefore) syncManualLocked();
     sheetAutoSave();
     return true;
 }
@@ -290,10 +293,6 @@ std::string DataHolder::exportCsv() {
     return CsvExport::buildCsvFile(*transactionManager, sheet_,
                                    SheetSerde::todayWallClock());
 }
-
-namespace {
-
-} // namespace
 
 std::vector<Bank::Anchor> DataHolder::bankAnchorsLocked() const {
     std::vector<Bank::Anchor> out;

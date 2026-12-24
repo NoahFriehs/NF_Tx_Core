@@ -198,7 +198,7 @@ public:
     //!   "SPENDDAYS"            -> Spending::daily lines (the chart's spending line)
     //!   "MERCHANTS;YYYY-MM|ALL"-> Spending::merchants lines
     //!   "RECURRING"            -> Spending::recurring lines (as of today)
-    //!   "BUDGETS;YYYY-MM"      -> "BUD;<id>;<category>;<limit>;<spent>;<percent>"
+    //!   "BUDGETS;YYYY-MM"      -> "BUD;<id>;<category>;<limit>;<spent>;<percent>;<bank part of spent>"
     //!   "HISTORY;<category>|ALL" -> Spending::history lines, then
     //!                             "LIM;<limit>" when the category has a budget
     //!   "WRAPUP;YYYY-MM"       -> the month in one go:

@@ -8,7 +8,8 @@
 // The line-format text helpers (the single escape rule, both directions).
 namespace SheetSerde {
 
-//! Escape a text field for the line format (';' -> ';;').
+//! Escape a text field for the line format (';' -> ';;'). Leading ';' are
+//! dropped, a text of nothing else is "-".
 std::string escapeField(const std::string &s);
 
 //! Split one line on its UNESCAPED field separators. A lone ';' ends the
@@ -24,10 +25,13 @@ bool parseDate(const std::string &s, int &year, int &month, int &day);
 //! Format wall-clock date (the inverse of parseDate).
 std::string formatDate(int year, int month, int day);
 
-//! Format a non-negative decimal for the line (10 significant digits -
-//! exact for any user-entered money/rate value, re-parses to the same
-//! double).
+//! Format a non-negative decimal for the line (10 significant digits:
+//! hides the noise of a computed figure).
 std::string formatDecimal(double v);
+
+//! Format a non-negative value the user entered: 15 significant digits,
+//! every one they typed comes back after a save + load.
+std::string formatEntry(double v);
 
 //! Format a SIGNED decimal for the line (same 10-significant-digit form,
 //! no negative clamp - the net-worth values may legitimately be negative
