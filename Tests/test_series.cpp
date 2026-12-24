@@ -146,10 +146,12 @@ void testBlockPitStockSplit() {
     SECTION("Tax: a 2:1 split halves the average cost; no reward, no price needed");
     {
         std::vector<std::string> data{blockPitHeader(),
-                                      bpLine("01.05.2021 10:00:00", "Bitpanda", "Trade", "EUR", "200", "AMZN", "1"),
-                                      bpLine("06.06.2022 07:11:10", "Bitpanda", "Airdrop", "", "", "AMZN", "1", "", "",
-                                             "Stock Split", "stock-split-trade-1"),
-                                      bpLine("01.03.2023 10:00:00", "Bitpanda", "Trade", "AMZN", "1", "EUR", "120")};
+                                      bpLine("01.05.2021 10:00:00", "Depot", "Trade", "EUR", "200", "AMZN", "1", "", "", "", "",
+                                             "API", "Depot"),
+                                      bpLine("06.06.2022 07:11:10", "Depot", "Airdrop", "", "", "AMZN", "1", "", "",
+                                             "Stock Split", "stock-split-trade-1", "API", "Depot"),
+                                      bpLine("01.03.2023 10:00:00", "Depot", "Trade", "AMZN", "1", "EUR", "120", "", "", "", "",
+                                             "API", "Depot")};
         auto tm = buildTmFromBlockPitLines(data);
         const auto &rows = tm->getTransactions();
         for (const auto &need: Tax::needs(rows)) CHECK(need.rfind("PX;AMZN;", 0) != 0);

@@ -33,6 +33,8 @@ struct YearData {
     double cryptoGains = 0, cryptoLosses = 0, cryptoIncome = 0, specGains = 0, specLosses = 0;
     int rewards = 0;
     bool crypto = false;
+    //! Sales in no figure: the year's income is not known in full.
+    bool leftOut = false;
     Figures foreign, domestic;
     std::vector<std::pair<std::string, std::string>> warnings;
 };
@@ -79,9 +81,10 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
             s.withheld = num(f[9]);
         } else if (f[0] == "TW" && f.size() >= 4 &&
                    (f[1] == "INCOMPLETE" || f[1] == "DEEMED" || f[1] == "NETSALE" || f[1] == "OPT2022" ||
-                    f[1] == "OPT2022ON" || f[1] == "OLDREWARD")) {
+                    f[1] == "OPT2022ON" || f[1] == "OLDREWARD" || f[1] == "LEFTOUT")) {
             if (!whole(f[2], year)) continue;
             years[year].warnings.emplace_back(f[1], f[3]);
+            if (f[1] == "LEFTOUT") years[year].leftOut = true;
         }
     }
 
@@ -155,7 +158,7 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
         // 2021's E1kv has no crypto point: crypto alone declares nothing there.
         const bool kvCrypto = y.crypto && year >= kFirstCryptoFormYear;
         // Not with an E1 speculation amount: that one must be declared.
-        if ((kvCrypto || fo.any) && declared <= 22.0 && spec <= 0.005) kn("FREIGRENZE", cents(declared));
+        if ((kvCrypto || fo.any) && !y.leftOut && declared <= 22.0 && spec <= 0.005) kn("FREIGRENZE", cents(declared));
         for (const auto &[code, arg]: y.warnings) kn(code, arg);
     }
     return out;

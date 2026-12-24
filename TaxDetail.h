@@ -45,7 +45,9 @@ enum class Kind {
     // then, which is also the coins' cost (§ 27b Abs 2 Z 1 EStG).
     Buy, Sell, Reward, Income, TransferIn, TransferOut, SwapOut, SwapIn, Ignore, Skip,
     // securities (an ISIN) and the broker's cash income / tax rows
-    SecBuy, SecSell, Dividend, Interest, TaxPaid
+    SecBuy, SecSell, Dividend, Interest, TaxPaid,
+    // LeftOut: a sale or gift of an asset the figures leave out on purpose
+    LeftOut
 };
 
 //! One tax event of a row. A BlockPit swap row yields two (out + in).
@@ -60,7 +62,8 @@ struct Event {
     //! belongs to: the moving average is kept per wallet / depot.
     std::string wallet;
     double qty = 0;
-    //! The value side: EUR after pricing; [valueCur] empty = none carried.
+    //! The value side: EUR after pricing; [valueCur] empty = none carried
+    //! (a transfer in, or a trade against a left-out asset: the market value).
     double value = 0;
     std::string valueCur;
     std::string skipped;   // the row kind, for Kind::Skip

@@ -15,6 +15,7 @@
 #include "Util/Date.h"
 #include "Util/Ids.h"
 #include "RowSource.h"
+#include "Transaction/Bitpanda.h"
 
 namespace Tax::detail {
 
@@ -301,6 +302,28 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
     }
 }
 
+//! Bitpanda's shares, ETFs and metals follow neither the crypto rules nor,
+//! without an ISIN, the securities' ones: [events] of one row without them.
+//! What would count in a year (a sale, a gift) stays as LeftOut; a coin
+//! traded against such an asset is bought or sold at its market value.
+std::vector<Event> withoutNonCoins(std::vector<Event> events, const std::set<std::string> &nonCoins) {
+    const auto leftOut = [&](const Event &e) { return nonCoins.count(e.coin) > 0; };
+    if (std::none_of(events.begin(), events.end(), leftOut)) return events;
+    std::vector<Event> out;
+    for (auto &e: events) {
+        if (leftOut(e)) {
+            if (e.kind != Kind::Sell && e.kind != Kind::SwapOut && e.kind != Kind::Reward && e.kind != Kind::Income) continue;
+            e.kind = Kind::LeftOut;
+        } else if (e.kind == Kind::SwapIn) {
+            e.kind = Kind::Buy;
+        } else if (e.kind == Kind::SwapOut) {
+            e.kind = Kind::Sell;
+        }
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
 //! How far apart a withdrawal and its deposit may be, and how much less may
 //! arrive (the network fee), for the two to be one move between own wallets.
 constexpr long long kMoveWindowMinutes = 48 * 60;
@@ -350,8 +373,11 @@ void pairMoves(std::vector<Event> &events) {
 
 std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows) {
     std::vector<Event> events;
+    const std::set<std::string> nonCoins = Bitpanda::nonCoins(rows);
     for (const auto &tx: rows) {
-        for (auto &e: eventsOf(tx)) events.push_back(std::move(e));
+        std::vector<Event> own = eventsOf(tx);
+        if (Bitpanda::holdsRow(tx.getTransactionData())) own = withoutNonCoins(std::move(own), nonCoins);
+        for (auto &e: own) events.push_back(std::move(e));
     }
     // Chronological by the second, not by the file (an export may be newest
     // first). A swap written as two rows shares its minute only: its in leg

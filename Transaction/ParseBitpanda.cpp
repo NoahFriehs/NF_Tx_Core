@@ -17,6 +17,7 @@ namespace Bitpanda {
 namespace {
 
 constexpr size_t kMaxHeaderLine = 20;
+constexpr const char *kClassTag = "Asset class: ";   // in the notes of a row that is no coin
 constexpr long long kSplitDays = 30;   // a split may arrive in several rows
 
 struct Columns {
@@ -38,6 +39,8 @@ struct Row {
 
     [[nodiscard]] bool isCoin() const { return assetClass == "Cryptocurrency"; }
     [[nodiscard]] bool isCash() const { return assetClass == "Fiat"; }
+    //! A share, an ETF, a metal; a row without a class counts as a coin.
+    [[nodiscard]] bool isNoCoin() const { return !assetClass.empty() && !isCash() && assetClass.rfind("Crypto", 0) != 0; }
     [[nodiscard]] bool isTransfer() const { return type == "transfer"; }
     [[nodiscard]] bool isTrade() const { return type == "buy" || type == "sell"; }
     //! What the row does to the balance of its asset.
@@ -277,12 +280,33 @@ BaseTransaction book(const Row &r) {
     } else {
         kind(r.role == Role::Fee ? "Fee" : "Lost", STRING);
     }
+    if (r.isNoCoin()) s.notes += (s.notes.empty() ? "" : " | ") + (kClassTag + r.assetClass);
     BaseTransaction tx;
     tx.fromTransactionStruct(s);
     return tx;
 }
 
 } // namespace
+
+bool holdsRow(const TransactionData &d) {
+    if (d.source == RowSourceTag::kBitpanda) return true;
+    if (d.source != RowSourceTag::kBlockPit) return false;
+    // A row entered by hand in BlockPit names no source, only its account.
+    return d.notes.find("Source: Bitpanda") != std::string::npos || d.description.find("Bitpanda") != std::string::npos;
+}
+
+std::set<std::string> nonCoins(const std::vector<BaseTransaction> &rows) {
+    std::set<std::string> out = {"XAU", "XAG", "XPT", "XPD"};
+    for (const auto &tx: rows) {
+        const TransactionData d = tx.getTransactionData();
+        if (!holdsRow(d)) continue;
+        if (tx.getTransactionType() == stock_split || d.notes.find(kClassTag) != std::string::npos ||
+            d.notes.find("Comment: Stock ") != std::string::npos ||
+            d.notes.find("Comment: Security Token ") != std::string::npos)
+            out.insert(d.currencyType);
+    }
+    return out;
+}
 
 bool looksLikeExport(const std::vector<std::string> &lines) {
     Columns c;

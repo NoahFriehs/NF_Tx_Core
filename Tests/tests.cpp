@@ -81,6 +81,7 @@ void testBlockPitForeignFiat();
 void testBlockPitSwapCarriesCost();
 void testBitpandaExport();
 void testBitpandaNextToBlockPit();
+void testBitpandaSharesAndMetalsLeftOutOfTax();
 void testSwapRowsKeepTheirParsedValue();
 void testKrakenCashReinvested();
 void testKrakenCashIsKrakensOwn();
@@ -204,6 +205,7 @@ int main() {
     testBlockPitSwapCarriesCost();
     testBitpandaExport();
     testBitpandaNextToBlockPit();
+    testBitpandaSharesAndMetalsLeftOutOfTax();
     testSwapRowsKeepTheirParsedValue();
     testKrakenCashReinvested();
     testKrakenCashIsKrakensOwn();

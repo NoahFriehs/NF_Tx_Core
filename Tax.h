@@ -121,10 +121,12 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!       1.1.-28.2.2022: speculation unless the option is on / taxed at
 //!       27.5 % by the option), OLDREWARD (year, count - rewards received
 //!       before 1.3.2022: their old-regime treatment is contested, here
-//!       0 cost and taxed on sale)
+//!       0 cost and taxed on sale), LEFTOUT (year, count - sales and gifts
+//!       of Bitpanda shares, ETFs and metals: in no figure, the rule that
+//!       applies to them is not settled)
 //!   "TI;<ref>;<id,id,...>" the rows behind a figure, for the drill-down:
 //!       SELL:<year>, REWARD:<year>, INCOME:<year> (crypto), SSELL:<year>, DIV:<year>,
-//!       INT:<year>, TAXPAID:<year> (securities / broker), SKIPPED:<kind>,
+//!       INT:<year>, TAXPAID:<year> (securities / broker), SKIPPED:<kind>, LEFTOUT:<year>,
 //!       UNCOVERED:<coin>, NOPRICE
 //!   "TOI;<year>;<eur>" coins received as a payment (marked INCOME): income
 //!       outside the KESt (progressive rate), valued on arrival; drill ref

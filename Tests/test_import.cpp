@@ -1559,6 +1559,93 @@ void testBitpandaExport() {
     CHECK(badParser.getTransactions().size() == 1);
 }
 
+void testBitpandaSharesAndMetalsLeftOutOfTax() {
+    auto has = [](const std::vector<std::string> &lines, const std::string &line) {
+        return std::find(lines.begin(), lines.end(), line) != lines.end();
+    };
+    auto any = [](const std::vector<std::string> &lines, const std::string &prefix) {
+        return std::any_of(lines.begin(), lines.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+    };
+    const std::string head = "\"Transaction ID\",Timestamp,\"Transaction Type\",In/Out,\"Amount Fiat\",Fiat,\"Amount Asset\","
+                             "Asset,\"Asset class\"";
+    const std::vector<std::string> own = {
+            head,
+            "Ta1,2023-01-03T10:00:00Z,buy,outgoing,100.00,EUR,1.0,AMZN,\"Stock (derivative)\"",
+            "Ta2,2023-01-03T11:00:00Z,buy,outgoing,100.00,EUR,2.0,Gold,Metal",
+            "Ta3,2023-01-03T12:00:00Z,buy,outgoing,100.00,CHF,1.0,VOO,\"ETF (derivative)\"",
+            "Ta4,2023-01-03T13:00:00Z,buy,outgoing,100.00,EUR,1.0,ETH,Cryptocurrency",
+            "Ta5,2024-05-01T10:00:00Z,sell,incoming,150.00,EUR,1.0,AMZN,\"Stock (derivative)\"",
+            "Ta6,2024-05-01T11:00:00Z,sell,incoming,170.00,EUR,2.0,Gold,Metal",
+            "Ta7,2024-05-01T12:00:00Z,sell,incoming,190.00,CHF,1.0,VOO,\"ETF (derivative)\"",
+            "Ta8,2024-05-01T13:00:00Z,sell,incoming,130.00,EUR,1.0,ETH,Cryptocurrency"};
+    TransactionParser parser(own);
+    parser.parseFromCsv(Mode::BitpandaCsv);
+    CHECK(parser.getFailedLines() == 0);
+    const auto rows = parser.getTransactions();
+
+    SECTION("bitpanda tax: shares, ETFs and metals are in no figure, their sales are a warning of the year");
+    const auto tax = Tax::compute(rows, "");
+    CHECK(any(tax, "TY;2024;30;0;0;30;8.25;1;"));
+    CHECK(!any(tax, "TD;2024-05-01;AMZN") && !any(tax, "TD;2024-05-01;XAU") && !any(tax, "TD;2024-05-01;VOO"));
+    CHECK(any(tax, "TD;2024-05-01;ETH"));
+    CHECK(has(tax, "TW;LEFTOUT;2024;3"));
+    CHECK(!any(tax, "TW;LEFTOUT;2023"));   // a purchase alone changes no figure
+    CHECK(any(tax, "TI;LEFTOUT:2024;"));
+    CHECK(!any(tax, "TW;NOPRICE;CHF"));
+    CHECK(Tax::needs(rows).empty());
+
+    SECTION("bitpanda tax: the asset class survives next to the row's own currency");
+    CHECK(leadingNotesCurrency(rows[2].getNotes()) == "CHF");
+
+    SECTION("bitpanda tax: the E1kv names the left-out rows and never says nothing is to declare");
+    const auto form = E1kv::compute(tax);
+    CHECK(has(form, "KN;2024;LEFTOUT;3"));
+    CHECK(has(form, "KZ;2024;174;30.00;SELL:2024"));
+    auto small = own;
+    small[8] = "Ta8,2024-05-01T13:00:00Z,sell,incoming,110.00,EUR,1.0,ETH,Cryptocurrency";
+    TransactionParser smallParser(small);
+    smallParser.parseFromCsv(Mode::BitpandaCsv);
+    CHECK(!any(E1kv::compute(Tax::compute(smallParser.getTransactions(), "")), "KN;2024;FREIGRENZE"));
+
+    SECTION("bitpanda tax: BlockPit's copy - metals by their code, shares by Bitpanda's comment");
+    auto blockPit = [](const std::vector<std::string> &lines) {
+        std::vector<BaseTransaction> out;
+        for (const auto &l: lines) out.push_back(parseBlockPit(l));
+        return out;
+    };
+    const char *depot = "Bitpanda Depot - Main";
+    auto copy = blockPit({bpLine("27.04.2021 08:01:30", depot, "Gift Received", "", "", "AMZN", "1", "", "", "Stock Giveaway"),
+                          bpLine("01.12.2023 10:00:00", depot, "Trade", "EUR", "50", "XAU", "1"),
+                          bpLine("11.12.2023 10:00:00", depot, "Trade", "XAU", "1", "EUR", "60"),
+                          bpLine("12.12.2023 10:00:00", depot, "Trade", "AMZN", "1", "EUR", "80")});
+    const auto copied = Tax::compute(copy, "");
+    CHECK(!any(copied, "TY;") && !any(copied, "TD;"));
+    CHECK(has(copied, "TW;LEFTOUT;2021;1"));   // shares given away
+    CHECK(has(copied, "TW;LEFTOUT;2023;2"));
+
+    SECTION("bitpanda tax: the own export's class covers BlockPit's rows of the asset");
+    auto both = rows;
+    both.push_back(parseBlockPit(bpLine("01.06.2024 10:00:00", depot, "Trade", "VOO", "1", "EUR", "80")));
+    CHECK(has(Tax::compute(both, ""), "TW;LEFTOUT;2024;4"));
+
+    SECTION("bitpanda tax: the same ticker elsewhere stays a coin");
+    auto elsewhere = rows;
+    elsewhere.push_back(parseBlockPit(bpLine("01.06.2024 10:00:00", "Kraken", "Trade", "VOO", "1", "EUR", "80", "", "", "", "",
+                                             "API", "Kraken")));
+    CHECK(any(Tax::compute(elsewhere, ""), "TD;2024-06-01;VOO"));
+
+    SECTION("bitpanda tax: a coin traded against metal is bought or sold at its market value");
+    const auto swapped = blockPit({bpLine("01.01.2023 10:00:00", depot, "Trade", "EUR", "50", "XAU", "1"),
+                                   bpLine("01.02.2023 10:00:00", depot, "Trade", "XAU", "1", "BTC", "0.01"),
+                                   bpLine("01.03.2024 10:00:00", depot, "Trade", "BTC", "0.01", "XAU", "2")});
+    CHECK((Tax::needs(swapped) == std::vector<std::string>{"PX;BTC;2023-02-01", "PX;BTC;2024-03-01"}));
+    const auto valued = Tax::compute(swapped, "PX;BTC;2023-02-01;20000|PX;BTC;2024-03-01;50000");
+    CHECK(any(valued, "TD;2024-03-01;BTC;0.01;500;200;300;NEU"));
+    CHECK(has(valued, "TW;LEFTOUT;2023;1"));
+    CHECK(!any(valued, "TW;LEFTOUT;2024") && !any(valued, "TW;UNPAIREDIN"));
+    CHECK(has(Tax::compute(swapped, "PX;BTC;2023-02-01;20000"), "TW;INCOMPLETE;2024;1"));
+}
+
 void testBitpandaNextToBlockPit() {
     SECTION("bitpanda next to blockpit: a row both hold counts once, in either order");
     const auto lines = loadFixture("bitpanda_export.csv");

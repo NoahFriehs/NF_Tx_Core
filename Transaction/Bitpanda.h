@@ -1,6 +1,7 @@
 #ifndef NF_TX_CORE_BITPANDA_H
 #define NF_TX_CORE_BITPANDA_H
 
+#include <set>
 #include <string>
 #include <vector>
 #include "BaseTransaction.h"
@@ -35,6 +36,15 @@ struct Result {
 //!    coin migration.
 //!  - shares arriving as a whole multiple of those held: a split.
 Result parse(const std::vector<std::string> &lines);
+
+//! True for a row of a Bitpanda account: its own export, or BlockPit's copy.
+bool holdsRow(const TransactionData &d);
+
+//! The tickers in [rows] that are shares, ETFs or metals at Bitpanda and no
+//! coins: by the asset class its export names (kept in the row's notes), a
+//! share split, BlockPit's comment on given shares, or a metal's code.
+//! BlockPit names no class: a share it only shows as traded is not found.
+std::set<std::string> nonCoins(const std::vector<BaseTransaction> &rows);
 
 } // namespace Bitpanda
 

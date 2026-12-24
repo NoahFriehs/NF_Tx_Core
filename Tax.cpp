@@ -120,11 +120,12 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
             altCoins.insert(e.coin);
         if (IdUtil::isFundIsin(e.coin) && e.kind == Kind::SecBuy) fundQty[e.coin] += e.qty;
         if (IdUtil::isFundIsin(e.coin) && e.kind == Kind::SecSell) fundQty[e.coin] = std::max(0.0, fundQty[e.coin] - e.qty);
-        if (e.kind == Kind::Buy || e.kind == Kind::Sell || e.kind == Kind::SecBuy || e.kind == Kind::SecSell ||
+        const bool trade = e.kind == Kind::Buy || e.kind == Kind::Sell;
+        if ((trade && !e.valueCur.empty()) || e.kind == Kind::SecBuy || e.kind == Kind::SecSell ||
             e.kind == Kind::Dividend || e.kind == Kind::Interest || e.kind == Kind::TaxPaid ||
             ((e.kind == Kind::TransferIn || e.kind == Kind::Income) && !e.valueCur.empty())) {
             if (e.valueCur != "EUR") out.insert("FX;" + e.valueCur + ";" + day);
-        } else if (e.kind == Kind::TransferIn || e.kind == Kind::Income ||
+        } else if (trade || e.kind == Kind::TransferIn || e.kind == Kind::Income ||
                    (e.kind == Kind::SwapOut && (e.day < kOldRegimeEndDay || altCoins.count(e.coin) > 0))) {
             // A swap realizes the out coin at its market value: wholly in
             // the old regime, its Alt part after it.
@@ -170,6 +171,7 @@ struct Computation {
     std::map<int, Year> years;
     std::map<std::string, int> skipped;
     std::map<std::string, double> uncovered;
+    std::map<int, int> leftOut;      // year -> sales and gifts of assets no rule here covers
     std::map<int, int> unpairedIn;   // year -> deposits with no matching withdrawal
     std::map<int, double> paidIn;    // year -> coins received as a payment, EUR
     std::set<std::string> giftBasis; // "coin;day" of gifts without the donor's cost
@@ -239,6 +241,11 @@ struct Computation {
         unpriced.insert(e.coin + ";" + day);
         note("NOPRICE", e.id);
         return 0.0;
+    }
+
+    //! What [e] was worth in EUR: the value its row carries, else the market's.
+    double valueOf(const Event &e, const std::string &day, Unpriced &unpriced) {
+        return e.valueCur.empty() ? marketValue(e, day, unpriced) : eur(e.value, e.valueCur, day, &unpriced);
     }
 
     //! A disposal of [year] whose basis lacks these prices: its gain is too high.
@@ -475,19 +482,14 @@ struct Computation {
         switch (e.kind) {
             case Kind::Buy: {
                 Unpriced unpriced;
-                const double cost = eur(e.value, e.valueCur, day, &unpriced);
+                const double cost = valueOf(e, day, unpriced);
                 acquire(h, e.day, e.qty, cost, false, unpriced);
                 break;
             }
             case Kind::Income: {
                 // Taxed on receipt at its value then, which is also its cost.
-                double value = 0;
                 Unpriced unpriced;
-                if (!e.valueCur.empty()) {
-                    value = eur(e.value, e.valueCur, day, &unpriced);
-                } else {
-                    value = marketValue(e, day, unpriced);
-                }
+                const double value = valueOf(e, day, unpriced);
                 acquire(h, e.day, e.qty, value, false, unpriced);
                 years[year].income += value;
                 note("INCOME:" + y4, e.id);
@@ -517,13 +519,8 @@ struct Computation {
                     note("GIFT:" + y4, e.id);
                     break;
                 }
-                double value = 0;
                 Unpriced unpriced;
-                if (!e.valueCur.empty()) {
-                    value = eur(e.value, e.valueCur, day, &unpriced);
-                } else {
-                    value = marketValue(e, day, unpriced);
-                }
+                const double value = valueOf(e, day, unpriced);
                 acquire(h, e.day, e.qty, value, false, unpriced);
                 if (mark != nullptr) {
                     // A payment: income at the arrival value, which is its basis.
@@ -624,7 +621,8 @@ struct Computation {
                 break;
             }
             case Kind::Sell: {
-                const double proceeds = eur(e.value, e.valueCur, day);
+                Unpriced unpriced;
+                const double proceeds = valueOf(e, day, unpriced);
                 const long specFrom = e.day < kOldRegimeEndDay ? DateUtil::sameDayYearBefore(e.day)
                                                                : std::numeric_limits<long>::max();
                 const Consumed c = take(e.coin, e.wallet, e.qty, specFrom, neuFirstSale);
@@ -638,6 +636,10 @@ struct Computation {
                 }
                 break;
             }
+            case Kind::LeftOut:
+                ++leftOut[year];
+                note("LEFTOUT:" + y4, e.id);
+                break;
             case Kind::Skip:
                 ++skipped[e.skipped];
                 note("SKIPPED:" + e.skipped, e.id);
@@ -716,6 +718,8 @@ struct Computation {
         for (const auto &m: missing) incomplete[std::stoi(m.substr(m.rfind(';') + 1, 4))].insert(m);   // coin;YYYY-MM-DD
         for (const auto &[year, prices]: incomplete)
             out.push_back("TW;INCOMPLETE;" + std::to_string(year) + ";" + std::to_string(prices.size()));
+        for (const auto &[year, count]: leftOut)
+            out.push_back("TW;LEFTOUT;" + std::to_string(year) + ";" + std::to_string(count));
         for (const auto &[kind, count]: skipped) out.push_back("TW;SKIPPED;" + kind + ";" + std::to_string(count));
         for (const auto &[year, count]: unpairedIn)
             out.push_back("TW;UNPAIREDIN;" + std::to_string(year) + ";" + std::to_string(count));

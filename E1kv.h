@@ -45,7 +45,8 @@ constexpr double kCreditableWhtRate = 0.15;
 //!       progressive rate with the other income), SPEC_FREI (the year's
 //!       speculation income is at most 440 EUR: tax-free, <arg> = it),
 //!       SPEC_LOSS (a net speculation loss: not offsettable, <arg> = it),
-//!       and the Tax warnings OPT2022 / OPT2022ON / OLDREWARD.
+//!       and the Tax warnings OPT2022 / OPT2022ON / OLDREWARD /
+//!       LEFTOUT (then never FREIGRENZE: the income is not known in full).
 //!   "KZ;<year>;801;..." the E1 line (speculation income), a positive net.
 std::vector<std::string> compute(const std::vector<std::string> &taxLines,
                                  const std::map<int, double> &foreignWht = {});

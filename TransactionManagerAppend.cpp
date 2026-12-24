@@ -189,12 +189,7 @@ std::string laterTicker(const std::string &coin, long long time) {
 // The exchange an own export and BlockPit's copy of it can both hold rows
 // of beyond the coins they trade; "" = none.
 std::string sharedExchange(const BaseTransaction &tx) {
-    if (tx.getSource() == RowSourceTag::kBitpanda) return "bitpanda";
-    if (!isBlockPitRow(tx)) return "";
-    // A row entered by hand in BlockPit names no source, only its account.
-    const bool bitpanda = tx.getNotes().find("Source: Bitpanda") != std::string::npos ||
-                          tx.getTransactionData().description.find("Bitpanda") != std::string::npos;
-    return bitpanda ? "bitpanda" : "";
+    return Bitpanda::holdsRow(tx.getTransactionData()) ? "bitpanda" : "";
 }
 
 // The movements of a row: its own coin, and the to-side of a swap (out) or
