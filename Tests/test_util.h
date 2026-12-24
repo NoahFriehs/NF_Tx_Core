@@ -229,9 +229,11 @@ inline void checkLedgersSurviveLoad(TransactionManager &tm, const char *name) {
             if (got.size() != want.size()) continue;
             size_t differing = 0;   // one check per wallet, not per row
             for (size_t i = 0; i < want.size(); ++i) {
-                if (std::fabs(got[i].balance - want[i].balance) > 1e-12L ||
+                // The save holds 8-byte doubles: a huge amount is exact to its digits only.
+                const long double size = std::max(1.0L, std::fabs(want[i].balance));
+                if (std::fabs(got[i].balance - want[i].balance) > 1e-12L * size ||
                     std::fabs(got[i].spent - want[i].spent) > 1e-9L ||
-                    std::fabs(got[i].bonus - want[i].bonus) > 1e-12L) {
+                    std::fabs(got[i].bonus - want[i].bonus) > 1e-12L * size) {
                     ++differing;
                 }
             }

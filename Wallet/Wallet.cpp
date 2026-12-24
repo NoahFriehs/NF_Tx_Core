@@ -211,20 +211,24 @@ std::vector<LedgerDelta> Wallet::getLedger() const {
 
 bool Wallet::restoreLedger(std::vector<LedgerDelta> deltas) {
     if (deltas.size() != transactions.size()) return false;
-    LedgerDelta sum;
+    LedgerDelta sum, gross;
     for (const auto &delta: deltas) {
+        gross.balance += std::fabs(delta.balance);
+        gross.spent += std::fabs(delta.spent);
+        gross.bonus += std::fabs(delta.bonus);
         sum.balance += delta.balance;
         sum.spent += delta.spent;
         sum.bonus += delta.bonus;
     }
     // The saved totals were accumulated (and edited) in another order than
-    // this sum, so they agree up to rounding, never exactly.
-    auto close = [](long double a, long double b) {
-        const long double scale = std::max({1.0L, std::fabs(a), std::fabs(b)});
+    // this sum, so they agree up to rounding, never exactly. The rounding is
+    // that of the amounts that moved, not of what is left of them.
+    auto close = [](long double a, long double b, long double moved) {
+        const long double scale = std::max({1.0L, std::fabs(a), std::fabs(b), moved});
         return std::fabs(a - b) <= 1e-9L * scale;
     };
-    if (!close(sum.balance, balance) || !close(sum.spent, moneySpent) ||
-        !close(sum.bonus, bonusBalance)) {
+    if (!close(sum.balance, balance, gross.balance) || !close(sum.spent, moneySpent, gross.spent) ||
+        !close(sum.bonus, bonusBalance, gross.bonus)) {
         return false;
     }
     ledger = std::move(deltas);

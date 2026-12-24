@@ -35,6 +35,7 @@ void testReferencedQuietWalletKept();
 void testBlockPitParser();
 void testBlockPitManager();
 void testBlockPitStockSplit();
+void testLargeQuantityLedgerSurvivesLoad();
 void testBlockPitTokenMigration();
 void testBlockPitManualTrades();
 void testTaxMoves();
@@ -163,6 +164,7 @@ int main() {
     testBlockPitParser();
     testBlockPitManager();
     testBlockPitStockSplit();
+    testLargeQuantityLedgerSurvivesLoad();
     testBlockPitTokenMigration();
     testBlockPitManualTrades();
     testTaxMoves();

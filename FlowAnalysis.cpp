@@ -311,6 +311,50 @@ void link(BankRow &r, Kind kind, const char *how) {
     r.how = how;
 }
 
+//! A partner who paid in this many months, more than they got, is a payer.
+constexpr size_t kPayerMonths = 3;
+
+//! The rows no rule claimed: outflows are spend; an inflow is a refund when
+//! the account paid the partner as spend before (that day included) and the
+//! amount fits in what is not refunded yet, else income. A regular payer (an
+//! employer) refunds nothing, and money back from a broker or an own account
+//! refunds no spending.
+void bookTheRest(std::vector<BankRow> &rows) {
+    struct Partner {
+        std::set<int> payingMonths;
+        long long in = 0, out = 0, unrefunded = 0;
+    };
+    std::map<std::string, Partner> partners;
+    std::vector<BankRow *> rest;
+    for (auto &r: rows) {
+        if (r.unrated || r.kind != Kind::Unknown) continue;
+        rest.push_back(&r);
+        Partner &p = partners[r.partnerKey];
+        if (r.cents < 0) {
+            p.out -= r.cents;
+        } else {
+            p.in += r.cents;
+            p.payingMonths.insert(monthIndexOfDay(r.day));
+        }
+    }
+    std::stable_sort(rest.begin(), rest.end(), [](const BankRow *x, const BankRow *y) {
+        if (x->day != y->day) return x->day < y->day;
+        return x->cents < 0 && y->cents >= 0;   // the payment before its refund
+    });
+    for (BankRow *r: rest) {
+        Partner &p = partners[r->partnerKey];
+        if (r->cents < 0) {
+            r->kind = Kind::Spend;
+            p.unrefunded -= r->cents;
+            continue;
+        }
+        const bool payer = p.payingMonths.size() >= kPayerMonths && p.in > p.out;
+        r->refund = !r->partnerKey.empty() && !payer && r->cents <= p.unrefunded;
+        r->kind = r->refund ? Kind::Spend : Kind::Income;
+        if (r->refund) p.unrefunded -= r->cents;
+    }
+}
+
 //! The whole pass: every bank row classified.
 struct Analysis {
     std::vector<BankRow> bank;
@@ -546,23 +590,7 @@ Analysis analyze(const Input &in) {
         link(r, Kind::Invest, "PARTNER");
         r.destination = it->second.destination;
     }
-    // The rest: outflows are spend; inflows income, or a refund from a
-    // partner the account paid as spend (money back from a broker or an own
-    // account refunds no spending).
-    std::set<std::string> paidPartners;
-    for (const auto &r: a.bank)
-        if (r.cents < 0 && !r.partnerKey.empty() && r.kind == Kind::Unknown) paidPartners.insert(r.partnerKey);
-    for (auto &r: a.bank) {
-        if (r.unrated || r.kind != Kind::Unknown) continue;
-        if (r.cents < 0) {
-            r.kind = Kind::Spend;
-        } else if (paidPartners.count(r.partnerKey) > 0) {
-            r.kind = Kind::Spend;
-            r.refund = true;
-        } else {
-            r.kind = Kind::Income;
-        }
-    }
+    bookTheRest(a.bank);
     for (auto &r: a.bank)
         if (r.destination.empty()) r.destination = r.partner;
     return a;

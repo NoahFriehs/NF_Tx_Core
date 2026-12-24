@@ -648,7 +648,7 @@ static void testBankAccount() {
     CHECK_NEAR(tm->getTotalMoneySpentCard(), 0.0, 1e-9);
     // Balance = the net flow without a known balance; spent = the classified spend.
     CHECK((coreQuery("BANK") == std::vector<std::string>{
-            "BANK;Sparkasse Stmk;60188.28;179048.38;260493.29;200305.01;0;2023-01-02", "CARDROWS;0"}));
+            "BANK;Sparkasse Stmk;60188.28;189790.3;260493.29;200305.01;0;2023-01-02", "CARDROWS;0"}));
     CHECK(sheetSnapshot().front() == "NW;60188.28;0;0;60188.28");
     // The account's spent = the Spending views' bank rows (no broker or own-account moves).
     Flow::Input flowIn;
@@ -668,7 +668,7 @@ static void testBankAccount() {
     // A known balance on a day anchors the account: before and after it.
     CHECK(sheetSet("BK;bk-1;Sparkasse Stmk;2024-12-31;10000"));
     CHECK((coreQuery("BANK") == std::vector<std::string>{
-            "BANK;Sparkasse Stmk;41475.23;179048.38;260493.29;200305.01;1;2023-01-02", "CARDROWS;0"}));
+            "BANK;Sparkasse Stmk;41475.23;189790.3;260493.29;200305.01;1;2023-01-02", "CARDROWS;0"}));
     CHECK(sheetSnapshot().front() == "NW;41475.23;0;0;41475.23");
     series = coreQuery("BANKSERIES");
     std::string lastOf2024;

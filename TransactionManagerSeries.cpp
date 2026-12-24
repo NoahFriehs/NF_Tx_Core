@@ -254,6 +254,7 @@ std::vector<std::string> TransactionManager::getUncostedLegs() const {
             if (date.tm_year <= 0) continue;
             const LedgerDelta &delta = ledger[i];
             if (delta.spent != 0.0L) continue;
+            if (txs[i].getTransactionType() == stock_split) continue; // more shares of the same money
             const long double qty = delta.balance - delta.bonus; // a reward is income, not a move
             if (qty == 0.0L) continue;
             Leg &leg = byDay[dayKey(date)][entry.first];

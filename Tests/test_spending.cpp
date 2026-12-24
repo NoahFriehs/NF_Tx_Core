@@ -1119,6 +1119,8 @@ void testCoreLogLevel() {
     CHECK(coreQuery("LOGLEVEL;2") == std::vector<std::string>{"2"});
     CHECK(coreQuery("LOGLEVEL;9") == std::vector<std::string>{"2"});
     CHECK(coreQuery("LOGLEVEL;x") == std::vector<std::string>{"2"});
+    // A core with rows, whichever test ran before in this process.
+    initWithData({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "CRO", "1", "1", "crypto_purchase")}, Mode::CDC, "tests.log", 0);
     CHECK(init("tests.log", ""));
     CHECK(FileLog::getMaxLogLevel() == FileLog::kVerbose);
     CHECK(coreQuery("LOGLEVEL;3") == std::vector<std::string>{"3"});

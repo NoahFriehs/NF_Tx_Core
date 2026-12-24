@@ -815,6 +815,40 @@ static void testFlowSpecialSalaries() {
     CHECK((jumpsOf({3000, 3000, 3000, 2000, 2000, 2000}) == std::vector<std::string>{key + "2024-04-01;3000;2000"}));
 }
 
+static void testFlowRefundNeedsAPayment() {
+    const auto figures = [](std::vector<std::string> rows, const std::string &month) {
+        rows.insert(rows.begin(), kStmkHeader);
+        CHECK(initWithData(rows, Mode::Custom, "tests.log", 0));
+        const std::string line = monthLine(coreQuery("FLOWS"), month);
+        clearAll();
+        return field(line, 2) + "|" + field(line, 3);
+    };
+    const char *employer = "AT000000000000000011";
+    std::vector<std::string> salaries;
+    for (int m = 1; m <= 6; ++m)
+        salaries.push_back(bankRow("02.0" + std::to_string(m) + ".2025", "Employer GmbH", employer, "3.000,00", "Gehalt",
+                                   "S" + std::to_string(m)));
+    SECTION("flows: one payment to the employer leaves every salary income");
+    auto rows = salaries;
+    rows.push_back(bankRow("10.03.2025", "Employer GmbH", employer, "-12,00", "Kantine", "K1"));
+    for (const char *month: {"2025-01", "2025-02", "2025-04", "2025-06"}) CHECK(figures(rows, month) == "3000|0");
+    CHECK(figures(rows, "2025-03") == "3000|12");
+    SECTION("flows: a large advance paid back to the employer does not either");
+    rows = salaries;
+    rows.push_back(bankRow("10.03.2025", "Employer GmbH", employer, "-5.000,00", "Vorschuss", "K2"));
+    CHECK(figures(rows, "2025-04") == "3000|0");
+    SECTION("flows: a refund is at most what was paid before it");
+    rows = {bankRow("05.01.2025", "Shop", "", "-80,00", "Kauf", "R1"), bankRow("09.01.2025", "Shop", "", "50,00", "Retoure", "R2"),
+            bankRow("09.02.2025", "Shop", "", "40,00", "Gewinnspiel", "R3"), bankRow("09.03.2025", "Shop", "", "-10,00", "Kauf", "R4")};
+    CHECK(figures(rows, "2025-01") == "0|30");
+    CHECK(figures(rows, "2025-02") == "40|0");
+    SECTION("flows: money in before the first payment is no refund; on the same day it is");
+    rows = {bankRow("05.01.2025", "Verein", "", "70,00", "Preis", "V1"), bankRow("05.02.2025", "Verein", "", "-90,00", "Beitrag", "V2"),
+            bankRow("05.02.2025", "Verein", "", "90,00", "Storno", "V3")};
+    CHECK(figures(rows, "2025-01") == "70|0");
+    CHECK(figures(rows, "2025-02") == "0|0");
+}
+
 static void testFlowForeignCurrency() {
     SECTION("flows: a bank row in another currency counts in EUR at its booking day's rate");
     TransactionParser::setFxRates({});
@@ -878,6 +912,7 @@ void testFlows() {
     testFlowSpendInSpending();
     testFlowClassification();
     testFlowSpecialSalaries();
+    testFlowRefundNeedsAPayment();
     testFlowForeignCurrency();
     testFlowTaught();
     testFlowEdges();

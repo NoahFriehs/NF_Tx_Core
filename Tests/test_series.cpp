@@ -110,6 +110,18 @@ void testBlockPitParser() {
     }
 }
 
+void testLargeQuantityLedgerSurvivesLoad() {
+    SECTION("save + load: a fully sold coin with tens of millions of units keeps its ledger");
+    for (const auto &[bought, sold1, sold2]: {std::tuple{"50123456.37", "-20123455.14", "-30000001.23"},
+                                              std::tuple{"987654321.123", "-900000000.077", "-87654321.046"}}) {
+        auto tm = buildTmFromCdcLines({CDC_HEADER,
+                                       cdcLine("2024-01-01 10:00:00", "SHIB", bought, "500", "crypto_purchase"),
+                                       cdcLine("2024-02-01 10:00:00", "SHIB", sold1, "300", "crypto_viban_exchange"),
+                                       cdcLine("2024-03-01 10:00:00", "SHIB", sold2, "400", "crypto_viban_exchange")});
+        checkLedgersSurviveLoad(*tm, "large_quantity");
+    }
+}
+
 void testBlockPitStockSplit() {
     SECTION("BlockPit: a stock split is a split, not an airdrop");
     {
@@ -141,6 +153,8 @@ void testBlockPitStockSplit() {
         CHECK_NEAR(amzn.getBalance(), 2.0, 1e-9);
         CHECK_NEAR(amzn.getBonusBalance(), 0.0, 1e-9);
         CHECK_NEAR(amzn.getMoneySpent(), 200.0, 1e-9);
+        // Nothing came in from outside: "Invested" must not rise by the new shares' value.
+        CHECK(tm->getUncostedLegs().empty());
     }
 
     SECTION("Tax: a 2:1 split halves the average cost; no reward, no price needed");
