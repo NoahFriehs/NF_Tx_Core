@@ -1452,6 +1452,9 @@ void testBitpandaExport() {
     const auto lines = loadFixture("bitpanda_export.csv");
     CHECK(TransactionParser::detectMode(lines) == Mode::BitpandaCsv);
     CHECK(TransactionParser::detectMode({lines.begin(), lines.begin() + 6}) == -1);
+    // Another tool's "Date (UTC)" column does not make its file a BlockPit export.
+    CHECK(TransactionParser::detectMode({"ID,Date (UTC),Type,Amount", "1,2024-01-01 10:00:00,buy,5"}) == -1);
+    CHECK(TransactionParser::detectMode({blockPitHeader()}) == Mode::BlockPit);
     TransactionParser parser(lines);
     parser.parseFromCsv(Mode::BitpandaCsv);
     CHECK(parser.getFailedLines() == 0);

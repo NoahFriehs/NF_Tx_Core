@@ -89,6 +89,17 @@ void TransactionParser::parseKrakenLedgerRows(const BaseTransaction::KrakenLedge
                                             std::to_string(skipped) + " not booked (trades, internal, fiat)");
 }
 
+namespace {
+
+// BlockPit's own columns: "Date (UTC)" alone is in other tools' exports too.
+bool looksLikeBlockPitHeader(const std::string &header) {
+    for (const char *column: {"Date (UTC)", "Outgoing Asset", "Incoming Asset"})
+        if (header.find(column) == std::string::npos) return false;
+    return header.find(';') != std::string::npos;
+}
+
+} // namespace
+
 int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     if (lines.empty() || isBlank(lines[0])) return -1;
     const std::string header = cleanCsvLine(lines[0]);
@@ -96,7 +107,7 @@ int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     if (TrStatement::looksLikeStatement(lines) || TrStatement::looksLikeCsv(lines)) return Mode::TradeRepublic;
     if (FlatexNote::looksLikeNote(lines)) return Mode::Flatex;
     if (Bitpanda::looksLikeExport(lines)) return BitpandaCsv;
-    if (header.find("Date (UTC)") != std::string::npos) return BlockPit;
+    if (looksLikeBlockPitHeader(header)) return BlockPit;
     if (hasHeader(header, kKrakenTradesHeader)) return Kraken;
     if (BaseTransaction::KrakenLedgerColumns ledger; BaseTransaction::KrakenLedgerColumns::fromHeader(header, ledger))
         return Kraken;
