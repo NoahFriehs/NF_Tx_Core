@@ -225,6 +225,7 @@ void TransactionParser::parseCard() {
         BaseTransaction transaction;
         try {
             transaction.parseCard(cleanCsvLine(item));
+            convertNativeToEur(transaction);   // without a rate yet the row keeps its code (FXNEEDS)
             transactions.push_back(transaction);
         } catch (const std::exception &e) {
             // Skip the broken line, continue with the rest (same behavior

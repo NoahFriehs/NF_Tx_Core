@@ -608,6 +608,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     size_t booked = 0;
     size_t duplicates = 0;
     size_t unconverted = 0;
+    size_t cashOnly = 0;   // money movements of a profile that books no cash
     size_t seen = 0;
     for (const auto &row: parsed.rows) {
         if (ParseBudget::exceeded()) {
@@ -663,10 +664,10 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
                 if (withheldTax) changed = refresh(false, taxRow()) || changed;
                 if (!row.asset.empty() && row.quantity != 0.0) {
                     // The position leg of the same row (no key of its own): its stored twin by text, amount, day.
-                    BaseTransaction asset = mappedRow(row.date, row.asset, row.quantity, 0.0L, 0.0L, "", NONE,
-                                                      row.description, hash, row.currency);
-                    asset.setParty(row.party);
-                    changed = refresh(false, asset) || changed;
+                    if (auto asset = mappedAssetLeg(row, hash)) {
+                        TransactionParser::convertNativeToEur(*asset);
+                        changed = refresh(false, *asset) || changed;
+                    }
                 }
                 if (changed) ++updated;
                 else ++duplicates;
@@ -732,11 +733,13 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
 
         if (row.asset.empty() || row.quantity == 0.0) {
             if (rowBooked) ++booked;
+            else ++cashOnly;
             continue;
         }
         std::optional<BaseTransaction> leg = mappedAssetLeg(row, hash);
         if (!leg) {
             if (rowBooked) ++booked;
+            else ++cashOnly;
             continue;
         }
         BaseTransaction &tx = *leg;
@@ -775,6 +778,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
                                              " row(s) booked, " + std::to_string(duplicates) + " already booked, " +
                                              std::to_string(updated) + " updated in place, " +
                                              std::to_string(parsed.ignored) + " ignored, " +
+                                             std::to_string(cashOnly) + " money movement(s) left out, " +
                                              std::to_string(parsed.errors.size()) + " unreadable");
     return booked;
 }

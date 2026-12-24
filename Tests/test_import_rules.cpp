@@ -198,9 +198,157 @@ void testLooseCells() {
     CHECK(broken.errors.size() == 1 && broken.errors[0].line == 4);
 }
 
+TransactionManager &live() { return *DataHolder::getInstance().getTransactionManager(); }
+
+void start(const std::vector<std::string> &lines, Mode mode) {
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData(lines, static_cast<int>(mode), "tests.log", 0));
+}
+
+void testBrokenBrokerRows() {
+    SECTION("trade republic export: a date re-saved by a spreadsheet is one failed row, not a failed file");
+    auto csv = loadFixture("tr_transactions.csv");
+    const size_t at = csv.at(1).find("\"2025-04-03\"");
+    CHECK(at != std::string::npos);
+    csv[1].replace(at, 12, "\"03.04.2025\"");
+    TransactionManager tm;
+    size_t booked = 0;
+    try {
+        booked = tm.importTradeRepublic(csv);
+    } catch (const std::exception &) {
+    }
+    CHECK(booked == 16);
+    CHECK(tm.getFailedLines() == 1);
+
+    SECTION("flatex: a bank file that only mentions both words is no trade note");
+    const std::vector<std::string> bankFile{"Datum;Text;Betrag", "02.01.2025;Überweisung flatexDEGIRO Bank;-100,00",
+                                            "03.01.2025;Gebühr Wertpapierabrechnung;-1,00"};
+    CHECK(TransactionParser::detectMode(bankFile) != static_cast<int>(Mode::Flatex));
+}
+
+void testAppendAfterLoad() {
+    SECTION("load: a file imported again after a restart is still known");
+    const std::vector<std::string> data{CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "0.1", "100", "crypto_purchase"),
+                                        cdcLine("2024-01-02 10:00:00", "BTC", "-0.05", "60", "crypto_viban_exchange")};
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_append").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    auto tm = buildTmFromCdcLines(data);
+    CHECK(tm->saveData(dir));
+    TransactionManager loaded;
+    CHECK(loaded.loadData(dir));
+    TransactionParser again(data);
+    again.parseFromCsv(Mode::CDC);
+    CHECK(loaded.appendTransactions(again.getTransactions(), Mode::CDC) == 0);
+    CHECK_NEAR(held(loaded, "BTC"), 0.05, 1e-12);
+
+    SECTION("load: a coin sale stands under its coin, before and after a restart");
+    for (TransactionManager *each: {tm.get(), &loaded}) {
+        const int coin = each->getWallets().at("BTC").getWalletId();
+        for (const auto &tx: each->getTransactions()) CHECK(tx.getWalletId() == coin);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+void testCardWalletNames() {
+    SECTION("card: a profile never takes the name another card wallet shows");
+    start({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "EUR", "-5", "-5", "", "SPAR Wien 1010"),
+           cdcLine("2024-01-02 10:00:00", "EUR", "-5", "-5", "", "SPAR Wien 1020")}, Mode::Card);
+    std::string shown;
+    for (auto &[key, wallet]: live().getCardWallets())
+        if (key != wallet.getCurrencyType()) shown = wallet.getCurrencyType();
+    MappedCsv::Profile p = bank("u-b", "Girokonto");
+    CHECK(live().importMapped({"Date;Amount;Text;Ref;Fee", "2025-01-02;-10,00;Miete;r1;"}, p) == 1);
+    if (!shown.empty()) CHECK(!live().renameCardWallet("Girokonto", shown));
+    CHECK(!shown.empty());
+    DataHolder::getInstance().resetForTests();
+}
+
+void testMappedForeignRate() {
+    SECTION("mapped: a buy booked without a rate is in EUR once the file is read again with one, cash account or not");
+    for (const bool cash: {true, false}) {
+        MappedCsv::Profile p = coins();
+        p.columns["currency"] = "Cur";
+        p.bookCash = cash;
+        const std::vector<std::string> file{std::string(kCoinHeader) + ";Cur", "2025-01-02;Buy;BTC;1;1000;;USD"};
+        TransactionManager tm;
+        CHECK(tm.importMapped(file, p) == 1);
+        TransactionParser::setFxRates({"USD;2025-01-02;0.5"});
+        tm.importMapped(file, p);
+        TransactionParser::setFxRates({});
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("BTC").getMoneySpent()), 500.0, 1e-9);
+        CHECK_NEAR(held(tm, "BTC"), 1.0, 1e-12);
+    }
+}
+
+void testExchangeRows() {
+    SECTION("BlockPit: a fee in a third fiat is paid once");
+    const auto fee = buildTmFromBlockPitLines({blockPitHeader(), bpLine("01.01.2024 10:00:00", "Kraken", "Deposit", "", "", "USD", "100"),
+                                               bpLine("02.01.2024 10:00:00", "Kraken", "Trade", "EUR", "100", "BTC", "0.01", "USD", "5")});
+    CHECK_NEAR(held(*fee, "USD"), 95.0, 1e-9);
+    CHECK_NEAR(held(*fee, "EUR"), -100.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(fee->getWallets().at("BTC").getMoneySpent()), 100.0, 1e-9);
+
+    SECTION("BlockPit: a label the app does not know moves both its sides");
+    const auto bridge = buildTmFromBlockPitLines({blockPitHeader(), bpLine("01.01.2024 10:00:00", "Wallet", "Deposit", "", "", "ETH", "2"),
+                                                  bpLine("02.01.2024 10:00:00", "Wallet", "Bridge", "ETH", "1", "WETH", "1")});
+    CHECK_NEAR(held(*bridge, "ETH"), 1.0, 1e-12);
+    CHECK_NEAR(held(*bridge, "WETH"), 1.0, 1e-12);
+
+    SECTION("Kraken: a margin trade is no coin bought, it counts as not read");
+    const char *header = "\"txid\",\"ordertxid\",\"pair\",\"time\",\"type\",\"ordertype\",\"price\",\"cost\",\"fee\",\"vol\",\"margin\",\"misc\",\"ledgers\"";
+    const auto trade = [](const char *id, const char *pair, const char *margin) {
+        return "\"" + std::string(id) + "\",\"O1\",\"" + pair + "\",\"2024-01-02 10:00:00.0000\",\"buy\",\"limit\",20000.0,20000.0,0.0,1.0," + margin + ",\"\",\"L1\"";
+    };
+    TransactionParser kraken({header, trade("T1", "XXBTZEUR", "0.00000"), trade("T2", "XXBTZEUR", "4000.0")});
+    kraken.parseFromCsv(Mode::Kraken);
+    CHECK(kraken.getTransactions().size() == 1 && kraken.getFailedLines() == 1);
+
+    SECTION("Kraken: a pair written with a slash");
+    CHECK(splitKrakenPair("XBT/EUR") == std::make_pair(std::string("BTC"), std::string("EUR")));
+    CHECK(splitKrakenPair("SOL/USDT") == std::make_pair(std::string("SOL"), std::string("USDT")));
+
+    SECTION("card: a Crypto.com card kept in pounds is converted at the day's rate");
+    const std::string pounds = "2024-01-02 10:00:00,Tesco,GBP,-10,,,GBP,-10,-12,,";
+    start({CDC_HEADER, pounds}, Mode::Card);
+    const auto needs = coreQuery("FXNEEDS");
+    CHECK(needs.size() == 1 && needs.front() == "GBP;1");
+    DataHolder::getInstance().resetForTests();
+    TransactionParser::setFxRates({"GBP;2024-01-02;1.2"});
+    CHECK(initWithData({CDC_HEADER, pounds}, static_cast<int>(Mode::Card), "tests.log", 0));
+    CHECK(coreQuery("FXNEEDS").empty());
+    const auto rows = Spending::rowsFrom(live().getCardTransactions());
+    CHECK(rows.size() == 1 && std::fabs(rows[0].eur - 12.0) < 1e-9);
+    DataHolder::getInstance().resetForTests();
+}
+
+void testSeriesAmounts() {
+    SECTION("series: coin amounts keep their eight decimals");
+    const auto small = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "0.00123449", "50", "crypto_purchase"),
+                                            cdcLine("2024-01-02 10:00:00", "ETH", "0.00000031", "0", "crypto_deposit")});
+    const auto days = small->getDailyWalletSeries();
+    CHECK(std::find(days.begin(), days.end(), "BTC;2024-01-01;0.00123449;0.000000") != days.end());
+    CHECK(std::find(days.begin(), days.end(), "ETH;2024-01-02;0.00000031;0.000000") != days.end());
+
+    SECTION("series: a migration mostly of rewards moves only the paid part's value");
+    const auto moved = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "MATIC", "1", "0", "crypto_deposit"),
+                                            cdcLine("2024-01-02 10:00:00", "MATIC", "99", "0", "crypto_earn_interest_paid"),
+                                            cdcLine("2024-01-03 10:00:00", "MATIC", "-100", "500", "crypto_wallet_swap_debited"),
+                                            cdcLine("2024-01-03 10:00:00", "POL", "100", "500", "crypto_wallet_swap_credited")});
+    const auto legs = moved->getUncostedLegs();
+    CHECK(std::find(legs.begin(), legs.end(), "MATIC;2024-01-03;0.000000;-5.000000") != legs.end());
+    CHECK(std::find(legs.begin(), legs.end(), "POL;2024-01-03;0.000000;5.000000") != legs.end());
+}
+
 } // namespace
 
 void testImportRules() {
+    testBrokenBrokerRows();
+    testAppendAfterLoad();
+    testCardWalletNames();
+    testMappedForeignRate();
+    testExchangeRows();
+    testSeriesAmounts();
     testLooseCells();
     testNumbers();
     testDates();

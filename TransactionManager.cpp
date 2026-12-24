@@ -119,7 +119,10 @@ bool TransactionManager::renameCardWallet(const std::string &from, const std::st
     std::lock_guard<std::mutex> lock(mutex);
     const auto at = cardWallets.find(from);
     if (at == cardWallets.end() || from == to) return false;
-    if (cardWallets.count(to) > 0) {
+    const bool taken = std::any_of(cardWallets.begin(), cardWallets.end(), [&](const auto &entry) {
+        return entry.first == to || (entry.first != from && entry.second.getCurrencyType() == to);
+    });
+    if (taken) {
         FileLog::w("TransactionManager", "Card wallet rename refused: \"" + to + "\" is taken");
         return false;
     }
@@ -271,7 +274,7 @@ double TransactionManager::getTotalMoneySpentCard() const {
 bool TransactionManager::isBankWallet(const std::string &cardWalletName) const {
     const auto it = cardWallets.find(cardWalletName);
     if (it == cardWallets.end()) return false;
-    const auto &rows = it->second.getTransactions();
+    const auto &rows = it->second.transactionsView();
     return !rows.empty() && rows.front().getSource() == RowSourceTag::kBank;
 }
 

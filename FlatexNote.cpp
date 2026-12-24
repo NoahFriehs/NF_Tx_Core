@@ -27,9 +27,13 @@ bool looksLikeNote(const std::vector<std::string> &lines) {
     for (const auto &l: lines) {
         bank = bank || l.find("flatexDEGIRO Bank") != std::string::npos;
         note = note || l.find("Wertpapierabrechnung") != std::string::npos;
-        if (bank && note) return true;
     }
-    return false;
+    if (!bank || !note) return false;
+    // A bank file can mention both words: a note has its position line.
+    std::string text;
+    for (const auto &l: lines) text += TextUtil::plainSpaces(l) + "\n";
+    static const std::regex position(R"(Nr\.\s*\S+\s+(Kauf|Verkauf)\s)");
+    return std::regex_search(text, position);
 }
 
 std::optional<Note> parse(const std::vector<std::string> &lines, std::string *error) {

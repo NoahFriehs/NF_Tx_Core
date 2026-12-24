@@ -272,6 +272,8 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                         wallets, BaseTransaction::isFiatCurrency(quote) ? quote : std::string("EUR"));
                 tx.setWalletId(cash.getWalletId());
                 cash.book(tx, proceedsDelta(tx));
+                // The row itself stands under its coin, as a load reads it.
+                tx.setWalletId(wallet->getWalletId());
                 if (tx.getTransactionTypeString() == "sell")
                     krakenCash[cash.getCurrencyType()] += std::fabs(tx.getNativeAmount());
                 break;
@@ -925,7 +927,7 @@ void TransactionManager::calculateWalletBalances() {
     walletsBalance.fillFromWalletBalanceMap(walletBalanceMap);
 
     if (hasCardTxData)
-        for (auto [txType, wallet]: cardWallets) {
+        for (auto &[txType, wallet]: cardWallets) {
             auto walletBalance = std::make_unique<WalletBalance>();
             walletBalance->fillFromWallet(&wallet);
             if (walletBalance->nativeBalance == 0 && walletBalance->balance != 0) {

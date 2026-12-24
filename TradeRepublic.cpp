@@ -125,7 +125,12 @@ Statement parseCsv(const std::vector<std::string> &lines) {
             continue;
         }
         Row base;
-        base.date = TimestampConverter::stringToTm(day + " " + (at.size() >= 19 ? at.substr(11, 8) : "00:00:00"));
+        try {
+            base.date = TimestampConverter::stringToTm(day + " " + (at.size() >= 19 ? at.substr(11, 8) : "00:00:00"));
+        } catch (const std::exception &) {   // "04.02.2025" after a spreadsheet re-save
+            ++st.failed;
+            continue;
+        }
         base.description = col("description");
         base.id = col("transaction_id");
         auto push = [&](const std::string &type, double value, const std::string &description) {

@@ -68,5 +68,7 @@ void BaseTransaction::parseCard(const std::string &txString) {
     nativeAmount = std::stold(tx[7]);
     transactionTypeString = tx[1];
     transactionType = STRING;
+    // A card kept in another currency: the code asks for its EUR rate.
+    if (tx[6] != "EUR") notes = tx[6];
 
 }

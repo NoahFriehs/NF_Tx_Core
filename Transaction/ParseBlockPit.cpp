@@ -124,33 +124,8 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
         amount = -toAmountValue(outgoingAmountStr);
     };
 
-    // Determine transaction type based on Label
-    if (label == "Interest") {
-        credit("crypto_earn_interest_paid", crypto_earn_interest_paid);
-    } else if (label == "Staking") {
-        // Kept apart from lending interest: staking is no current income
-        // (cost 0), interest is taxed when received.
-        credit("Staking", crypto_earn_interest_paid);
-    } else if (label == "Airdrop" && (comment == "Stock Split" || transactionHash.rfind("stock-split", 0) == 0)) {
-        // Bitpanda exports a stock split as an airdrop: the new shares cost
-        // nothing and earn nothing - the old basis spreads over them.
-        credit("stock_split", stock_split);
-    } else if (label == "Airdrop") {
-        credit("airdrop", crypto_airdrop_credited);
-    } else if (label == "Deposit" && comment == kMergerComment) {
-        // Bitpanda books a token migration (a merger, a rename, a contract
-        // swap) as a withdrawal of the old coin and a deposit of the new one
-        // in the same second: the legs of a swap, nothing enters or leaves.
-        credit("crypto_wallet_swap_credited", crypto_wallet_swap_credited);
-    } else if (label == "Withdrawal" && comment == kMergerComment) {
-        debit("crypto_wallet_swap_debited", crypto_wallet_swap_debited);
-    } else if (label == "Deposit") {
-        credit("crypto_deposit", crypto_deposit);
-    } else if (label == "Non-Taxable In" || label == "Auto-Balancing In") {
-        credit("crypto_transfer", crypto_transfer);
-    } else if (label == "Withdrawal") {
-        debit("crypto_withdrawal", crypto_withdrawal);
-    } else if (label == "Trade") {
+    // The coin or money given and the one received.
+    const auto trade = [&] {
         bool hasOutgoing = !outgoingAsset.empty() && !outgoingAmountStr.empty();
         bool hasIncoming = !incomingAsset.empty() && !incomingAmountStr.empty();
 
@@ -191,6 +166,36 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
         } else {
             throw std::invalid_argument("BlockPit trade without an asset on either side");
         }
+    };
+
+    // Determine transaction type based on Label
+    if (label == "Interest") {
+        credit("crypto_earn_interest_paid", crypto_earn_interest_paid);
+    } else if (label == "Staking") {
+        // Kept apart from lending interest: staking is no current income
+        // (cost 0), interest is taxed when received.
+        credit("Staking", crypto_earn_interest_paid);
+    } else if (label == "Airdrop" && (comment == "Stock Split" || transactionHash.rfind("stock-split", 0) == 0)) {
+        // Bitpanda exports a stock split as an airdrop: the new shares cost
+        // nothing and earn nothing - the old basis spreads over them.
+        credit("stock_split", stock_split);
+    } else if (label == "Airdrop") {
+        credit("airdrop", crypto_airdrop_credited);
+    } else if (label == "Deposit" && comment == kMergerComment) {
+        // Bitpanda books a token migration (a merger, a rename, a contract
+        // swap) as a withdrawal of the old coin and a deposit of the new one
+        // in the same second: the legs of a swap, nothing enters or leaves.
+        credit("crypto_wallet_swap_credited", crypto_wallet_swap_credited);
+    } else if (label == "Withdrawal" && comment == kMergerComment) {
+        debit("crypto_wallet_swap_debited", crypto_wallet_swap_debited);
+    } else if (label == "Deposit") {
+        credit("crypto_deposit", crypto_deposit);
+    } else if (label == "Non-Taxable In" || label == "Auto-Balancing In") {
+        credit("crypto_transfer", crypto_transfer);
+    } else if (label == "Withdrawal") {
+        debit("crypto_withdrawal", crypto_withdrawal);
+    } else if (label == "Trade") {
+        trade();
     } else if (label == "Bounty" || label == "Cashback") {
         credit("bounty", crypto_bounty_credited);
     } else if (label == "Gift Received") {
@@ -199,6 +204,8 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
         debit("crypto_transfer", crypto_transfer);
     } else if (label == "Fee" || label == "Lost") {
         debit(label, STRING);
+    } else if (!outgoingAsset.empty() && !outgoingAmountStr.empty() && !incomingAsset.empty() && !incomingAmountStr.empty()) {
+        trade();   // a label not known here ("Bridge") that names both sides
     } else {
         // Unknown label — fall back to STRING and route the amount by direction
         transactionTypeString = label;

@@ -22,6 +22,9 @@ void BaseTransaction::parseKraken(const std::string &txString) {
     const long double cost = std::stold(tx[7]);
     const long double fee = std::stold(tx[8]);
     const long double vol = std::stold(tx[9]);
+    // A margin trade opens or closes a loaned position: no coin is bought.
+    if (tx.size() > 10 && !tx[10].empty() && std::stold(tx[10]) > 0.0L)
+        throw std::invalid_argument("Kraken margin trade: not booked");
     transactionId = nextTransactionId();
     transactionDate = TimestampConverter::stringToTm(tx[3]);
     description = tx[2] + "   " + (tx.size() > 11 ? tx[11] : std::string());

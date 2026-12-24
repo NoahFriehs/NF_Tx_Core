@@ -78,7 +78,8 @@ TransactionManager::AppendKey TransactionManager::appendKeyOf(const BaseTransact
     // both match.
     const std::string &hash = tx.getTransactionHash();
     if (RowHash::isMapped(hash)) k.description = withoutTrailingIsin(k.description);
-    const long double amount = tx.getAmount();
+    // As the save holds it: a row loaded and the same row parsed are one key.
+    const long double amount = static_cast<double>(tx.getAmount());
     k.amount = (amount != amount) ? 0.0L : amount;   // NaN guard: total ordering
     if (exportPrecision) {
         char buf[32];
