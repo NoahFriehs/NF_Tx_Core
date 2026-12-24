@@ -273,6 +273,13 @@ void TransactionParser::parseCurveCard() {
     hasData = false;
 }
 
+static bool isKrakenCashPair(const std::string &line) {
+    const auto f = splitCsvLine(line, ',');
+    if (f.size() < 3) return false;
+    const auto [base, quote] = splitKrakenPair(f[2]);
+    return BaseTransaction::isFiatCurrency(base) && BaseTransaction::isFiatCurrency(quote);
+}
+
 void TransactionParser::parseKraken() {
 
     if (hasHeader(data[0], kKrakenTradesHeader)) data.erase(data.begin());   // remove header row, if needed
@@ -294,6 +301,9 @@ void TransactionParser::parseKraken() {
         }
         BaseTransaction transaction;
         try {
+            // Deposited cash is not tracked, so exchanging it for another
+            // currency moves nothing here either.
+            if (isKrakenCashPair(cleanCsvLine(item))) continue;
             transaction.parseKraken(cleanCsvLine(item));
             if (!convertNativeToEur(transaction)) ++unconverted;
             transactions.push_back(transaction);

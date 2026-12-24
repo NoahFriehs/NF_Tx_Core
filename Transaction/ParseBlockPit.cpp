@@ -14,7 +14,7 @@ constexpr const char *kMergerComment = "Merger Crypto";
 // 6,198.53 out - 1.4572 fees = 0.0079 EUR, the actual Kraken balance),
 // while a fee in the INCOMING asset is deducted from what arrives
 // (Binance: 51 EUR deposit, 1 EUR fee, 50 credit nets the account to 0).
-// Fee tokens that are neither side of the row (Kraken's KFEE) are left
+// Fees in neither side of the row (Kraken's KFEE, a third currency) are left
 // to the manager, which settles them out of the token's own wallet.
 void applyFee(const std::string &feeAsset, const std::string &feeAmountStr, const std::string &outgoingAsset,
               std::string &outgoingAmountStr, const std::string &incomingAsset, std::string &incomingAmountStr) {
@@ -42,12 +42,6 @@ void applyFee(const std::string &feeAsset, const std::string &feeAmountStr, cons
         outgoingAmountStr = shift(outgoingAmountStr, feeValue, false);
     } else if (feeAsset == incomingAsset) {
         incomingAmountStr = shift(incomingAmountStr, feeValue, true);
-    } else if (BaseTransaction::isFiatCurrency(feeAsset)) {
-        if (BaseTransaction::isFiatCurrency(outgoingAsset)) {
-            outgoingAmountStr = shift(outgoingAmountStr, feeValue, false);
-        } else if (BaseTransaction::isFiatCurrency(incomingAsset)) {
-            incomingAmountStr = shift(incomingAmountStr, feeValue, true);
-        }
     }
 }
 } // namespace

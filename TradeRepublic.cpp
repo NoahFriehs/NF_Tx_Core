@@ -1,4 +1,5 @@
 #include "TradeRepublic.h"
+#include "FileLog.h"
 
 #include "Util/Util.h"
 #include "Util/Text.h"
@@ -179,6 +180,12 @@ Statement parseCsv(const std::vector<std::string> &lines) {
             }
             pushTax();
         } else {
+            if (shares != 0 && !isin.empty()) {
+                // Shares moved by a kind this reader does not know: report it, the position would be short unseen.
+                FileLog::w("TradeRepublic", "Export row of type " + type + " moves shares of " + isin + "; not booked");
+                ++st.failed;
+                if (std::fabs(amount + fee + tax) < 0.0005) continue;
+            }
             push("Überweisung", amount + fee + tax, base.description);
         }
     }
@@ -287,7 +294,7 @@ bool parseTrade(const std::string &description, Trade &out) {
         decimal = comma > dot ? ',' : '.';
     } else if (comma != std::string::npos || dot != std::string::npos) {
         const char only = comma != std::string::npos ? ',' : '.';
-        bool groups = only == group;
+        bool groups = only == group && q[0] != '0';   // no group starts with 0: "0.125"
         for (size_t at = q.find(only); groups && at != std::string::npos; at = q.find(only, at + 1)) {
             const size_t next = q.find(only, at + 1);
             const size_t end = next == std::string::npos ? q.size() : next;

@@ -173,6 +173,27 @@ std::string numberText(double v) {
 
 } // namespace
 
+namespace {
+
+// The marks besides the decimal one group thousands: three digits after each,
+// and no lone zero in front ("0.125" read with a decimal comma is no 125).
+bool groupsThousands(const std::string &s, char decimal) {
+    const std::string whole = s.substr(0, s.find(decimal));
+    const size_t first = whole.find_first_of(".,");
+    if (s.find_first_of(".,", s.find(decimal) == std::string::npos ? s.size() : s.find(decimal) + 1) != std::string::npos)
+        return false;   // a mark after the decimal one
+    if (first == std::string::npos) return true;
+    if (first == 0 || whole[0] == '0') return false;
+    for (size_t at = first; at != std::string::npos;) {
+        const size_t next = whole.find_first_of(".,", at + 1);
+        if ((next == std::string::npos ? whole.size() : next) - at - 1 != 3) return false;
+        at = next;
+    }
+    return true;
+}
+
+} // namespace
+
 bool parseNumber(const std::string &raw, char decimal, double &out) {
     std::string s;
     bool negative = false;
@@ -208,7 +229,7 @@ bool parseNumber(const std::string &raw, char decimal, double &out) {
         } else if (c == '-') {
             if (s.empty() || i + 1 == t.size()) negative = !negative;
             else return false;   // a minus inside the digits: not a number
-        } else if (c == '+' || c == '\'' || std::isspace(c) || std::isalpha(c) || c >= 0x80 || c == '"') {
+        } else if (c == '+' || c == '$' || c == '\'' || std::isspace(c) || std::isalpha(c) || c >= 0x80 || c == '"') {
             continue;  // signs, blanks, NBSP, currency codes and symbols
         } else {
             return false;
@@ -226,6 +247,7 @@ bool parseNumber(const std::string &raw, char decimal, double &out) {
         // One mark repeated ("1.234.567") is a thousands mark.
         if (std::count(s.begin(), s.end(), mark) > 1) mark = mark == '.' ? ',' : '.';
     }
+    if (!groupsThousands(s, mark)) return false;
     std::string clean;
     bool seenMark = false;
     for (char c: s) {
@@ -273,7 +295,9 @@ char decimalEvidence(const std::string &cell) {
     const char other = last == '.' ? ',' : '.';
     if (marks.find(other) != std::string::npos) return last;      // "1.234,5"
     if (marks.size() > 1) return other;                           // "1.234.567"
-    return digitsAfter == 3 ? 0 : last;                           // "12,5" yes, "1,234" no
+    if (digitsAfter != 3) return last;                            // "12,5" yes, "1,234" no
+    const size_t digit = cell.find_first_of("0123456789");
+    return digit < lastMark && cell[digit] == '0' ? last : 0;     // "0.125": no thousands group starts with 0
 }
 
 // One decimal mark for the whole file: a value that proves it ("12,50")
@@ -293,6 +317,20 @@ char inferDecimal(const std::vector<std::string> &lines, size_t from, const std:
         }
     }
     return dot == comma ? 0 : (dot ? '.' : ',');
+}
+
+// "03/25/2025" can only be month first, and one file writes all its dates alike.
+bool monthFirst(const std::vector<std::string> &lines, size_t from, size_t column, char delimiter) {
+    bool second = false;
+    for (size_t i = from; i < lines.size(); ++i) {
+        const std::vector<std::string> f = splitCsvLine(lines[i], delimiter);
+        if (column >= f.size()) continue;
+        int a = 0, b = 0;
+        if (std::sscanf(trim(f[column]).c_str(), "%2d/%2d/", &a, &b) != 2) continue;
+        if (a > 12) return false;
+        second = second || b > 12;
+    }
+    return second;
 }
 
 } // namespace
@@ -348,6 +386,14 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
     const char decimal = profile.decimal != 0
                                  ? profile.decimal
                                  : inferDecimal(lines, static_cast<size_t>(result.header) + 1, col, profile.delimiter);
+    const bool american = profile.dateFormat == "auto" &&
+                          monthFirst(lines, static_cast<size_t>(result.header) + 1, col.at("date"), profile.delimiter);
+    const auto readDate = [&](const std::string &text, std::tm &out) {
+        if (american)
+            for (const char *format: {"%m/%d/%Y %H:%M:%S", "%m/%d/%Y %H:%M", "%m/%d/%Y"})
+                if (parseDate(text, format, out)) return true;
+        return parseDate(text, profile.dateFormat, out);
+    };
     for (size_t i = static_cast<size_t>(result.header) + 1; i < lines.size(); ++i) {
         std::string line = lines[i];
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
@@ -364,7 +410,7 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         };
         Row row;
         row.line = i + 1;
-        if (!parseDate(cell("date"), profile.dateFormat, row.date)) {
+        if (!readDate(cell("date"), row.date)) {
             result.errors.push_back({row.line, "date"});
             continue;
         }
@@ -420,6 +466,14 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
             continue;
         }
         if (profile.sign == Sign::Negate) amount = -amount;
+        // Both signs against the kind: a cancelled trade. Read as a trade it
+        // would count twice, so it is reported instead.
+        if (profile.sign != Sign::ByKind && assetLeg && hasAmount &&
+            ((row.kind == Kind::Buy && amount > 0 && quantity < 0) ||
+             (row.kind == Kind::Sell && amount < 0 && quantity > 0))) {
+            result.errors.push_back({row.line, "amount"});
+            continue;
+        }
         if (profile.sign == Sign::ByKind) {
             amount = std::fabs(amount) * directionOf(row.kind);
         } else if (row.kind == Kind::Deposit || row.kind == Kind::Withdrawal) {
@@ -432,8 +486,16 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         row.cash = amount;
         row.quantity = std::fabs(quantity) * (assetDir == 0.0 ? 1.0 : assetDir);
         double fee = 0.0, tax = 0.0;
-        if (number("fee", fee)) row.fee = std::fabs(fee);
-        if (number("tax", tax)) row.tax = std::fabs(tax);
+        // "-" or "n/a" is no fee; digits that do not read are a fee we would lose.
+        const auto unreadable = [&](const char *field, double &out) {
+            return !number(field, out) && cell(field).find_first_of("0123456789") != std::string::npos;
+        };
+        if (unreadable("fee", fee) || unreadable("tax", tax)) {
+            result.errors.push_back({row.line, "amount"});
+            continue;
+        }
+        row.fee = std::fabs(fee);
+        row.tax = std::fabs(tax);
         row.currency = codeOf(cell("currency"));
         if (row.currency.empty()) row.currency = profile.currency;
         row.name = cell("name");

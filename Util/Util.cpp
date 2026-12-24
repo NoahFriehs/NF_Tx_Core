@@ -247,6 +247,9 @@ std::string getKrakenCurrencyType(const std::string &currencyType) {
     // Staked / earn variants ("ETH2.S", "DOT.S", "USDC.M", "SOL.F") are the coin itself.
     std::string c = currencyType.substr(0, currencyType.find('.'));
     if (c == "ETH2") return "ETH";
+    // A bonded coin carries its lock-up days ("DOT28.S"); a short name keeps its digits ("C98.S").
+    const auto digit = [](char ch) { return ch >= '0' && ch <= '9'; };
+    if (c.size() < currencyType.size() && c.size() >= 5 && digit(c[c.size() - 1]) && digit(c[c.size() - 2])) c.resize(c.size() - 2);
     static const std::map<std::string, std::string> legacy = {
             {"XXBT", "BTC"}, {"XBT", "BTC"}, {"XETH", "ETH"}, {"XXRP", "XRP"}, {"XLTC", "LTC"},
             {"XXLM", "XLM"}, {"XXDG", "DOGE"}, {"XDG", "DOGE"}, {"XETC", "ETC"}, {"XXMR", "XMR"},
