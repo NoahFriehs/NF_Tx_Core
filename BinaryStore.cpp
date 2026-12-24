@@ -2,6 +2,7 @@
 
 #include "BinaryUtil.h"
 
+#include <memory>
 #include <filesystem>
 #include <functional>
 #include <fstream>
@@ -177,10 +178,12 @@ int readWalletStore(const std::string &path, std::vector<WalletStruct> &out) {
         count = holdable;
     }
     FileLog::d("BinaryUtil", "Reading legacy v2 wallet store " + path);
+    // On the heap: the struct is larger than an iOS worker thread's stack, and
+    // a local would reserve its room on every path, the current formats too.
+    const auto v = std::make_unique<V2::Wallet>();
     for (uint64_t i = 0; i < count; i++) {
-        V2::Wallet v;
-        if (!r.raw(&v, sizeof(v))) break;
-        out.push_back(V2::convertWallet(v));
+        if (!r.raw(v.get(), sizeof(*v))) break;
+        out.push_back(V2::convertWallet(*v));
     }
     return version;
 }

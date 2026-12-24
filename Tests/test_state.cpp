@@ -1,6 +1,7 @@
 // Core unit tests: ledgers on load, state v6, FX, own-export restore, tax, Trade Republic, FIRE, DataHolder.
 
 #include "test_util.h"
+#include <pthread.h>
 #include "../E1kv.h"
 #include "../BinaryCodec.h"
 #include "../MappedCsv.h"
@@ -754,6 +755,31 @@ static bool hasLine(const std::vector<std::string> &lines, const std::string &li
 // Securities and the broker's income / tax rows: KESt 27.5 % on realized
 // gains (moving average per ISIN) and dividends, 25 % on interest; withheld
 // from 2025 on, owed before; the drill-down lists name the rows.
+void testLoadFitsASmallThreadStack() {
+    SECTION("load: a save opens on a thread with 512 KB of stack (the default of an iOS worker)");
+    auto tm = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "CRO", "10", "1", "crypto_purchase")});
+    static std::string dir;
+    dir = (std::filesystem::temp_directory_path() / "nf_tx_core_small_stack").string() + "/";
+    std::filesystem::create_directories(dir);
+    CHECK(tm->saveData(dir));
+    static size_t rows;
+    rows = 0;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    CHECK(pthread_attr_setstacksize(&attr, 512 * 1024) == 0);
+    pthread_t thread;
+    CHECK(pthread_create(&thread, &attr, [](void *) -> void * {
+        TransactionManager loaded;
+        loaded.loadData(dir);
+        rows = loaded.getTransactions().size();
+        return nullptr;
+    }, nullptr) == 0);
+    pthread_join(thread, nullptr);
+    pthread_attr_destroy(&attr);
+    CHECK(rows == 1);
+    std::filesystem::remove_all(dir);
+}
+
 void testTaxSecurities() {
     SECTION("tax: securities realized at the moving average, dividends, interest, withheld vs owed");
     {

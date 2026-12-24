@@ -129,6 +129,7 @@ void testNativeFx();
 void testTaxOverview();
 void testTaxAustrianRules();
 void testTaxSecurities();
+void testLoadFitsASmallThreadStack();
 void testTradeRepublicStatement();
 void testTradeRepublicExport();
 void testFlatexNotes();
@@ -258,6 +259,7 @@ int main() {
     testTaxOverview();
     testTaxAustrianRules();
     testTaxSecurities();
+    testLoadFitsASmallThreadStack();
     testTradeRepublicStatement();
     testTradeRepublicExport();
     testFlatexNotes();
