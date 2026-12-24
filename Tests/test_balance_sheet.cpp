@@ -1234,6 +1234,16 @@ void testSheetValues() {
     CHECK(sheet.getSheetValues().count("2026-12-01") == 1);
     CHECK(sheet.recordSheetValue(dayOf(2027, 1, 5)));
     CHECK(sheet.getSheetValues().count("2026-12-01") == 0);
+
+    // Older months keep their last record: a period of a year starts from it.
+    BalanceSheet year;
+    CHECK(year.setLine("L;l1;Loan;20000;0;2026-01-01;-;-"));
+    for (int month = 1; month <= 12; ++month)
+        for (const int day: {5, 28}) CHECK(year.recordSheetValue(dayOf(2026, month, day)));
+    CHECK(year.recordSheetValue(dayOf(2027, 3, 1)));
+    CHECK(year.getSheetValues().size() == 13);
+    CHECK(year.getSheetValues().count("2026-01-28") == 1 && year.getSheetValues().count("2026-01-05") == 0);
+    CHECK(year.getSheetValues().count("2026-12-28") == 1 && year.getSheetValues().count("2027-03-01") == 1);
     CHECK(sheet.getSheetValues().count("2026-12-02") == 1);
     CHECK(sheet.getSheetValues().size() == 3);
 }

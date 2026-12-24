@@ -106,7 +106,8 @@ public:
     const std::map<std::string, double> &getSheetValues() const { return sheetValues_; }
 
     //! Upserts [asOf]'s sheet value (the last call of a day wins) and drops
-    //! the records older than kSheetValueDays. true = the stored state changed.
+    //! the records older than kSheetValueDays but the last of each month.
+    //! true = the stored state changed.
     bool recordSheetValue(const std::tm &asOf);
 
     //! Enough for the longest hero basis (30 days) plus a few quiet days.

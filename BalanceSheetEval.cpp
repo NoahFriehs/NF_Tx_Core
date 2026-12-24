@@ -3,6 +3,7 @@
 
 #include "BalanceSheet.h"
 
+#include <iterator>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -195,9 +196,14 @@ bool BalanceSheet::recordSheetValue(const std::tm &asOf) {
     first.tm_isdst = -1;
     std::mktime(&first);
     const std::string cutoff = SheetSerde::formatDate(first.tm_year + 1900, first.tm_mon + 1, first.tm_mday);
+    // An older month keeps its last record: the periods and charts of a year start from it.
     for (auto old = sheetValues_.begin(); old != sheetValues_.end() && old->first < cutoff;) {
-        old = sheetValues_.erase(old);
-        changed = true;
+        const auto next = std::next(old);
+        if (next != sheetValues_.end() && next->first.compare(0, 7, old->first, 0, 7) == 0) {
+            sheetValues_.erase(old);
+            changed = true;
+        }
+        old = next;
     }
     return changed;
 }
