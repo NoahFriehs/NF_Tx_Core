@@ -479,6 +479,11 @@ private:
     //! totals is left without a ledger and logged.
     void rebuildLedgers();
 
+    //! Sets the cost every coin swap and token migration moved again, from
+    //! what the outgoing coin held and cost on that day: the order the files
+    //! came in must not decide it. Rows, balances and totals stay.
+    void redrawSwapCosts();
+
     //! The rows [begin, end) by date, oldest first (file order on a tie).
     std::vector<size_t> oldestFirst(size_t begin, size_t end) const;
 

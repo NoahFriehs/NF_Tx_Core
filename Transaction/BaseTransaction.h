@@ -145,6 +145,8 @@ public:
 
     void setTransactionDate(const std::tm &date_) { transactionDate = date_; }
 
+    [[nodiscard]] const std::tm &getTransactionDate() const { return transactionDate; }
+
     //! Which export the row came from (RowSource.h); "" = not known yet.
     const std::string &getSource() const { return source; }
 

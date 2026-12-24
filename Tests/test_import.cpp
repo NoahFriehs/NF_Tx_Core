@@ -793,6 +793,121 @@ void testBlockPitSwapCarriesCost() {
     CHECK_NEAR(rewards(*bpm, "VSN"), 245.0, 1e-9);
 }
 
+void testSwapCostInDateOrder() {
+    using Lines = std::vector<std::string>;
+    const auto add = [](TransactionManager &m, const Lines &rows) {
+        Lines data{blockPitHeader()};
+        data.insert(data.end(), rows.begin(), rows.end());
+        TransactionParser parser(data);
+        parser.parseFromCsv(Mode::BlockPit);
+        m.appendTransactions(parser.getTransactions(), Mode::BlockPit);
+    };
+    const auto build = [&](const Lines &first, const Lines &second) {
+        Lines data{blockPitHeader()};
+        data.insert(data.end(), first.begin(), first.end());
+        auto tm = buildTmFromBlockPitLines(data);
+        if (!second.empty()) add(*tm, second);
+        return tm;
+    };
+    const auto spent = [](TransactionManager &m, const char *coin) {
+        return static_cast<double>(m.getWallets().at(coin).getMoneySpent());
+    };
+    const auto rewards = [](TransactionManager &m, const char *coin) {
+        return static_cast<double>(m.getWallets().at(coin).getBonusBalance());
+    };
+
+    SECTION("swap cost: an older file with a swap moves the cost of its own day, whatever came first");
+    const Lines older{bpLine("02.01.2022 10:00:00", "Kraken", "Trade", "BTC", "1", "ETH", "10"),
+                      bpLine("01.01.2022 10:00:00", "Kraken", "Trade", "EUR", "20000", "BTC", "1")};
+    const Lines newer{bpLine("01.01.2024 10:00:00", "Kraken", "Trade", "EUR", "60000", "BTC", "1")};
+    for (const auto &tm: {build(older, newer), build(newer, older)}) {
+        CHECK_NEAR(spent(*tm, "BTC"), 60000.0, 1e-6);
+        CHECK_NEAR(spent(*tm, "ETH"), 20000.0, 1e-6);
+        tm->calculateWalletBalances();
+        CHECK_NEAR(static_cast<double>(tm->getTotalMoneySpent()), 80000.0, 1e-6);
+        CHECK_NEAR(static_cast<double>(tm->getWallets().at("BTC").getBalance()), 1.0, 1e-12);
+        checkLedgersSurviveLoad(*tm, "swap_date_order");
+    }
+
+    SECTION("swap cost: the file with the purchase may come after the one with the swap");
+    const Lines swaps{bpLine("03.01.2022 10:00:00", "Kraken", "Trade", "ETH", "5", "SOL", "50"), older[0]};
+    auto late = build(swaps, {older[1]});
+    CHECK_NEAR(spent(*late, "BTC"), 0.0, 1e-6);
+    CHECK_NEAR(spent(*late, "ETH"), 10000.0, 1e-6);
+    CHECK_NEAR(spent(*late, "SOL"), 10000.0, 1e-6);
+
+    SECTION("swap cost: a purchase in the second of the swap comes before it");
+    auto tie = build({bpLine("20.03.2024 10:00:00", "Kraken", "Trade", "USDT", "110", "SOL", "1"),
+                      bpLine("20.03.2024 10:00:00", "Kraken", "Trade", "EUR", "100", "USDT", "110")}, {});
+    CHECK_NEAR(spent(*tie, "SOL"), 100.0, 1e-9);
+    CHECK_NEAR(spent(*tie, "USDT"), 0.0, 1e-9);
+
+    SECTION("swap cost: a migration in an older file takes the cost and rewards of its own day");
+    const Lines merger{bpLine("20.03.2022 10:00:00", "Bitpanda", "Deposit", "", "", "VSN", "100", "", "", "Merger Crypto"),
+                       bpLine("20.03.2022 10:00:00", "Bitpanda", "Withdrawal", "BEST", "10", "", "", "", "", "Merger Crypto"),
+                       bpLine("02.03.2022 10:00:00", "Bitpanda", "Airdrop", "", "", "BEST", "5"),
+                       bpLine("01.03.2022 10:00:00", "Bitpanda", "Trade", "EUR", "50", "BEST", "5")};
+    const Lines again{bpLine("01.03.2024 10:00:00", "Bitpanda", "Trade", "EUR", "900", "BEST", "10")};
+    for (const auto &tm: {build(merger, again), build(again, merger)}) {
+        CHECK_NEAR(spent(*tm, "BEST"), 900.0, 1e-6);
+        CHECK_NEAR(spent(*tm, "VSN"), 50.0, 1e-6);
+        CHECK_NEAR(rewards(*tm, "BEST"), 0.0, 1e-9);
+        CHECK_NEAR(rewards(*tm, "VSN"), 50.0, 1e-9);
+        checkLedgersSurviveLoad(*tm, "migration_date_order");
+    }
+
+    SECTION("swap cost: data booked in the wrong order is put right on load, a second load moves nothing");
+    auto stale = build(older, newer);
+    // What the older build booked: both coins at 40000.
+    for (const char *coin: {"BTC", "ETH"}) {
+        auto &wallet = const_cast<Wallet &>(stale->getWallets().at(coin));
+        for (size_t i = 0; i < wallet.transactionsView().size(); ++i)
+            if (wallet.transactionsView()[i].getTransactionType() == STRING)
+                wallet.setRowCost(i, std::string(coin) == "BTC" ? -40000.0L : 40000.0L, 0.0L);
+        CHECK_NEAR(spent(*stale, coin), 40000.0, 1e-6);
+    }
+    const auto dir = (std::filesystem::temp_directory_path() / "nf_swap_repair").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(stale->saveData(dir));
+    TransactionManager restored;
+    restored.loadData(dir);
+    std::filesystem::remove_all(dir);
+    CHECK_NEAR(spent(restored, "BTC"), 60000.0, 1e-6);
+    CHECK_NEAR(spent(restored, "ETH"), 20000.0, 1e-6);
+    checkLedgersSurviveLoad(restored, "swap_repaired");
+
+    SECTION("swap cost: a removed purchase takes its share of the moved cost along");
+    auto cut = build({bpLine("03.01.2022 10:00:00", "Kraken", "Trade", "BTC", "1", "ETH", "10"),
+                      bpLine("02.01.2022 10:00:00", "Kraken", "Trade", "EUR", "30000", "BTC", "1", "", "", "", "gone1"),
+                      bpLine("01.01.2022 10:00:00", "Kraken", "Trade", "EUR", "20000", "BTC", "1")}, {});
+    CHECK_NEAR(spent(*cut, "ETH"), 25000.0, 1e-6);
+    CHECK(cut->removeTransactionsByHashPrefix("gone1") == 1);
+    CHECK_NEAR(spent(*cut, "ETH"), 20000.0, 1e-6);
+    CHECK_NEAR(spent(*cut, "BTC"), 0.0, 1e-6);
+
+    SECTION("swap cost: a purchase from a mapped file funds the swap booked before it");
+    MappedCsv::Profile broker;
+    broker.id = "u9";
+    broker.name = "Broker";
+    broker.delimiter = ';';
+    broker.dateFormat = "auto";
+    broker.columns = {{"date", "Date"}, {"amount", "Amount"}, {"asset", "Asset"}, {"quantity", "Quantity"}};
+    broker.defaultKind = MappedCsv::Kind::Buy;
+    auto mapped = build({older[0]}, {});
+    CHECK_NEAR(spent(*mapped, "ETH"), 0.0, 1e-9);
+    CHECK(mapped->importMapped({"Date;Amount;Asset;Quantity", "2022-01-01;-20000.00;BTC;1.0"}, broker) == 1);
+    CHECK_NEAR(spent(*mapped, "ETH"), 20000.0, 1e-6);
+    CHECK_NEAR(spent(*mapped, "BTC"), 0.0, 1e-6);
+
+    SECTION("swap cost: of two swaps in one second the one that pays the other comes first");
+    auto chain = build({bpLine("20.03.2024 10:00:00", "Kraken", "Trade", "USDT", "110", "SOL", "1"),
+                        bpLine("20.03.2024 10:00:00", "Kraken", "Trade", "BTC", "1", "USDT", "110"),
+                        bpLine("01.03.2024 10:00:00", "Kraken", "Trade", "EUR", "100", "BTC", "1")}, {});
+    CHECK_NEAR(spent(*chain, "SOL"), 100.0, 1e-9);
+    CHECK_NEAR(spent(*chain, "USDT"), 0.0, 1e-9);
+}
+
 void testSwapRowsKeepTheirParsedValue() {
     SECTION("swap rows: the row's EUR value survives a save, the moved cost stays in the wallets");
     const std::string header = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;"

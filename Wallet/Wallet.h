@@ -88,6 +88,15 @@ public:
     //! The applied deltas, parallel to getTransactions() (same order).
     std::vector<LedgerDelta> getLedger() const;
 
+    //! Whether every row has its applied delta (a wallet restored without
+    //! matching rows has none).
+    [[nodiscard]] bool hasLedger() const { return ledger.size() == transactions.size(); }
+    [[nodiscard]] const LedgerDelta &deltaAt(size_t row) const { return ledger[row]; }
+
+    //! Gives the row at [row], booked by addTransaction, another cost and
+    //! reward share; the totals follow. Needs [hasLedger].
+    void setRowCost(size_t row, long double native, long double bonus);
+
     //! Installs a ledger rebuilt for a wallet restored from a save (the save
     //! carries no ledger). Accepted only when it is parallel to the
     //! transactions and its deltas sum back to the restored totals;

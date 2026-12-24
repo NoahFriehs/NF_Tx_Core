@@ -80,6 +80,7 @@ void testCurveCard();
 void testKrakenFixture();
 void testBlockPitForeignFiat();
 void testBlockPitSwapCarriesCost();
+void testSwapCostInDateOrder();
 void testBitpandaExport();
 void testBitpandaNextToBlockPit();
 void testBitpandaSharesAndMetalsLeftOutOfTax();
@@ -213,6 +214,7 @@ int main() {
     testKrakenFixture();
     testBlockPitForeignFiat();
     testBlockPitSwapCarriesCost();
+    testSwapCostInDateOrder();
     testBitpandaExport();
     testBitpandaNextToBlockPit();
     testBitpandaSharesAndMetalsLeftOutOfTax();

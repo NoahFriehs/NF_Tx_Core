@@ -347,6 +347,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         duplicates += dropped;
     }
 
+    redrawSwapCosts();
     hasTxData = hasTxData || booked > 0;
     if (std::find(currencies.begin(), currencies.end(), "EUR") == currencies.end()) currencies.push_back("EUR");
     if (hasCardTxData && std::find(cardTxTypes.begin(), cardTxTypes.end(), "Trade Republic") == cardTxTypes.end())
@@ -760,6 +761,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         booked -= std::min(booked, dropped);
         duplicates += dropped;
     }
+    redrawSwapCosts();
     hasTxData = hasTxData || !transactions.empty();
     appendedDuplicateSkips_ += duplicates + updated;
     isReadyFlag = true;

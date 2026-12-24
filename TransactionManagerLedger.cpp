@@ -12,6 +12,7 @@
 #include "ParseBudget.h"
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <map>
 #include <set>
 #include <limits>
@@ -690,6 +691,139 @@ void TransactionManager::rebuildLedgers() {
             [&](const BaseTransaction &tx, const std::string &) { return withdraw(tx); });
     rebuild(cardWallets, "card",
             [&](const BaseTransaction &tx, const std::string &) { return add(tx); });
+}
+
+namespace {
+
+//! What a wallet held, cost and earned up to a moment.
+struct Holding {
+    long double balance = 0.0L, spent = 0.0L, rewards = 0.0L;
+
+    void add(const LedgerDelta &d) {
+        balance += d.balance;
+        spent += d.spent;
+        rewards += d.bonus;
+    }
+};
+
+//! A stored row in the walk. Within one second: what comes in, then the
+//! swaps, then a migration's new coin, then what goes out.
+struct Step {
+    enum Phase { In, Swap, Migrated, Out };
+    long long time;
+    Phase phase;
+    int id;
+    size_t wallet, row;
+
+    bool operator<(const Step &o) const {
+        return std::tie(time, phase, id, wallet, row) < std::tie(o.time, o.phase, o.id, o.wallet, o.row);
+    }
+};
+
+} // namespace
+
+void TransactionManager::redrawSwapCosts() {
+    std::vector<Wallet *> all;
+    for (auto &[currency, wallet]: wallets) all.push_back(&wallet);
+
+    // A swap's credit names the coin it was paid with; its debit shares the id.
+    std::unordered_map<int, std::pair<size_t, size_t>> credits;
+    bool any = false;
+    for (size_t w = 0; w < all.size(); ++w) {
+        const auto &rows = all[w]->transactionsView();
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const auto type = rows[i].getTransactionType();
+            any = any || type == crypto_wallet_swap_debited;
+            if (type == STRING && rows[i].getToAmount() > 0.0L && !rows[i].getToCurrencyType().empty())
+                credits[rows[i].getTransactionId()] = {w, i};
+        }
+    }
+    if (credits.empty() && !any) return;
+
+    std::vector<Step> steps;
+    std::vector<Holding> held(all.size());
+    for (size_t w = 0; w < all.size(); ++w) {
+        // A wallet without a ledger: no day of it is known, its swaps keep their cost.
+        if (!all[w]->hasLedger()) continue;
+        const auto &rows = all[w]->transactionsView();
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const BaseTransaction &tx = rows[i];
+            const auto type = tx.getTransactionType();
+            const int id = tx.getTransactionId();
+            Step::Phase phase = all[w]->deltaAt(i).balance < 0.0L ? Step::Out : Step::In;
+            const auto credit = type == STRING ? credits.find(id) : credits.end();
+            if (tx.isExcludedFromTotals()) {
+                phase = Step::In;
+            } else if (type == crypto_wallet_swap_debited) {
+                phase = Step::Swap;
+            } else if (type == crypto_wallet_swap_credited) {
+                phase = Step::Migrated;
+            } else if (credit != credits.end() && all[credit->second.first]->hasLedger()) {
+                // The credit is booked with its debit.
+                if (credit->second == std::make_pair(w, i)) continue;
+                if (credit->second.first != w && tx.getAmount() < 0.0L && tx.getToAmount() == 0.0L) phase = Step::Swap;
+            }
+            std::tm date = tx.getTransactionDate();
+            steps.push_back({static_cast<long long>(timegm(&date)), phase, id, w, i});
+        }
+    }
+    std::sort(steps.begin(), steps.end());
+
+    const auto setCost = [&](size_t w, size_t row, long double native, long double bonus) {
+        const LedgerDelta &old = all[w]->deltaAt(row);
+        const auto same = [](long double a, long double b) {
+            return std::fabs(a - b) <= 1e-9L * std::max({1.0L, std::fabs(a), std::fabs(b)});
+        };
+        // Equal but for the save's rounding: untouched, so a load changes nothing.
+        if (!same(old.spent, native) || !same(old.bonus, bonus)) all[w]->setRowCost(row, native, bonus);
+        held[w].add(all[w]->deltaAt(row));
+    };
+    std::map<std::string, MigratedShare> migrated;
+    for (size_t k = 0; k < steps.size(); ++k) {
+        if (steps[k].phase == Step::Swap) {
+            // Two swaps of one second, the second paid with what the first
+            // brought: the one whose coins are there goes first.
+            for (size_t j = k; j < steps.size() && steps[j].time == steps[k].time && steps[j].phase == Step::Swap; ++j) {
+                const long double needs = std::fabs(all[steps[j].wallet]->transactionsView()[steps[j].row].getAmount());
+                if (held[steps[j].wallet].balance < needs * (1.0L - 1e-9L)) continue;
+                std::rotate(steps.begin() + static_cast<long>(k), steps.begin() + static_cast<long>(j),
+                            steps.begin() + static_cast<long>(j) + 1);
+                break;
+            }
+        }
+        const Step s = steps[k];
+        const BaseTransaction &tx = all[s.wallet]->transactionsView()[s.row];
+        if (s.phase == Step::Swap) {
+            const Holding &from = held[s.wallet];
+            const long double amount = std::fabs(tx.getAmount());
+            const long double share = from.balance > 0.0L ? std::min(1.0L, amount / from.balance) : 0.0L;
+            const long double cost = std::max(0.0L, from.spent) * share;
+            if (tx.getTransactionType() == crypto_wallet_swap_debited) {
+                const long double rewards = std::min(amount, std::max(0.0L, from.rewards) * share);
+                auto &moved = migrated[migrationStamp(tx)];
+                moved.cost += cost;
+                moved.rewards += rewards;
+                moved.amount += amount;
+                setCost(s.wallet, s.row, -cost, -rewards);
+            } else {
+                const auto [wallet, row] = credits.at(s.id);
+                setCost(s.wallet, s.row, -cost, tx.getAmountBonus());
+                setCost(wallet, row, cost, all[wallet]->deltaAt(row).bonus);
+            }
+            continue;
+        }
+        if (s.phase == Step::Migrated) {
+            // A credit without a debit keeps the cost the export names.
+            if (const auto it = migrated.find(migrationStamp(tx)); it != migrated.end()) {
+                const MigratedShare moved = it->second;
+                migrated.erase(it);
+                setCost(s.wallet, s.row, moved.cost,
+                        moved.amount > 0.0L ? tx.getAmount() * (moved.rewards / moved.amount) : tx.getAmountBonus());
+                continue;
+            }
+        }
+        held[s.wallet].add(all[s.wallet]->deltaAt(s.row));
+    }
 }
 
 std::vector<BaseTransaction> TransactionManager::getTaxRows() {

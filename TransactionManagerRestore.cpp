@@ -285,5 +285,6 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
     FileLog::i("TransactionManager",
                "Restored " + std::to_string(restored) + " row(s) from the app's own export (v" +
                        (v3 ? "3" : v2 ? "2" : "1") + "), " + std::to_string(failed) + " line(s) failed");
+    redrawSwapCosts();
     return restored;
 }

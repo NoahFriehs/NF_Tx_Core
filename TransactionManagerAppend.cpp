@@ -156,6 +156,7 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
     } else {
         addCDCTransactionsToWallets(begin, fresh.size());
     }
+    if (!card) redrawSwapCosts();
     removeEmptyWallets();
     FileLog::i("TransactionManager", "Append: added " + std::to_string(fresh.size()) +
              " row(s), skipped " + std::to_string(duplicates) + " duplicate(s)");
@@ -462,6 +463,8 @@ size_t TransactionManager::removeTransactionsWhere(const std::function<bool(cons
             }
         }
     }
+
+    redrawSwapCosts();
 
     // The append bookkeeping mirrors the buckets again.
     appendCryptoKeys_.clear();

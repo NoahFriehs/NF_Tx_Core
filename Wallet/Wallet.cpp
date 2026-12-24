@@ -225,6 +225,16 @@ std::vector<LedgerDelta> Wallet::getLedger() const {
     return ledger;
 }
 
+void Wallet::setRowCost(size_t row, long double native, long double bonus) {
+    LedgerDelta &delta = ledger[row];
+    moneySpent += native - delta.spent;
+    bonusBalance += bonus - delta.bonus;
+    delta.spent = native;
+    delta.bonus = bonus;
+    transactions[row].setNativeAmount(native);
+    transactions[row].setAmountBonus(bonus);
+}
+
 bool Wallet::restoreLedger(std::vector<LedgerDelta> deltas) {
     if (deltas.size() != transactions.size()) return false;
     LedgerDelta sum, gross;

@@ -241,6 +241,8 @@ bool TransactionManager::loadData(const std::string &dirPath) {
     registerAppendKeys(true, cardTransactions);
 
     rebuildLedgers();
+    // Saves of older builds hold the costs of the import order.
+    redrawSwapCosts();
 
     FileLog::i("TransactionManager", "Finished loading data");
     return true;
@@ -358,6 +360,7 @@ void TransactionManager::setWalletData(const std::vector<WalletData> &_wallets) 
     }
     upgradeLegacyRows();
     rebuildLedgers();
+    redrawSwapCosts();
 }
 
 void TransactionManager::setCardWalletData(const std::vector<WalletData> &_cardWallets) {

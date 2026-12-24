@@ -30,6 +30,7 @@ void TransactionManager::processTransactions() {
     createWallets();
 
     addTransactionsToWallets();
+    redrawSwapCosts();
 
     // Both cleanup passes take ~0.10 ms together, once per import under the
     // parse budget - there is no performance mode in the core to gate them on.
