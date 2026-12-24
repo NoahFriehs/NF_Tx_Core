@@ -20,7 +20,8 @@
 //!   "TWR;<absolute>;<annualized>;<periods>;<skipped>"
 //!   "MWR;<absolute>;<annualized>;<spandays>"
 //! The values are signed fractions with four decimals (0.2100 = +21 %):
-//! TWR = the chain of period returns (a period with V_{t-1} <= 0 is
+//! TWR = the chain of period returns, each the gain over the opening value
+//! plus what was paid in that day; the benchmark's is its price return (a period with V_{t-1} <= 0 is
 //! skipped, its count reported in <skipped>); MWR/IRR = the window rate
 //! r that grows the initial value and the post-start flows into the end
 //! value (the annualized field is the 365-day geometric of the window;
