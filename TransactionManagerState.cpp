@@ -11,7 +11,10 @@
 #include <cstdio>
 #include <map>
 
+std::atomic<bool> TransactionManager::keepOnDisk_{true};
+
 bool TransactionManager::saveData(const std::string &dirPath) {
+    if (!keepOnDisk_) return true;
     std::lock_guard<std::mutex> lock(mutex);
     FileLog::i("TransactionManager", "Saving data to dir: " + dirPath);
     saveDir_ = dirPath;   // the sheet auto-save target of later mutations

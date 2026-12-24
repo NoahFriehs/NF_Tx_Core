@@ -228,9 +228,30 @@ void testAlertsWithoutPrice() {
     DataHolder::getInstance().resetForTests();
 }
 
+void testKeepNothing() {
+    SECTION("keep nothing: no save, no auto-save and no log line reaches the disk until it is switched back");
+    const std::string dir = freshDir("keep");
+    const std::string log = dir + "core.log";
+    DataHolder::getInstance().resetForTests();
+    CHECK((coreQuery("KEEP;0") == std::vector<std::string>{"0"}));
+    const std::vector<std::string> data{CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")};
+    CHECK(initWithData(data, static_cast<int>(Mode::CDC), log, 0));
+    CHECK(DataHolder::getInstance().saveData(dir + "save/"));   // nothing to keep is no failure
+    CHECK(sheetSet(kNote));
+    FileLog::e("Test", "a line");
+    CHECK(!std::filesystem::exists(dir + "save") && !std::filesystem::exists(log));
+
+    CHECK((coreQuery("KEEP;1") == std::vector<std::string>{"1"}));
+    CHECK(DataHolder::getInstance().saveData(dir + "save/"));
+    CHECK(std::filesystem::exists(dir + "save/state"));
+    DataHolder::getInstance().resetForTests();
+    FileLog::init("tests.log", true, FileLog::kError);
+}
+
 } // namespace
 
 void testSafety() {
+    testKeepNothing();
     testAlertsWithoutPrice();
     testDamagedSaveKeepsSheet();
     testCutParseKeepsRows();

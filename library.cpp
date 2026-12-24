@@ -573,6 +573,13 @@ std::vector<std::string> coreQuery(const std::string &query) {
         }
         return {std::to_string(coreLogLevel)};
     }
+    // "KEEP;0" = write neither saves nor the log from now on, "KEEP;1" = again.
+    if (query == "KEEP;0" || query == "KEEP;1") {
+        const bool on = query.back() == '1';
+        TransactionManager::setKeepOnDisk(on);
+        FileLog::setToFile(on);
+        return {on ? "1" : "0"};
+    }
     return DataHolder::getInstance().query(query);
 }
 

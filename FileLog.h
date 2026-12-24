@@ -17,6 +17,7 @@ private:
     static bool isInitialized;
     static std::string LOG_FILENAME;
     static int maxLogLevel;
+    static bool toFile;
 
     static std::string dateTimeFormatter() {
         auto now = std::chrono::system_clock::now();
@@ -84,7 +85,7 @@ public:
         if (!logIsEnabled) return;
         LOG_FILENAME = logFilename.empty() ? LOG_FILENAME : logFilename;
         maxLogLevel = maxLogLevel_ < 0 ? maxLogLevel : maxLogLevel_;
-        createLogFileIfNeeded();
+        if (toFile) createLogFileIfNeeded();
         isInitialized = true;
         std::cout << "Initialized" << std::endl;
         i("FileLog", "Initialized");
@@ -103,6 +104,9 @@ public:
         FileLog::maxLogLevel = maxLogLevel;
     }
 
+    //! false = the lines go to the console only, no file is written.
+    static void setToFile(bool on) { toFile = on; }
+
     static int getMaxLogLevel() {
         return maxLogLevel;
     }
@@ -119,6 +123,7 @@ public:
     }
 
     static void writeToFile(int logLevel, const std::string &tag, const std::string &message) {
+        if (!toFile) return;
         std::ofstream logFile(LOG_FILENAME, std::ios::app);
         if (!logFile) {
             std::cerr << "Error: Could not open log file" << std::endl;

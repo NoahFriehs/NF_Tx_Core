@@ -2,6 +2,7 @@
 #ifndef NF_TX_CORE_TRANSACTIONMANAGER_H
 #define NF_TX_CORE_TRANSACTIONMANAGER_H
 
+#include <atomic>
 #include <functional>
 #include <vector>
 #include <map>
@@ -166,6 +167,11 @@ public:
     //! there so the user entry survives the next cold start without the
     //! app doing anything). Empty until a save or load has run.
     std::string getSaveDir() const;
+
+    //! false = no save writes anything (the user keeps no data on the
+    //! device): the one gate of every store, the sheet auto-save included.
+    static void setKeepOnDisk(bool on) { keepOnDisk_ = on; }
+    static bool keepOnDisk() { return keepOnDisk_; }
 
     //! Process the transactions
     void processTransactions();
@@ -451,6 +457,7 @@ private:
     // file). clearAll() must not touch it (user data, not import state).
     std::string balanceSheetText_;
     std::string saveDir_;
+    static std::atomic<bool> keepOnDisk_;
 
     //! Get the currencies from the transactions
     void getCurrenciesFromTxs();
