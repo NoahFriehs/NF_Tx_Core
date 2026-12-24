@@ -30,6 +30,25 @@ void civilFromEpochDay(long long z, int &year, int &month, int &dayOfMonth) {
     year = static_cast<int>(yoe) + static_cast<int>(era * 400) + (month <= 2);
 }
 
+std::tm viennaFromUtc(const std::tm &utc) {
+    const int year = utc.tm_year + 1900;
+    // 01:00 UTC on the month's last Sunday, in hours since the epoch (day 0 was a Thursday).
+    const auto change = [year](int month) {
+        const long long last = epochDay(year, month, 31);
+        return (last - (last + 4) % 7) * 24 + 1;
+    };
+    const long long hour = epochDay(utc) * 24 + utc.tm_hour;
+    const long long local = hour + (hour >= change(3) && hour < change(10) ? 2 : 1);
+    int y = 0, m = 0, d = 0;
+    civilFromEpochDay(local / 24, y, m, d);
+    std::tm out = utc;
+    out.tm_year = y - 1900;
+    out.tm_mon = m - 1;
+    out.tm_mday = d;
+    out.tm_hour = static_cast<int>(local % 24);
+    return out;
+}
+
 long long sameDayYearBefore(long long day) {
     int y = 0, m = 0, d = 0;
     civilFromEpochDay(day, y, m, d);

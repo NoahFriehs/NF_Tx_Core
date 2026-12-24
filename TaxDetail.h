@@ -58,9 +58,15 @@ enum class Kind {
 struct Event {
     Kind kind = Kind::Skip;
     int id = 0;   // the row's transaction id (the drill-down lists)
+    //! When it counts for the tax: Austrian time ([day] = its day number).
     std::tm date{};
     long day = 0;
+    //! The row's time as stored (UTC for most exchanges): what a mark names
+    //! and the order of the events; [priceDay] = its day, since the price
+    //! sources close their days in UTC.
+    std::tm at{};
     long long minute = 0;
+    std::string priceDay;
     std::string coin;
     //! The wallet (exchange account, BlockPit integration) or depot the row
     //! belongs to: the moving average is kept per wallet / depot.

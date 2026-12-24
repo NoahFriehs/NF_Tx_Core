@@ -122,7 +122,7 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
         }
     };
     for (const auto &e: events) {
-        const std::string day = dayOf(e.date);
+        const std::string &day = e.priceDay;
         closeYearsBefore(e.date.tm_year + 1900);
         if (e.day < kNeuFromDay && (e.kind == Kind::Buy || e.kind == Kind::Reward || e.kind == Kind::TransferIn ||
                                     e.kind == Kind::SwapIn))
@@ -181,8 +181,10 @@ struct Computation {
     const std::set<int> &neuFirst;
 
     std::set<std::string> missing;
-    //! Disposal year -> the missing prices in the cost of what it sold.
-    std::map<int, Unpriced> inflated;
+    //! Year -> the missing prices its figures count as 0 €: of its own rows
+    //! and in the cost of what it sold.
+    std::map<int, Unpriced> incomplete;
+    int bookYear = 0;   // the tax year of the event being booked
     // coin -> wallet -> lots: the moving average is kept per wallet.
     std::map<std::string, std::map<std::string, Holding>> holdings;
     std::map<int, Year> years;
@@ -238,36 +240,40 @@ struct Computation {
             if (e.kind == Kind::SwapIn) ++swaps[swapKey(e)].ins;
     }
 
+    void miss(const std::string &key, Unpriced *unpriced) {
+        missing.insert(key);
+        incomplete[bookYear].insert(key);
+        if (unpriced != nullptr) unpriced->insert(key);
+    }
+
     //! [amount] in EUR; a missing rate counts 0 and is named in [unpriced].
     double eur(double amount, const std::string &cur, const std::string &day, Unpriced *unpriced = nullptr) {
         if (cur == "EUR") return amount;
         auto it = price.find("FX;" + cur + ";" + day);
         if (it == price.end()) {
-            missing.insert(cur + ";" + day);
-            if (unpriced != nullptr) unpriced->insert(cur + ";" + day);
+            miss(cur + ";" + day, unpriced);
             return 0.0;
         }
         return amount * it->second;
     }
 
-    //! The market value of [e]'s coins on [day], a missing price like in [eur].
-    double marketValue(const Event &e, const std::string &day, Unpriced &unpriced) {
-        auto it = price.find("PX;" + e.coin + ";" + day);
+    //! The market value of [e]'s coins when it happened, a missing price like in [eur].
+    double marketValue(const Event &e, Unpriced &unpriced) {
+        auto it = price.find("PX;" + e.coin + ";" + e.priceDay);
         if (it != price.end()) return e.qty * it->second;
-        missing.insert(e.coin + ";" + day);
-        unpriced.insert(e.coin + ";" + day);
+        miss(e.coin + ";" + e.priceDay, &unpriced);
         note("NOPRICE", e.id);
         return 0.0;
     }
 
     //! What [e] was worth in EUR: the value its row carries, else the market's.
-    double valueOf(const Event &e, const std::string &day, Unpriced &unpriced) {
-        return e.valueCur.empty() ? marketValue(e, day, unpriced) : eur(e.value, e.valueCur, day, &unpriced);
+    double valueOf(const Event &e, Unpriced &unpriced) {
+        return e.valueCur.empty() ? marketValue(e, unpriced) : eur(e.value, e.valueCur, e.priceDay, &unpriced);
     }
 
     //! A disposal of [year] whose basis lacks these prices: its gain is too high.
     void inflatedBy(int year, const Unpriced &unpriced) {
-        if (!unpriced.empty()) inflated[year].insert(unpriced.begin(), unpriced.end());
+        if (!unpriced.empty()) incomplete[year].insert(unpriced.begin(), unpriced.end());
     }
 
     //! [qty] of [coin] taken from [wallet]'s lots; a shortfall comes from the
@@ -410,9 +416,10 @@ struct Computation {
         const std::string day = dayOf(e.date);
         const int year = e.date.tm_year + 1900;
         const std::string y4 = std::to_string(year);
+        bookYear = year;
         closeYearsBefore(year);
         if (e.kind == Kind::TaxPaid && e.cryptoTax) {
-            const double paid = eur(e.value, e.valueCur, day);
+            const double paid = eur(e.value, e.valueCur, e.priceDay);
             years[year].withheld += paid;
             if (e.domestic) {
                 years[year].domestic = true;
@@ -431,10 +438,10 @@ struct Computation {
                 case Kind::SecBuy:
                     p.qty += e.qty;
                     p.domestic = e.domestic;
-                    p.cost += eur(e.value, e.valueCur, day, &p.unpriced);
+                    p.cost += eur(e.value, e.valueCur, e.priceDay, &p.unpriced);
                     break;
                 case Kind::SecSell: {
-                    const double proceeds = eur(e.value, e.valueCur, day);
+                    const double proceeds = eur(e.value, e.valueCur, e.priceDay);
                     // This depot's average first; a shortfall from the
                     // ISIN's other depots (a transfer the files do not show).
                     double sold = 0, basis = 0;
@@ -468,7 +475,7 @@ struct Computation {
                 case Kind::Dividend:
                 case Kind::Interest: {
                     const bool interest = e.kind == Kind::Interest;
-                    double gross = eur(e.value, e.valueCur, day);
+                    double gross = eur(e.value, e.valueCur, e.priceDay);
                     if (e.net && year >= kWithheldFromYear) {
                         // The statement credits the income NET of the KESt
                         // (no tax row of its own): gross it up, the
@@ -485,7 +492,7 @@ struct Computation {
                     break;
                 }
                 case Kind::TaxPaid: {
-                    const double paid = eur(e.value, e.valueCur, day);
+                    const double paid = eur(e.value, e.valueCur, e.priceDay);
                     sy.withheld += paid;
                     scope.withheld += paid;
                     // The KESt withheld on a deemed distribution stands for
@@ -514,14 +521,14 @@ struct Computation {
         switch (e.kind) {
             case Kind::Buy: {
                 Unpriced unpriced;
-                const double cost = valueOf(e, day, unpriced);
+                const double cost = valueOf(e, unpriced);
                 acquire(h, e.day, e.qty, cost, false, unpriced);
                 break;
             }
             case Kind::Income: {
                 // Taxed on receipt at its value then, which is also its cost.
                 Unpriced unpriced;
-                const double value = valueOf(e, day, unpriced);
+                const double value = valueOf(e, unpriced);
                 acquire(h, e.day, e.qty, value, false, unpriced);
                 years[year].income += value;
                 if (e.domestic) {
@@ -556,7 +563,7 @@ struct Computation {
                     break;
                 }
                 Unpriced unpriced;
-                const double value = valueOf(e, day, unpriced);
+                const double value = valueOf(e, unpriced);
                 acquire(h, e.day, e.qty, value, false, unpriced);
                 if (mark != nullptr) {
                     // A payment: income at the arrival value, which is its basis.
@@ -601,8 +608,7 @@ struct Computation {
                     if (c.altQty > 0) {
                         // Alt swapped: a (tax-free) sale at the market value,
                         // which is the in coin's cost (EStR Rz 6103k).
-                        double value = 0;
-                        value = marketValue(e, day, unpriced);
+                        const double value = marketValue(e, unpriced);
                         Consumed alt;
                         alt.altQty = c.altQty;
                         alt.altCost = c.altCost;
@@ -623,8 +629,7 @@ struct Computation {
                 // Old regime: a swap is a sale at the out coin's market value.
                 g.realizes = true;
                 Unpriced unpriced;
-                double value = 0;
-                value = marketValue(e, day, unpriced);
+                const double value = marketValue(e, unpriced);
                 Consumed c = take(e.coin, e.wallet, e.qty, DateUtil::sameDayYearBefore(e.day), false);
                 Year &y = years[year];
                 ++y.disposals;
@@ -658,7 +663,7 @@ struct Computation {
             }
             case Kind::Sell: {
                 Unpriced unpriced;
-                const double proceeds = valueOf(e, day, unpriced);
+                const double proceeds = valueOf(e, unpriced);
                 const long specFrom = e.day < kOldRegimeEndDay ? DateUtil::sameDayYearBefore(e.day)
                                                                : std::numeric_limits<long>::max();
                 const Consumed c = take(e.coin, e.wallet, e.qty, specFrom, neuFirstSale);
@@ -754,10 +759,6 @@ struct Computation {
             out.push_back("TW;NETSALE;" + std::to_string(year) + ";" + std::to_string(count));
         for (const auto &[coin, qty]: uncovered) out.push_back("TW;UNCOVERED;" + coin + ";" + num(qty));
         for (const auto &m: missing) out.push_back("TW;NOPRICE;" + m);
-        // The figures of these years count a missing price as 0 €.
-        // ... in the year of the row and in the years that sold at a basis without it.
-        std::map<int, Unpriced> incomplete = inflated;
-        for (const auto &m: missing) incomplete[std::stoi(m.substr(m.rfind(';') + 1, 4))].insert(m);   // coin;YYYY-MM-DD
         for (const auto &[year, prices]: incomplete)
             out.push_back("TW;INCOMPLETE;" + std::to_string(year) + ";" + std::to_string(prices.size()));
         for (const auto &[year, count]: leftOut)
@@ -826,7 +827,7 @@ IncomeData income(const std::vector<BaseTransaction> &rows, const std::string &p
                 r.tax = e.kind == Kind::TaxPaid;
                 double value = e.value;
                 if (e.valueCur != "EUR") {
-                    auto it = price.find("FX;" + e.valueCur + ";" + dayOf(e.date));
+                    auto it = price.find("FX;" + e.valueCur + ";" + e.priceDay);
                     r.priced = it != price.end();
                     value = r.priced ? e.value * it->second : 0.0;
                 }

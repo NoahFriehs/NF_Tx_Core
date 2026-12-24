@@ -18,6 +18,10 @@ long long epochDay(const std::tm &t);
 //! The civil date of a day number (civil_from_days).
 void civilFromEpochDay(long long day, int &year, int &month, int &dayOfMonth);
 
+//! A UTC time as the wall clock in Vienna shows it (CET, CEST from the last
+//! Sunday of March to the last Sunday of October, both at 01:00 UTC).
+std::tm viennaFromUtc(const std::tm &utc);
+
 //! The same calendar day a year earlier (29 Feb -> 28 Feb).
 long long sameDayYearBefore(long long day);
 

@@ -75,6 +75,21 @@ bool isLendingIncome(const TransactionData &d, long day) {
     return d.transactionTypeString != "Staking";
 }
 
+//! Whether the row's time is UTC. The other sources name the user's or the
+//! broker's own day (a hand-typed row, a mapped file, a statement).
+bool holdsUtc(const TransactionData &d) {
+    if (RowHash::isManual(d.transactionHash)) return false;
+    // The synced addresses' profile: block times.
+    if (d.transactionHash.rfind(std::string(RowHash::kMapped) + "onchain:", 0) == 0) return true;
+    return d.source == RowSourceTag::kCdc || d.source == RowSourceTag::kBlockPit ||
+           d.source == RowSourceTag::kKraken || d.source == RowSourceTag::kBitpanda;
+}
+
+//! The time that decides a row's tax day and year.
+std::tm taxTime(const TransactionData &d) {
+    return holdsUtc(d) ? DateUtil::viennaFromUtc(d.transactionDate) : d.transactionDate;
+}
+
 std::vector<Event> eventsOf(const BaseTransaction &tx) {
     const TransactionData d = tx.getTransactionData();
     Event e;
@@ -82,9 +97,11 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
     // flatex.at is an Austrian bank: it withholds the KESt.
     e.domestic = RowHash::isMappedDomestic(d.transactionHash) || FlatexNote::isFlatexHash(d.transactionHash);
     e.broker = TrStatement::isTradeRepublicHash(d.transactionHash);
-    e.date = d.transactionDate;
-    e.day = DateUtil::epochDay(d.transactionDate);
-    e.minute = static_cast<long long>(e.day) * 1440 + d.transactionDate.tm_hour * 60 + d.transactionDate.tm_min;
+    e.date = taxTime(d);
+    e.day = DateUtil::epochDay(e.date);
+    e.at = d.transactionDate;
+    e.priceDay = dayOf(d.transactionDate);
+    e.minute = DateUtil::epochDay(d.transactionDate) * 1440 + d.transactionDate.tm_hour * 60 + d.transactionDate.tm_min;
     const std::string coin = d.currencyType;
     const std::string to = d.toCurrencyType;
     const double amount = static_cast<double>(d.amount);
@@ -396,8 +413,8 @@ void pairMoves(std::vector<Event> &events, const std::vector<Received> &received
 const Received *markOf(const std::vector<Received> &received, const Event &e) {
     if (received.empty()) return nullptr;
     char minute[64]; // room for any int tm field, not only real dates
-    std::snprintf(minute, sizeof(minute), "%04d-%02d-%02d %02d:%02d", e.date.tm_year + 1900,
-                  e.date.tm_mon + 1, e.date.tm_mday, e.date.tm_hour, e.date.tm_min);
+    std::snprintf(minute, sizeof(minute), "%04d-%02d-%02d %02d:%02d", e.at.tm_year + 1900,
+                  e.at.tm_mon + 1, e.at.tm_mday, e.at.tm_hour, e.at.tm_min);
     // The app knows the row's amount to 6 decimals only: the nearest mark within that rounding.
     const Received *best = nullptr;
     for (const auto &r: received) {
@@ -414,7 +431,7 @@ std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows, const std
     for (const auto &tx: rows) {
         std::vector<Event> own = eventsOf(tx);
         if (const TransactionData d = tx.getTransactionData(); Bitpanda::holdsRow(d)) {
-            const bool withheld = d.transactionDate.tm_year + 1900 >= kCryptoWithheldFromYear;
+            const bool withheld = taxTime(d).tm_year + 1900 >= kCryptoWithheldFromYear;
             const double tax = notesWithheld(d.notes);
             if (!own.empty() && tax != 0.0) {
                 Event paid = own.back();

@@ -3,6 +3,8 @@
 #include "test_util.h"
 #include "../E1kv.h"
 #include "../MappedCsv.h"
+#include "../RowSource.h"
+#include "../Util/Date.h"
 
 namespace {
 
@@ -112,7 +114,65 @@ void testDomesticFund() {
 
 } // namespace
 
+void testAustrianDay() {
+    SECTION("tax: Vienna's clock, both changes of the hour");
+    const auto vienna = [](const char *utc) {
+        const std::tm t = DateUtil::viennaFromUtc(TimestampConverter::stringToTm(utc));
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%s %02d:%02d", DateUtil::isoDay(DateUtil::epochDay(t)).c_str(), t.tm_hour, t.tm_min);
+        return std::string(buf);
+    };
+    CHECK(vienna("2024-12-31 23:30:00") == "2025-01-01 00:30");
+    CHECK(vienna("2024-12-31 22:59:00") == "2024-12-31 23:59");
+    CHECK(vienna("2024-03-31 00:59:00") == "2024-03-31 01:59");
+    CHECK(vienna("2024-03-31 01:00:00") == "2024-03-31 03:00");
+    CHECK(vienna("2024-10-27 00:59:00") == "2024-10-27 02:59");
+    CHECK(vienna("2024-10-27 01:00:00") == "2024-10-27 02:00");
+    CHECK(vienna("2024-02-28 23:30:00") == "2024-02-29 00:30");
+    CHECK(vienna("2022-05-29 22:00:00") == "2022-05-30 00:00");
+
+    SECTION("tax: a sale half an hour into the Austrian new year belongs to the new year");
+    const auto late = rowsOf({bpLine("01.06.2024 10:00:00", "Wallet", "Trade", "EUR", "1000", "ETH", "1"),
+                              bpLine("31.12.2024 23:30:00", "Wallet", "Trade", "ETH", "1", "EUR", "3000")});
+    auto lines = Tax::compute(late, "");
+    CHECK(any(lines, "TY;2025;"));
+    CHECK(!any(lines, "TY;2024;"));
+    CHECK(any(lines, "TD;2025-01-01;ETH;"));
+
+    SECTION("tax: the new rules start at midnight in Vienna");
+    // Bought 2021-06, sold 1.3.2022 00:30 in Vienna: taxed at 27.5 %, no speculation income.
+    const auto cut = rowsOf({bpLine("01.06.2021 10:00:00", "Wallet", "Trade", "EUR", "1000", "ETH", "1"),
+                             bpLine("28.02.2022 23:30:00", "Wallet", "Trade", "ETH", "1", "EUR", "3000")});
+    lines = Tax::compute(cut, "");
+    CHECK_NEAR(fieldOf(lines, "TY;2022;", 2), 2000.0, 1e-9);
+
+    SECTION("tax: prices stay on the UTC day the price sources close, their gap counts in the tax year");
+    const auto swap = rowsOf({bpLine("01.06.2024 10:00:00", "Wallet", "Deposit", "", "", "BTC", "1"),
+                              bpLine("31.12.2024 23:30:00", "Wallet", "Deposit", "", "", "ETH", "1")});
+    const auto needs = Tax::needs(swap);
+    CHECK(std::find(needs.begin(), needs.end(), "PX;ETH;2024-12-31") != needs.end());
+    lines = Tax::compute(swap, "PX;BTC;2024-06-01;60000");
+    CHECK(any(lines, "TW;NOPRICE;ETH;2024-12-31"));
+    CHECK(any(lines, "TW;INCOMPLETE;2025;1"));
+    CHECK(!any(lines, "TW;INCOMPLETE;2024;"));
+
+    SECTION("tax: a mark still finds its row by the time the row shows");
+    const std::vector<Tax::Received> payment{{"ETH", "2024-12-31 23:30", 1.0, false, -1, ""}};
+    lines = Tax::compute(swap, "PX;BTC;2024-06-01;60000|PX;ETH;2024-12-31;3000", {}, {}, payment);
+    CHECK_NEAR(fieldOf(lines, "TOI;2025;", 2), 3000.0, 1e-9);
+
+    SECTION("tax: a row the user typed keeps its day");
+    TransactionStruct typed = late[1].getTransactionData().getTransactionStruct();
+    typed.transactionHash = "manual:1";
+    typed.source = RowSourceTag::kManual;
+    BaseTransaction manual;
+    manual.setTransactionData(typed);
+    lines = Tax::compute({manual}, "");
+    CHECK(any(lines, "TD;2024-12-31;ETH;"));
+}
+
 void testTaxRules() {
+    testAustrianDay();
     testMarks();
     testNearestMove();
     testFreeShares();
