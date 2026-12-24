@@ -658,7 +658,7 @@ std::vector<std::string> DataHolder::alertCheck() {
             [&](const std::string &symbol, double &price) {
                 return transactionManager->currentPrice(symbol, price);
             },
-            SheetSerde::todayWallClock(), stateChanged);
+            SheetSerde::todayWallClock(), stateChanged, transactionManager->getUnpricedHeld().empty());
     for (auto &line: budgetCheckLocked(SheetSerde::todayWallClock(), stateChanged)) {
         firedLines.push_back(std::move(line));
     }

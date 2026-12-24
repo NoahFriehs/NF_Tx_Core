@@ -201,9 +201,37 @@ void testCardPaymentNextToBank() {
     CHECK_NEAR(std::fabs(tm.getTotalMoneySpentCard()), 200.0, 1e-9);
 }
 
+void testAlertsWithoutPrice() {
+    SECTION("alerts: a held position without a price fires no price alert and keeps a reached goal reached");
+    DataHolder::getInstance().resetForTests();
+    const std::vector<std::string> data{CDC_HEADER, cdcLine("2024-01-01 10:00:00", "XYZQ", "1", "100", "crypto_purchase")};
+    CHECK(initWithData(data, static_cast<int>(Mode::CDC), "tests.log", 0));
+    TransactionManager *tm = DataHolder::getInstance().getTransactionManager();
+    const auto price = [&](double eur) {
+        std::vector<double> prices;
+        for (const auto &c: tm->getCurrencies()) prices.push_back(c == "XYZQ" ? eur : 1.0);
+        tm->setPrices(prices);
+        tm->calculateWalletBalances();
+    };
+    CHECK(sheetSet("AL;a1;XYZQ;BELOW;5;0;-"));
+    CHECK(sheetSet("G;g1;Fund;150;-;ASSETS"));
+    price(200.0);
+    CHECK(DataHolder::getInstance().alertCheck().size() == 1);   // the goal
+    price(0.0);
+    CHECK(DataHolder::getInstance().alertCheck().empty());
+    price(200.0);
+    CHECK(DataHolder::getInstance().alertCheck().empty());
+    price(4.0);
+    CHECK(DataHolder::getInstance().alertCheck().size() == 1);   // the price alert, once it has one
+    price(200.0);
+    CHECK(DataHolder::getInstance().alertCheck().size() == 1);   // the goal swung: reached again
+    DataHolder::getInstance().resetForTests();
+}
+
 } // namespace
 
 void testSafety() {
+    testAlertsWithoutPrice();
     testDamagedSaveKeepsSheet();
     testCutParseKeepsRows();
     testTradeWithoutSides();

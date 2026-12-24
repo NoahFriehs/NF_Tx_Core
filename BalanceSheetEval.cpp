@@ -20,7 +20,7 @@ double BalanceSheet::assetsTotal() const {
 std::vector<std::string> BalanceSheet::alertCheck(
         double trackedAssetsEur,
         const std::function<bool(const std::string &, double &)> &currentPrice,
-        const std::tm &asOf, bool &stateChangedOut) {
+        const std::tm &asOf, bool &stateChangedOut, bool assetsComplete) {
     stateChangedOut = false;
     std::vector<std::string> fired;
     const std::string firedIso = SheetSerde::formatTimestamp(
@@ -79,7 +79,7 @@ std::vector<std::string> BalanceSheet::alertCheck(
         if (!cond) {
             // A goal can swing: dropping below the target re-arms the
             // latch automatically (no user edit needed).
-            if (it != goalLatches_.end()) {
+            if (it != goalLatches_.end() && assetsComplete) {
                 goalLatches_.erase(it);
                 stateChangedOut = true;
             }

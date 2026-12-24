@@ -184,16 +184,15 @@ public:
     void setPrices(const std::vector<double> &prices);
 
     //! The current EUR price of [symbol] through the SAME hierarchy the
-    //! valuation uses (fresh -> stale of any age -> static baseline; a
-    //! known held symbol always resolves, an unknown table symbol to 0.0).
-    //! Returns false when [symbol] is not one of the held currencies -
-    //! the consumer (the alert check) must never price a symbol the core
-    //! no longer holds (no invented "last price" state).
+    //! valuation uses (fresh -> stale of any age -> static baseline).
+    //! Returns false when [symbol] is not one of the held currencies or
+    //! nothing prices it (0 is "no price", never a price): the consumer
+    //! (the alert check) must not invent one.
     bool currentPrice(const std::string &symbol, double &outPrice) const {
         for (const auto &c: currencies) {
             if (c == symbol) {
                 outPrice = assetValue.getPrice(symbol);
-                return true;
+                return outPrice > 0.0;
             }
         }
         return false;

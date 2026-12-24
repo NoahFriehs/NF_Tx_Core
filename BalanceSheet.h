@@ -177,11 +177,13 @@ public:
     //! [stateChangedOut] = true when ANY latch changed (a fire OR a
     //! disarm - both are persistable sheet state). Latches of goals that
     //! no longer exist are pruned (defensive: a hand-edited store) and
-    //! count as a change.
+    //! count as a change. [assetsComplete] = false: a held position has no
+    //! price, so [trackedAssetsEur] is a lower bound - a goal it reaches
+    //! still fires, one it misses keeps its latch.
     std::vector<std::string> alertCheck(
             double trackedAssetsEur,
             const std::function<bool(const std::string &, double &)> &currentPrice,
-            const std::tm &asOf, bool &stateChangedOut);
+            const std::tm &asOf, bool &stateChangedOut, bool assetsComplete = true);
 
     //!
     //! The line-serde (the house string-line contract, core-owned):
