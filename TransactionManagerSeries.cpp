@@ -271,6 +271,27 @@ std::vector<std::string> TransactionManager::getDailyWalletSeries() const {
     return rows;
 }
 
+std::vector<std::string> TransactionManager::getSwappedIn() const {
+    std::vector<std::string> out;
+    for (const auto &[currency, wallet]: wallets) {
+        if (!wallet.hasLedger()) continue;
+        const auto &rows = wallet.transactionsView();
+        long double eur = 0.0L;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const bool swap = rows[i].getTransactionType() == crypto_wallet_swap_credited ||
+                              (rows[i].getTransactionType() == STRING && rows[i].getToAmount() > 0.0L &&
+                               !rows[i].getToCurrencyType().empty());
+            if (swap && wallet.deltaAt(i).spent > 0.0L) eur += wallet.deltaAt(i).spent;
+        }
+        if (eur > 0.0L) {
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), "%.8f", static_cast<double>(eur));
+            out.push_back("SI;" + std::to_string(wallet.getWalletId()) + ";" + buf);
+        }
+    }
+    return out;
+}
+
 std::vector<std::string> TransactionManager::getUncostedLegs() const {
     // The wallet keeps a deposit / withdrawal with its native zeroed (it is
     // not money spent); the parsed row still has the export's EUR value.

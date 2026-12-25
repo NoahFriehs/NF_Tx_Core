@@ -733,6 +733,17 @@ void testBlockPitSwapCarriesCost() {
     CHECK_NEAR(spent(*tm, "SOL"), 1000.0, 1e-6);
     CHECK_NEAR(static_cast<double>(tm->getTotalMoneySpent()), 6000.0, 1e-6);
 
+    // What the swaps brought in, whatever left the wallet later.
+    const auto swappedIn = [](TransactionManager &m, const char *coin) {
+        const std::string head = "SI;" + std::to_string(m.getWallets().at(coin).getWalletId()) + ";";
+        for (const auto &line: m.getSwappedIn())
+            if (line.rfind(head, 0) == 0) return std::stod(line.substr(head.size()));
+        return 0.0;
+    };
+    CHECK_NEAR(swappedIn(*tm, "BTC"), 0.0, 1e-6);
+    CHECK_NEAR(swappedIn(*tm, "ETH"), 3000.0, 1e-6);
+    CHECK_NEAR(swappedIn(*tm, "SOL"), 1000.0, 1e-6);
+
     // A save keeps the carried cost and the ledgers agree with it.
     const auto dir = (std::filesystem::temp_directory_path() / "nf_swap_cost").string();
     std::filesystem::remove_all(dir);
@@ -740,6 +751,7 @@ void testBlockPitSwapCarriesCost() {
     CHECK(tm->saveData(dir));
     TransactionManager loaded;
     loaded.loadData(dir);
+    CHECK_NEAR(swappedIn(loaded, "ETH"), 3000.0, 1e-6);
     for (const char *coin: {"BTC", "ETH", "SOL"}) {
         CHECK_NEAR(spent(loaded, coin), spent(*tm, coin), 1e-6);
         const Wallet &w = loaded.getWallets().at(coin);
@@ -757,6 +769,7 @@ void testBlockPitSwapCarriesCost() {
     auto mtm = buildTmFromBlockPitLines(merger);
     mtm->calculateWalletBalances();
     CHECK_NEAR(spent(*mtm, "VSN"), 50.0, 1e-9);
+    CHECK_NEAR(swappedIn(*mtm, "VSN"), 50.0, 1e-6);
     CHECK_NEAR(spent(*mtm, "BEST"), 0.0, 1e-9);
     CHECK_NEAR(static_cast<double>(mtm->getWallets().at("VSN").getBalance()), 490.0, 1e-9);
 

@@ -264,6 +264,10 @@ public:
     //! (the core has no historical prices).
     std::vector<std::string> getUncostedLegs() const;
 
+    //! The cost swaps and coin migrations carried into each wallet, one
+    //! "SI;<wallet id>;<eur>" line per wallet with any.
+    std::vector<std::string> getSwappedIn() const;
+
     //!
     //! Money spent (the same inner-wallet accounting as getDailySeries)
     //! bucketed into fixed [windowSeconds] slots from the epoch (UTC): one
