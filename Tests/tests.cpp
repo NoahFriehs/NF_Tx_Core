@@ -104,6 +104,7 @@ void testCutParse();
 void testImportRules();
 void testTaxRules();
 void testOnchainProfile();
+void testOnchainRowsOfTwoAddresses();
 void testBlockPitFixture();
 void testImportStateSemantics();
 void testRestoredStateSurvivesLoad();
@@ -235,6 +236,7 @@ int main() {
     testThirdTokenFeeSurvivesLoad();
     testCardWalletWordMatch();
     testOnchainProfile();
+    testOnchainRowsOfTwoAddresses();
     testBlockPitFixture();
     testImportStateSemantics();
     testRestoredStateSurvivesLoad();

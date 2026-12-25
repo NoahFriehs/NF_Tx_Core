@@ -30,6 +30,9 @@ public:
         std::string description;
         long double amount{};
         std::string currency;
+        //! the transaction id of a synced chain row: two own addresses paid
+        //! the same in one block are two rows
+        std::string reference;
 
         bool operator<(const AppendKey &o) const {
             if (time != o.time) return time < o.time;
@@ -37,7 +40,8 @@ public:
             // NaNs are normalized to 0 in appendKeyOf, so the strict
             // weak ordering is total.
             if (amount != o.amount) return amount < o.amount;
-            return currency < o.currency;
+            if (currency != o.currency) return currency < o.currency;
+            return reference < o.reference;
         }
     };
 

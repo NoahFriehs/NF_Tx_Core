@@ -573,7 +573,14 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     // true = an earlier file booked [fresh]; a mapped row of another account does not count.
     auto bookedBefore = [&](bool card, const BaseTransaction &fresh) {
         const AppendKey key = appendKeyOf(fresh, restoredBase_);
-        if ((card ? beforeCard : beforeCrypto).count(key) == 0) return false;
+        const auto &before = card ? beforeCard : beforeCrypto;
+        if (before.count(key) == 0) {
+            // A row restored from an export without hashes has no transaction id.
+            if (key.reference.empty()) return false;
+            AppendKey bare = key;
+            bare.reference.clear();
+            return before.count(bare) > 0;
+        }
         return (card ? cardIndex : cryptoIndex).count(key) == 0 || twinOf(card, fresh) != nullptr;
     };
     // true = the stored twin of [fresh] took its hash and text.

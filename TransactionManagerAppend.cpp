@@ -87,6 +87,7 @@ TransactionManager::AppendKey TransactionManager::appendKeyOf(const BaseTransact
         k.amount = std::strtold(buf, nullptr);
     }
     k.currency = tx.getCurrencyType();
+    k.reference = RowHash::chainReference(hash);
     return k;
 }
 

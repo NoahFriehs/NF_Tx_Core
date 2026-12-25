@@ -45,6 +45,13 @@ namespace RowHash {
         const size_t c = hash.find(':', b + 1);
         return hash.substr(b + 1, c == std::string::npos ? std::string::npos : c - b - 1);
     }
+
+    //! The transaction id of a synced chain row ("mp:onchain:<KIND>:<id>"); "" = another row.
+    inline std::string chainReference(const std::string &hash) {
+        if (hash.rfind("mp:onchain:", 0) != 0) return {};
+        const size_t c = hash.find(':', std::string("mp:onchain:").size());
+        return c == std::string::npos ? std::string{} : hash.substr(c + 1);
+    }
 }
 
 //! The source of a row without one, from the marks the rows already carry:

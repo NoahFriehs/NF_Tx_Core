@@ -470,6 +470,41 @@ void testOnchainProfile() {
     CHECK(!threw);   // a shifted line is left out
 }
 
+void testOnchainRowsOfTwoAddresses() {
+    SECTION("on-chain: two own addresses paid the same amount in one block are two rows; a row read again is one, also after a load");
+    const std::string head = "chain_time,direction,asset,quantity,txid,note";
+    const std::vector<std::string> first{head, "2024-03-07 09:00:00,in,ETH,0.5,0xaa,ethereum"};
+    const std::vector<std::string> second{head, "2024-03-07 09:00:00,in,ETH,0.5,0xbb,ethereum",
+                                          "2024-03-07 09:00:00,in,ETH,0.5,0xbb:internal:0,ethereum"};
+    const MappedCsv::Profile *p = MappedCsv::matchBuiltin(first);
+    CHECK(p != nullptr);
+    if (p == nullptr) return;
+    TransactionManager tm;
+    CHECK(tm.importMapped(first, *p) == 1);
+    CHECK(tm.importMapped(second, *p) == 2);
+    CHECK_NEAR(tm.getWallets().at("ETH").getBalance(), 1.5, 1e-12);
+    CHECK(tm.importMapped(first, *p) == 0);
+    CHECK(tm.importMapped(second, *p) == 0);
+    CHECK_NEAR(tm.getWallets().at("ETH").getBalance(), 1.5, 1e-12);
+
+    // Rows as an older save holds them: the id is in their hash already.
+    TransactionManager loaded;
+    auto rows = tm.getTransactions();
+    loaded.setTransactions(rows, Mode::CDC);
+    loaded.processTransactions();
+    CHECK(loaded.importMapped(first, *p) == 0);
+    CHECK(loaded.importMapped(second, *p) == 0);
+    CHECK_NEAR(loaded.getWallets().at("ETH").getBalance(), 1.5, 1e-12);
+
+    // A row without its hash (an old export restored) is still the same row.
+    TransactionManager bare;
+    std::vector<BaseTransaction> one{tm.getTransactions().front()};
+    one[0].setTransactionHash("");
+    bare.setTransactions(one, Mode::CDC);
+    bare.processTransactions();
+    CHECK(bare.importMapped(first, *p) == 0);
+}
+
 void testKrakenLedgerFixture() {
     SECTION("fixture: Kraken ledger CSV - rewards and coin moves booked, trades / internal / fiat not");
     auto lines = loadFixture("kraken_ledger.csv");
