@@ -22,6 +22,8 @@ void TransactionManager::setTransactions(std::vector<BaseTransaction> &transacti
     if (transactions_.empty()) throw std::invalid_argument("Transactions is empty");
 
     currentMode = mode;
+    // The booked rows are replaced: none of them takes part.
+    if (mode == Mode::BitpandaCsv) pairSetAsideCash(transactions_, false);
     switch (mode) {
         case CDC:
         case Kraken:
@@ -135,6 +137,8 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
                    " row(s) are duplicates of existing rows, nothing added");
         return 0;
     }
+
+    if (mode == Mode::BitpandaCsv) pairSetAsideCash(fresh, true);
 
     const size_t begin = bucket.size();
     bucket.insert(bucket.end(), fresh.begin(), fresh.end());
@@ -400,6 +404,65 @@ std::set<int> heldByBlockPit(BlockPitLegs &blockPit, const std::vector<const Bas
 }
 
 } // namespace
+
+void TransactionManager::pairSetAsideCash(std::vector<BaseTransaction> &fresh, bool withBooked) {
+    constexpr long long kReach = 366 * 86400LL;
+    struct Move {
+        BaseTransaction *row;
+        bool booked;
+        long long time;
+        long long cents;
+        bool used = false;
+    };
+    std::vector<Move> moves;
+    const auto collect = [&](std::vector<BaseTransaction> &rows, bool booked) {
+        for (auto &tx: rows) {
+            if (tx.getSource() != RowSourceTag::kBitpanda || tx.getTransactionType() != crypto_transfer ||
+                tx.isExcludedFromTotals() || !BaseTransaction::isFiatCurrency(tx.getCurrencyType()))
+                continue;
+            std::tm date = tx.getTransactionData().transactionDate;
+            moves.push_back({&tx, booked, static_cast<long long>(timegm(&date)), std::llround(tx.getAmount() * 100.0L)});
+        }
+    };
+    if (withBooked) collect(transactions, true);
+    collect(fresh, false);
+    std::stable_sort(moves.begin(), moves.end(), [](const Move &a, const Move &b) { return a.time < b.time; });
+    const auto settle = [&](Move &move) {
+        move.used = true;
+        move.row->setExcludedFromTotals(true);
+        if (!move.booked) return;
+        const auto wallet = wallets.find(move.row->getCurrencyType());
+        if (wallet == wallets.end()) return;
+        wallet->second.removeTransaction(*move.row);
+        wallet->second.addTransaction(*move.row);
+    };
+    for (size_t o = 0; o < moves.size(); ++o) {
+        Move &out = moves[o];
+        if (out.used || out.cents >= 0) continue;
+        const auto candidate = [&](const Move &in) {
+            return !in.used && in.cents > 0 && in.row->getCurrencyType() == out.row->getCurrencyType() &&
+                   in.time - out.time <= kReach;
+        };
+        std::vector<size_t> back;
+        for (size_t i = o + 1; i < moves.size() && back.empty(); ++i)
+            if (candidate(moves[i]) && moves[i].cents == -out.cents) back.push_back(i);
+        // An order filled in part or split: its parts return within a minute.
+        for (size_t i = o + 1; i < moves.size() && back.empty(); ++i) {
+            if (!candidate(moves[i])) continue;
+            std::vector<size_t> parts;
+            long long sum = 0;
+            for (size_t j = i; j < moves.size() && moves[j].time - moves[i].time <= 60; ++j) {
+                if (!candidate(moves[j])) continue;
+                parts.push_back(j);
+                sum += moves[j].cents;
+            }
+            if (sum == -out.cents) back = parts;
+        }
+        if (back.empty()) continue;
+        settle(out);
+        for (size_t i: back) settle(moves[i]);
+    }
+}
 
 size_t TransactionManager::dropBookedBlockPitOverlaps(int firstNewId) {
     BlockPitLegs blockPit;

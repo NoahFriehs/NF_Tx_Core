@@ -91,6 +91,10 @@ public:
 
     void registerAppendKeys(bool isCard, const std::vector<BaseTransaction> &txs);
 
+    //! Bitpanda cash set aside for an order that ended unfilled: the row out
+    //! and its return stop counting, in [fresh] and, [withBooked], among the booked rows.
+    void pairSetAsideCash(std::vector<BaseTransaction> &fresh, bool withBooked);
+
     //! BlockPit next to an exchange export: the exchange rows BlockPit
     //! already holds (see the definition). Returns the rows dropped.
     size_t dropBlockPitOverlaps(std::vector<BaseTransaction> &fresh, bool freshIsBlockPit);

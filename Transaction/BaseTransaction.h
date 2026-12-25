@@ -110,6 +110,8 @@ public:
     //! (kept in the lists; the row applies no balance/spend/bonus delta)
     [[nodiscard]] bool isExcludedFromTotals() const;
 
+    void setExcludedFromTotals(bool excluded) { excludedFromTotals = excluded; }
+
     //! Return the transaction data
     TransactionData getTransactionData() const;
 

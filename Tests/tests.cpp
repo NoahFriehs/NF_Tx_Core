@@ -86,6 +86,7 @@ void testBitpandaNextToBlockPit();
 void testBitpandaSharesAndMetalsLeftOutOfTax();
 void testBitpandaTwoForOneSplit();
 void testBitpandaRenamedCoin();
+void testBitpandaCashSetAside();
 void testDomesticCryptoOnTheE1kv();
 void testBlockPitNextToOwnWalletAndBroker();
 void testKrakenOlderFileAfterNewer();
@@ -224,6 +225,7 @@ int main() {
     testBitpandaSharesAndMetalsLeftOutOfTax();
     testBitpandaTwoForOneSplit();
     testBitpandaRenamedCoin();
+    testBitpandaCashSetAside();
     testDomesticCryptoOnTheE1kv();
     testBlockPitNextToOwnWalletAndBroker();
     testKrakenOlderFileAfterNewer();

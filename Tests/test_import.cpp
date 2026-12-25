@@ -1775,6 +1775,49 @@ void testBitpandaTwoForOneSplit() {
     CHECK(marked.size() == 1 && marked[0].rfind("SU;", 0) == 0 && marked[0].find(";ACME;2024-02-01") != std::string::npos);
 }
 
+void testBitpandaCashSetAside() {
+    const std::string head = "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,Asset class";
+    const auto cash = [](const char *id, const char *time, const char *type, bool in, const char *eur) {
+        return std::string(id) + "," + time + "Z," + type + (in ? ",incoming," : ",outgoing,") + eur + ",EUR,-,EUR,Fiat";
+    };
+    const std::vector<std::string> open{head, cash("c1", "2025-06-01T10:00:00", "deposit", true, "200.00"),
+                                        cash("c2", "2025-06-09T10:00:00", "transfer", false, "25.06"),
+                                        cash("c3", "2025-06-14T10:00:00", "transfer", false, "60.15")};
+    auto all = open;
+    // Back in two parts, seconds apart; a bonus and a later move back are no pair of anything.
+    all.push_back(cash("c4", "2025-06-13T02:01:00", "transfer", true, "17.54"));
+    all.push_back(cash("c5", "2025-06-13T02:01:07", "transfer", true, "7.52"));
+    all.push_back(cash("c6", "2025-06-13T17:57:00", "transfer", true, "5.00"));
+    all.push_back(cash("c7", "2025-07-19T20:58:00", "transfer", true, "60.15"));
+    all.push_back(cash("c8", "2025-08-01T10:00:00", "transfer", false, "100.00"));
+    const auto counted = [](TransactionManager &tm) {
+        std::set<std::string> ids;
+        for (const auto &tx: tm.getTransactions())
+            if (!tx.isExcludedFromTotals()) ids.insert(tx.getTransactionHash());
+        return ids;
+    };
+    const std::set<std::string> kept{"bpa:c1", "bpa:c6", "bpa:c8"};
+
+    SECTION("bitpanda: cash set aside that came back never left, also in parts; the rest moves as before");
+    auto tm = buildTmFromBitpanda(all);
+    CHECK_NEAR(heldOf(*tm, "EUR"), 105.0, 1e-9);
+    CHECK(counted(*tm) == kept);
+    checkLedgersSurviveLoad(*tm, "bitpanda_set_aside");
+
+    SECTION("bitpanda: the return may come with a later file; the file again changes nothing");
+    auto later = buildTmFromBitpanda(open);
+    CHECK_NEAR(heldOf(*later, "EUR"), 114.79, 1e-9);
+    for (int round = 0; round < 2; ++round) {
+        TransactionParser parser(all);
+        parser.parseFromCsv(Mode::BitpandaCsv);
+        later->appendTransactions(parser.getTransactions(), Mode::BitpandaCsv);
+        CHECK(later->getTransactions().size() == 8);
+        CHECK_NEAR(heldOf(*later, "EUR"), 105.0, 1e-9);
+        CHECK(counted(*later) == kept);
+    }
+    checkLedgersSurviveLoad(*later, "bitpanda_set_aside_later");
+}
+
 void testBitpandaRenamedCoin() {
     const std::string head = "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,Asset class";
     const std::vector<std::string> own{
