@@ -16,6 +16,9 @@ namespace Bitpanda {
 //! its leading T / F, the form other exports of the account carry.
 inline constexpr const char *kHashPrefix = "bpa:";
 
+//! In the notes of shares booked as a gift that may be a 2:1 split.
+inline constexpr const char *kUnclearSplit = "Split unclear";
+
 //! True when one of the first lines is the export's header row.
 bool looksLikeExport(const std::vector<std::string> &lines);
 
@@ -34,7 +37,8 @@ struct Result {
 //!    bonus); an outgoing one a fee paid in a coin or a coin taken back.
 //!  - an outgoing and an incoming one of different coins in one second: a
 //!    coin migration.
-//!  - shares arriving as a whole multiple of those held: a split.
+//!  - shares arriving as a whole multiple of those held: a split. As many as
+//!    held is a 2:1 split only when the price halved around that day.
 Result parse(const std::vector<std::string> &lines);
 
 //! True for a row of a Bitpanda account: its own export, or BlockPit's copy.

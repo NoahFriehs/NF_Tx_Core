@@ -195,6 +195,7 @@ public:
     //!                             merged text and its group's name as MERCHANTS
     //!                             shows it (both ';;'-escaped)
     //!   "SPEND;YYYY-MM"        -> Spending::byCategory lines
+    //!   "SPLITCHECK"           -> TransactionManager::getUnclearSplits lines
     //!   "SWAPIN"               -> TransactionManager::getSwappedIn lines (the base of a sold-out coin's percent)
     //!   "SPENDDAYS"            -> Spending::daily lines (the chart's spending line)
     //!   "MERCHANTS;YYYY-MM|ALL"-> Spending::merchants lines

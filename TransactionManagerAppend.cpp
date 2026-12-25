@@ -255,6 +255,7 @@ public:
                 if (legs[i].used || !sameAmount(leg.amount, legs[i].leg.amount)) continue;
                 legs[i].used = true;
                 if (legs[i].leg.coin != leg.coin) renamed[leg.coin] = legs[i].leg.coin;
+                else sameName.insert(leg.coin);
                 break;
             }
         }
@@ -311,6 +312,21 @@ public:
         }
     }
 
+    //! [tx] with its coins under BlockPit's names; false = none differs. A
+    //! ticker BlockPit keeps for some rows is no rename.
+    bool rename(BaseTransaction &tx) const {
+        if (exchangeId(tx).empty()) return false;
+        const auto nameOf = [&](const std::string &coin) {
+            const auto it = renamed.find(coin);
+            return it == renamed.end() || sameName.count(coin) > 0 ? coin : it->second;
+        };
+        const std::string coin = nameOf(tx.getCurrencyType()), to = nameOf(tx.getToCurrencyType());
+        if (coin == tx.getCurrencyType() && to == tx.getToCurrencyType()) return false;
+        tx.setCurrencyType(coin);
+        tx.setToCurrencyType(to);
+        return true;
+    }
+
     //! BlockPit's collective staking rows: one row over the exchange's many
     //! small payouts. The payouts up to its time that nothing matched go
     //! when their sum is exactly its amount.
@@ -350,6 +366,7 @@ private:
     std::vector<Held> legs;
     std::map<std::string, std::vector<size_t>> byId;
     std::map<std::string, std::string> renamed;   // the exchange's ticker -> BlockPit's
+    std::set<std::string> sameName;   // tickers an id match found unchanged
 };
 
 // The ids of [rows] BlockPit holds too.
@@ -419,9 +436,28 @@ size_t TransactionManager::dropBlockPitOverlaps(std::vector<BaseTransaction> &fr
     size_t dropped = 0;
     if (freshIsBlockPit) {
         if (!ids.empty()) dropped = removeTransactionsWhere(matched, "already in the BlockPit export");
+        // The rows only the exchange has join BlockPit's name of their coin.
+        std::vector<BaseTransaction> moved;
+        std::set<int> movedIds;
+        for (const auto &tx: transactions) {
+            BaseTransaction copy = tx;
+            if (isBlockPitRow(tx) || !blockPit.rename(copy)) continue;
+            movedIds.insert(tx.getTransactionId());
+            moved.push_back(std::move(copy));
+        }
+        if (!moved.empty()) {
+            removeTransactionsWhere([&](const BaseTransaction &tx) { return movedIds.count(tx.getTransactionId()) > 0; },
+                                    "booked again under the BlockPit export's name");
+            fresh.insert(fresh.end(), moved.begin(), moved.end());
+        }
     } else {
         const auto before = fresh.size();
         fresh.erase(std::remove_if(fresh.begin(), fresh.end(), matched), fresh.end());
+        for (auto it = fresh.begin(); it != fresh.end();) {
+            // Booked under the new name by an earlier import of the file.
+            if (blockPit.rename(*it) && hasAppendKey(false, *it)) it = fresh.erase(it);
+            else ++it;
+        }
         dropped = before - fresh.size();
     }
     if (dropped > 0) {

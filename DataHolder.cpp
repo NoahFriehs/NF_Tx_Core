@@ -449,6 +449,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         lines.push_back("CARDROWS;" + std::to_string(cardRows));
         return lines;
     }
+    if (head == "SPLITCHECK") return transactionManager->getUnclearSplits();
     if (head == "SWAPIN") return transactionManager->getSwappedIn();
     if (head == "BANKSERIES") return Bank::series(transactionManager->getCardTransactions(), bankAnchorsLocked());
     // "FLOWS[;<iban|iban>]": the cash flows (the IBANs join the own accounts);

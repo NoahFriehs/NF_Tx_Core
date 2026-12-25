@@ -55,6 +55,10 @@ void BaseTransaction::setCurrencyType(const std::string &currencyType_) {
     currencyType = currencyType_;
 }
 
+void BaseTransaction::setToCurrencyType(const std::string &toCurrencyType_) {
+    toCurrencyType = toCurrencyType_;
+}
+
 void BaseTransaction::setToAmount(long double toAmount_) {
     toAmount = toAmount_;
 }

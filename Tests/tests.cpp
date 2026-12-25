@@ -84,6 +84,8 @@ void testSwapCostInDateOrder();
 void testBitpandaExport();
 void testBitpandaNextToBlockPit();
 void testBitpandaSharesAndMetalsLeftOutOfTax();
+void testBitpandaTwoForOneSplit();
+void testBitpandaRenamedCoin();
 void testDomesticCryptoOnTheE1kv();
 void testBlockPitNextToOwnWalletAndBroker();
 void testKrakenOlderFileAfterNewer();
@@ -220,6 +222,8 @@ int main() {
     testBitpandaExport();
     testBitpandaNextToBlockPit();
     testBitpandaSharesAndMetalsLeftOutOfTax();
+    testBitpandaTwoForOneSplit();
+    testBitpandaRenamedCoin();
     testDomesticCryptoOnTheE1kv();
     testBlockPitNextToOwnWalletAndBroker();
     testKrakenOlderFileAfterNewer();

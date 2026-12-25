@@ -268,6 +268,10 @@ public:
     //! "SI;<wallet id>;<eur>" line per wallet with any.
     std::vector<std::string> getSwappedIn() const;
 
+    //! Shares booked as a gift that may be a 2:1 split (no price near them
+    //! told which): one "SU;<row id>;<asset>;<day>" line per row.
+    std::vector<std::string> getUnclearSplits() const;
+
     //!
     //! Money spent (the same inner-wallet accounting as getDailySeries)
     //! bucketed into fixed [windowSeconds] slots from the epoch (UTC): one

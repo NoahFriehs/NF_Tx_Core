@@ -1725,6 +1725,108 @@ void testBitpandaExport() {
     CHECK(badParser.getTransactions().size() == 1);
 }
 
+void testBitpandaTwoForOneSplit() {
+    const std::string head = "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,"
+                             "Asset market price,Asset market price currency,Asset class";
+    const auto row = [](const char *id, const char *day, const char *type, const char *qty, const char *price) {
+        return std::string(id) + "," + day + "T10:00:00Z," + type + (std::string(type) == "transfer" ? ",incoming" : ",outgoing") +
+               ",10.00,EUR," + qty + ",ACME," + price + ",EUR,Stock (derivative)";
+    };
+    const auto kindOf = [](TransactionManager &tm, const std::string &id) {
+        for (const auto &tx: tm.getTransactions())
+            if (tx.getTransactionHash() == "bpa:" + id) return tx.getTransactionType();
+        return NONE;
+    };
+    const auto unclear = [](TransactionManager &tm) {
+        return std::count_if(tm.getTransactions().begin(), tm.getTransactions().end(), [](const BaseTransaction &tx) {
+            return tx.getNotes().find("Split unclear") != std::string::npos;
+        });
+    };
+    const std::string buy = row("a1", "2024-01-10", "buy", "2", "100");
+
+    SECTION("bitpanda 2:1 split: as many shares as held, the price half of the one before");
+    auto now = buildTmFromBitpanda({head, buy, row("a2", "2024-02-01", "transfer", "2", "51")});
+    CHECK(kindOf(*now, "a2") == stock_split);
+    CHECK_NEAR(static_cast<double>(now->getWallets().at("ACME").getBonusBalance()), 0.0, 1e-12);
+
+    SECTION("bitpanda 2:1 split: its own row may still carry the old price, the next one has the new");
+    auto later = buildTmFromBitpanda({head, buy, row("a2", "2024-02-01", "transfer", "2", "102"),
+                                      row("a3", "2024-02-20", "buy", "1", "50")});
+    CHECK(kindOf(*later, "a2") == stock_split);
+    CHECK_NEAR(static_cast<double>(later->getWallets().at("ACME").getBalance()), 5.0, 1e-12);
+    CHECK(unclear(*later) == 0);
+
+    SECTION("bitpanda: a gift of the same size at the same price is a gift");
+    auto gift = buildTmFromBitpanda({head, buy, row("a2", "2024-02-01", "transfer", "2", "102"),
+                                     row("a3", "2024-02-20", "buy", "1", "99")});
+    CHECK(kindOf(*gift, "a2") == crypto_airdrop_credited);
+    CHECK(unclear(*gift) == 0);
+
+    SECTION("bitpanda: no price close enough on one side - booked as a gift and marked");
+    auto old = buildTmFromBitpanda({head, buy, row("a2", "2024-09-01", "transfer", "2", "51")});
+    CHECK(kindOf(*old, "a2") == crypto_airdrop_credited);
+    CHECK(unclear(*old) == 1);
+    auto last = buildTmFromBitpanda({head, buy, row("a2", "2024-02-01", "transfer", "2", "102")});
+    CHECK(kindOf(*last, "a2") == crypto_airdrop_credited);
+    CHECK(unclear(*last) == 1);
+    auto none = buildTmFromBitpanda({head, buy, row("a2", "2024-02-01", "transfer", "2", "-")});
+    CHECK(unclear(*none) == 1);
+    const auto marked = none->getUnclearSplits();
+    CHECK(marked.size() == 1 && marked[0].rfind("SU;", 0) == 0 && marked[0].find(";ACME;2024-02-01") != std::string::npos);
+}
+
+void testBitpandaRenamedCoin() {
+    const std::string head = "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,Asset class";
+    const std::vector<std::string> own{
+            head,
+            "g1,2024-01-01T10:00:00Z,buy,outgoing,100.00,EUR,10,GENSYN,Cryptocurrency",
+            "g2,2024-02-01T10:00:00Z,buy,outgoing,50.00,EUR,5,GENSYN,Cryptocurrency",
+            "g3,2024-02-02T10:00:00Z,buy,outgoing,7.00,EUR,1,BTC,Cryptocurrency",
+            "g4,2024-02-03T10:00:00Z,buy,outgoing,9.00,EUR,2,BTC,Cryptocurrency"};
+    const char *depot = "Bitpanda Depot - Main";
+    const std::vector<std::string> copy{
+            blockPitHeader(),
+            bpLine("01.01.2024 10:00:00", depot, "Trade", "EUR", "100", "AI", "10", "", "", "", "g1"),
+            bpLine("02.02.2024 10:00:00", depot, "Trade", "EUR", "7", "BTC", "1", "", "", "", "g3")};
+
+    SECTION("bitpanda next to blockpit: new rows of a coin BlockPit renamed go to its wallet, in either order");
+    for (const bool blockPitFirst: {true, false}) {
+        TransactionParser a(own), b(copy), again(own);
+        a.parseFromCsv(Mode::BitpandaCsv);
+        b.parseFromCsv(Mode::BlockPit);
+        again.parseFromCsv(Mode::BitpandaCsv);
+        TransactionManager tm;
+        tm.setTransactions((blockPitFirst ? b : a).getTransactions(), blockPitFirst ? Mode::BlockPit : Mode::BitpandaCsv);
+        tm.processTransactions();
+        tm.appendTransactions((blockPitFirst ? a : b).getTransactions(), blockPitFirst ? Mode::BitpandaCsv : Mode::BlockPit);
+        CHECK(tm.getTransactions().size() == 4);
+        CHECK_NEAR(heldOf(tm, "AI"), 15.0, 1e-12);
+        CHECK(tm.getWallets().count("GENSYN") == 0);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("AI").getMoneySpent()), 150.0, 1e-9);
+        CHECK_NEAR(heldOf(tm, "BTC"), 3.0, 1e-12);
+        CHECK_NEAR(heldOf(tm, "EUR"), -166.0, 1e-9);
+        // The file again, under the exchange's name, adds nothing.
+        CHECK(tm.appendTransactions(again.getTransactions(), Mode::BitpandaCsv) == 0);
+        CHECK_NEAR(heldOf(tm, "AI"), 15.0, 1e-12);
+        checkLedgersSurviveLoad(tm, "bitpanda_renamed");
+    }
+
+    SECTION("bitpanda next to blockpit: a ticker BlockPit also keeps for some rows is no rename");
+    auto mixed = copy;
+    mixed.push_back(bpLine("01.02.2024 10:00:00", depot, "Trade", "EUR", "50", "GENSYN", "5", "", "", "", "g2"));
+    auto more = own;
+    more.push_back("g5,2024-03-01T10:00:00Z,buy,outgoing,30.00,EUR,3,GENSYN,Cryptocurrency");
+    TransactionParser a(more), b(mixed);
+    a.parseFromCsv(Mode::BitpandaCsv);
+    b.parseFromCsv(Mode::BlockPit);
+    TransactionManager tm;
+    tm.setTransactions(b.getTransactions(), Mode::BlockPit);
+    tm.processTransactions();
+    tm.appendTransactions(a.getTransactions(), Mode::BitpandaCsv);
+    CHECK_NEAR(heldOf(tm, "GENSYN"), 8.0, 1e-12);
+    CHECK_NEAR(heldOf(tm, "AI"), 10.0, 1e-12);
+}
+
 void testBitpandaSharesAndMetalsLeftOutOfTax() {
     auto has = [](const std::vector<std::string> &lines, const std::string &line) {
         return std::find(lines.begin(), lines.end(), line) != lines.end();
@@ -2052,7 +2154,9 @@ void testBitpandaNextToBlockPit() {
         CHECK_NEAR(heldOf(tm, "EUR"), 140.0, 1e-9);
         CHECK_NEAR(heldOf(tm, "ETH"), 0.1003, 1e-12);
         CHECK_NEAR(heldOf(tm, "XAU"), 0.5, 1e-12);
-        CHECK_NEAR(heldOf(tm, "BESTX"), 10.0, 1e-12);
+        // It came in and migrated away: both under BlockPit's name.
+        CHECK_NEAR(heldOf(tm, "BESTX"), 0.0, 1e-12);
+        CHECK(tm.getWallets().count("BEST") == 0);
     }
 
     SECTION("bitpanda next to blockpit: rows entered there by hand and coins it renamed");

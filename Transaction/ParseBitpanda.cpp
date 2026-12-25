@@ -23,7 +23,7 @@ constexpr long long kSplitDays = 30;   // a split may arrive in several rows
 
 struct Columns {
     int id = -1, time = -1, type = -1, direction = -1, fiatAmount = -1, fiat = -1, quantity = -1, asset = -1,
-        assetClass = -1, fee = -1, feeAsset = -1, tax = -1;
+        assetClass = -1, fee = -1, feeAsset = -1, tax = -1, price = -1, priceCur = -1;
 };
 
 enum class Role { Plain, Internal, Migration, Split, Fee, Swap, SwapSale };
@@ -33,6 +33,9 @@ struct Row {
     bool incoming = false;
     long long time = 0;   // UTC seconds
     long double cash = 0.0L, quantity = 0.0L, fee = 0.0L;
+    long double price = 0.0L;   // of one unit in [priceCur]; 0 = none named
+    std::string priceCur;
+    bool unclearSplit = false;
     double tax = 0.0;   // the KESt withheld; negative = paid back
     Role role = Role::Plain;
     // A swap (the purchase row): the coin that went, under the sale's id.
@@ -66,7 +69,8 @@ bool readHeader(const std::string &line, Columns &out) {
         return it == f.end() ? -1 : static_cast<int>(it - f.begin());
     };
     out = {at("Transaction ID"), at("Timestamp"), at("Transaction Type"), at("In/Out"), at("Amount Fiat"), at("Fiat"),
-           at("Amount Asset"), at("Asset"), at("Asset class"), at("Fee"), at("Fee asset"), at("Tax Fiat")};
+           at("Amount Asset"), at("Asset"), at("Asset class"), at("Fee"), at("Fee asset"), at("Tax Fiat"),
+           at("Asset market price"), at("Asset market price currency")};
     return std::min({out.id, out.time, out.type, out.direction, out.fiatAmount, out.fiat, out.quantity, out.asset,
                      out.assetClass}) >= 0;
 }
@@ -135,6 +139,10 @@ Row readRow(const std::string &line, const Columns &c) {
     r.assetClass = col(c.assetClass);
     r.fee = amountOf(col(c.fee));
     r.feeAsset = col(c.feeAsset);
+    // Only a hint for splits: an unreadable one is none.
+    double price = 0.0;
+    if (SheetSerde::parseDecimal(col(c.price), price) && price > 0.0) r.price = price;
+    r.priceCur = col(c.priceCur);
     if (!SheetSerde::parseDecimal(col(c.tax), r.tax)) r.tax = 0.0;   // "-" and an empty cell are none
     const bool stakeMove = r.type.rfind("transfer(", 0) == 0;
     if (!r.isTrade() && !r.isTransfer() && !stakeMove && r.type != "deposit" && r.type != "withdrawal" &&
@@ -147,6 +155,33 @@ Row readRow(const std::string &line, const Columns &c) {
 
 bool near(long double a, long double b) {
     return std::fabs(a - b) <= std::max(1e-8L, std::fabs(b) * 1e-6L);
+}
+
+enum class Halved { Yes, No, Unknown };
+
+//! Whether the price of row [at]'s asset halved around it. The row itself may
+//! still carry the old price (Bitpanda's own splits did), so the last price
+//! before it is compared with its own and with the next one.
+Halved priceHalved(const std::vector<Row> &rows, size_t at) {
+    constexpr long long kReach = 90 * 86400LL;
+    const Row &r = rows[at];
+    const auto usable = [&](const Row &o) { return o.asset == r.asset && o.price > 0.0L && o.priceCur == r.priceCur; };
+    const auto isHalf = [](long double now, long double then) { return now >= 0.4L * then && now <= 0.6L * then; };
+    long double before = 0.0L, after = 0.0L;
+    for (size_t j = at; j-- > 0 && r.time - rows[j].time <= kReach;)
+        if (usable(rows[j])) {
+            before = rows[j].price;
+            break;
+        }
+    for (size_t j = at + 1; j < rows.size() && rows[j].time - r.time <= kReach; ++j)
+        if (usable(rows[j])) {
+            after = rows[j].price;
+            break;
+        }
+    if (before > 0.0L && r.price > 0.0L && isHalf(r.price, before)) return Halved::Yes;
+    const long double old = before > 0.0L ? before : r.price;
+    if (old > 0.0L && after > 0.0L) return isHalf(after, old) ? Halved::Yes : Halved::No;
+    return Halved::Unknown;
 }
 
 //! Pairs the rows that only make sense together ([rows] in time order).
@@ -209,16 +244,19 @@ void assignRoles(std::vector<Row> &rows) {
         long long splitTime = 0;
     };
     std::map<std::string, Holding> shares;
-    for (Row &r: rows) {
+    for (size_t i = 0; i < rows.size(); ++i) {
+        Row &r = rows[i];
         if (r.role == Role::Internal || r.assetClass.find("(derivative)") == std::string::npos) continue;
         Holding &h = shares[r.asset];
         if (r.role == Role::Plain && r.isTransfer() && r.incoming) {
             const bool running = h.base > 0.0L && r.time - h.splitTime <= kSplitDays * 86400LL;
             const long double base = running ? h.base : h.held;
             const long double ratio = base > 0.0L ? std::round(r.quantity / base) : 0.0L;
-            // The first row needs two or more: a second gift of the same
-            // size looks like a 2:1 split.
-            if (ratio >= (running ? 1.0L : 2.0L) && near(r.quantity, ratio * base)) {
+            const bool whole = ratio >= 1.0L && near(r.quantity, ratio * base);
+            // A second gift of the same size looks like a 2:1 split: the price tells.
+            const Halved halved = whole && ratio < 2.0L && !running ? priceHalved(rows, i) : Halved::Yes;
+            r.unclearSplit = halved == Halved::Unknown;
+            if (whole && halved == Halved::Yes) {
                 r.role = Role::Split;
                 if (!running) {
                     h.base = base;
@@ -285,6 +323,7 @@ BaseTransaction book(const Row &r) {
     }
     if (r.tax != 0.0 && !r.isCash()) s.notes = withNotesWithheld(s.notes.empty() ? "EUR" : s.notes, r.tax);
     if (r.isNoCoin()) s.notes += (s.notes.empty() ? "" : " | ") + (kClassTag + r.assetClass);
+    if (r.unclearSplit) s.notes += (s.notes.empty() ? "" : " | ") + std::string(kUnclearSplit);
     BaseTransaction tx;
     tx.fromTransactionStruct(s);
     return tx;

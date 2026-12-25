@@ -10,6 +10,8 @@
 #include <sstream>
 #include <ctime>
 #include "TransactionManager.h"
+#include "Transaction/Bitpanda.h"
+#include "RowSource.h"
 #include "FileLog.h"
 #include "Util/Util.h"
 #include <map>
@@ -269,6 +271,15 @@ std::vector<std::string> TransactionManager::getDailyWalletSeries() const {
         }
     }
     return rows;
+}
+
+std::vector<std::string> TransactionManager::getUnclearSplits() const {
+    std::vector<std::string> out;
+    for (const auto &tx: transactions)
+        if (tx.getSource() == RowSourceTag::kBitpanda && tx.getNotes().find(Bitpanda::kUnclearSplit) != std::string::npos)
+            out.push_back("SU;" + std::to_string(tx.getTransactionId()) + ";" + tx.getCurrencyType() + ";" +
+                          dayKey(tx.getTransactionData().transactionDate));
+    return out;
 }
 
 std::vector<std::string> TransactionManager::getSwappedIn() const {
