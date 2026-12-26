@@ -267,7 +267,7 @@ void TransactionManager::addCDCTransactionsToWallets(size_t begin, size_t count)
                 // with no EUR rate yet keeps its quote's code in the notes:
                 // its proceeds stay in that currency's cash wallet.
                 wallet->book(tx, sellDelta(tx));
-                const std::string quote = tx.getNotes();
+                const std::string quote = leadingNotesCurrency(tx.getNotes());
                 auto &cash = getOrCreateWallet(
                         wallets, BaseTransaction::isFiatCurrency(quote) ? quote : std::string("EUR"));
                 tx.setWalletId(cash.getWalletId());
@@ -348,7 +348,7 @@ void TransactionManager::redrawKrakenCash() {
         if (isKrakenBuy(tx)) {
             drawExchangeCash(tx);
         } else if (isKrakenSale(tx)) {
-            const std::string quote = tx.getNotes();
+            const std::string quote = leadingNotesCurrency(tx.getNotes());
             krakenCash[BaseTransaction::isFiatCurrency(quote) ? quote : std::string("EUR")] += std::fabs(tx.getNativeAmount());
         }
     }
@@ -361,7 +361,7 @@ void TransactionManager::drawExchangeCash(const BaseTransaction &tx) {
     // coin keeps its full cost. The quote is EUR, or the code of a cost
     // not converted yet. The cash wallet is shared with other exchanges'
     // proceeds: only what Kraken's own sales left pays.
-    const std::string &quote = tx.getNotes();
+    const std::string quote = leadingNotesCurrency(tx.getNotes());
     auto &cash = getOrCreateWallet(wallets, BaseTransaction::isFiatCurrency(quote) ? quote : std::string("EUR"));
     long double &left = krakenCash[cash.getCurrencyType()];
     const long double draw = std::min({std::max(cash.getBalance(), 0.0L), left, std::fabs(tx.getNativeAmount())});

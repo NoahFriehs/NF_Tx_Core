@@ -67,13 +67,24 @@ std::string walletOf(const TransactionData &d) {
     return d.source;
 }
 
-//! Lending interest (CDC Earn, a BlockPit "Interest" row) is current income;
-//! staking (Kraken's rewards, a BlockPit "Staking" row) and a manual reward
-//! are not. The old regime (before 1.3.2022) knew no such income.
+//! Coins whose chain pays nobody for holding them: a platform's "staking"
+//! reward on one is the price for lending it out.
+bool cannotBeStaked(const std::string &coin) {
+    static const std::set<std::string> coins = {
+            "BTC", "WBTC", "LTC", "DOGE", "BCH", "XRP", "XLM", "XMR", "ZEC", "ETC", "USDT", "USDC", "USDG", "USDS", "DAI",
+            "PYUSD", "TUSD", "BUSD", "FDUSD", "RLUSD", "EURT", "EURC", "EURQ", "EURR", "EURCV", "PAXG", "XAUT"};
+    return coins.count(coin) > 0;
+}
+
+//! Lending interest (CDC Earn, a BlockPit "Interest" row, a Kraken opt-in
+//! reward) is current income; staking and a manual reward are not. The name
+//! does not decide (§ 27b Abs 2 EStG): only a service to the chain is
+//! staking. The old regime (before 1.3.2022) knew no such income.
 bool isLendingIncome(const TransactionData &d, long day) {
-    if (day < kOldRegimeEndDay) return false;
-    if (d.source == RowSourceTag::kKraken || RowHash::isManual(d.transactionHash)) return false;
-    return d.transactionTypeString != "Staking";
+    if (day < kOldRegimeEndDay || RowHash::isManual(d.transactionHash)) return false;
+    if (d.source == RowSourceTag::kKraken)
+        return d.transactionTypeString == kKrakenLendingType || cannotBeStaked(d.currencyType);
+    return d.transactionTypeString != "Staking" || cannotBeStaked(d.currencyType);
 }
 
 //! Whether the row's time is UTC. The other sources name the user's or the
@@ -139,6 +150,11 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
         else if (before > 0) sold = toAmount * native / before;
     }
     const std::string cur = to == "EUR" ? "EUR" : nativeCur;
+    // What a coin sale brought before its fee: at the 27.5 % rate no cost may
+    // be deducted from it (§ 20 Abs 2 EStG). The tag is in the to-side's
+    // currency, so it scales whatever currency the value is in.
+    const double coinFee = IdUtil::isIsin(coin) ? 0.0 : notesFee(d.notes);
+    const double beforeFee = coinFee > 0 && toAmount > 0 ? (toAmount + coinFee) / toAmount : 1.0;
     if (IdUtil::isIsin(coin)) {
         // A security: bought (a positive purchase), sold (a negative manual
         // purchase or the broker's sale with its EUR proceeds). The order
@@ -162,6 +178,12 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                 return {x};
             }
             case stock_split:
+                if (amount > 0) {
+                    Event x = make(Kind::SecBuy, coin, amount, 0, "EUR");
+                    x.split = true;
+                    return {x};
+                }
+                return amount < 0 ? skip(d.transactionTypeString) : std::vector<Event>{};
             case crypto_earn_interest_paid:
             case admin_wallet_credited:
             case crypto_airdrop_credited:
@@ -183,7 +205,6 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
         std::smatch m;
         if (std::regex_search(d.description, m, isinIn)) {
             e.named = m.str();
-            e.fund = IdUtil::isFundIsin(e.named);
         }
     }
     // A mapped file's cash income and tax rows (gross, the tax its own row).
@@ -231,7 +252,7 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
             if (!to.empty() && isFiat(to) && toAmount > 0) {
                 // BlockPit trade against fiat: signed amount, fiat to-side.
                 if (amount >= 0) return {make(Kind::Buy, coin, amount, toAmount, to)};
-                return {make(Kind::Sell, coin, -amount, toAmount, to)};
+                return {make(Kind::Sell, coin, -amount, toAmount * beforeFee, to)};
             }
             // A negative purchase is a sale (a manual Sell): its native is the proceeds.
             if (amount < 0) return {make(Kind::Sell, coin, -amount, native, nativeCur)};
@@ -246,9 +267,9 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
             if (isMapped && sold - native > 0.005) {
                 Event tax = make(Kind::TaxPaid, coin, 0, sold - native, cur);
                 tax.cryptoTax = true;
-                return {make(Kind::Sell, coin, std::fabs(amount), sold, cur), tax};
+                return {make(Kind::Sell, coin, std::fabs(amount), sold * beforeFee, cur), tax};
             }
-            return {make(Kind::Sell, coin, std::fabs(amount), sold, cur)};
+            return {make(Kind::Sell, coin, std::fabs(amount), sold * beforeFee, cur)};
         case crypto_withdrawal:
             if (isFiat(coin)) return {};
             return {make(Kind::TransferOut, coin, std::fabs(amount), 0, "")};
@@ -279,6 +300,10 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
             if (amount < 0) return {make(Kind::TransferOut, coin, -amount, 0, "")};
             return {make(Kind::Reward, coin, amount, 0, "")};
         case supercharger_reward_to_app_credited:
+            // Paid for leaving CRO with the platform, no service to a chain.
+            if (!isFiat(coin) && amount > 0 && e.day >= kOldRegimeEndDay && !RowHash::isManual(d.transactionHash))
+                return {make(Kind::Income, coin, amount, native, native > 0 ? nativeCur : "")};
+            [[fallthrough]];
         case referral_card_cashback:
         case reimbursement:
         case admin_wallet_credited:
@@ -487,7 +512,8 @@ const Received *markOf(const std::vector<Received> &received, const Event &e) {
     return best;
 }
 
-std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows, const std::vector<Received> &received) {
+std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows, const std::vector<Received> &received,
+                             const AssetKinds &kinds) {
     std::vector<Event> events;
     const std::set<std::string> nonCoins = Bitpanda::nonCoins(rows);
     for (const auto &tx: rows) {
@@ -509,7 +535,11 @@ std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows, const std
             }
             own = withoutNonCoins(std::move(own), nonCoins);
         }
-        for (auto &e: own) events.push_back(std::move(e));
+        for (auto &e: own) {
+            const auto kind = kinds.find(e.named);
+            e.fund = kind != kinds.end() ? kind->second == AssetKind::Fund : IdUtil::isFundIsin(e.named);
+            events.push_back(std::move(e));
+        }
     }
     // Chronological by the second, not by the file (an export may be newest
     // first). A swap written as two rows shares its minute only: its in leg

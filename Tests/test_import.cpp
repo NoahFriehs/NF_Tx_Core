@@ -2013,7 +2013,8 @@ void testDomesticCryptoOnTheE1kv() {
     CHECK(has(form, "KZ;2025;175;20.00;SELL:2025") && has(form, "KZ;2025;176;10.00;SELL:2025"));
     CHECK(has(form, "KZ;2025;899;12.50;TAXPAID:2025"));
     CHECK(has(form, "KN;2025;WITHHELD;-"));
-    CHECK(has(form, "KN;2025;FREIGRENZE;15.00"));   // 20 - 10 + 5 self-declared
+    // 20 - 10 + 5 self-declared, but 85 with what was withheld on: over the 22 EUR of all capital income.
+    CHECK(!any(form, "KN;2025;FREIGRENZE"));
     const auto onlyDomestic = E1kv::compute({"TY;2025;80;0;0;80;22;1;0;0;0;0", "TX;2025;80;0;0;22;0"});
     CHECK(!any(onlyDomestic, "KZ;2025;174") && !any(onlyDomestic, "KN;2025;FREIGRENZE"));
 

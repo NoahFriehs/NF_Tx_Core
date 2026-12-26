@@ -19,14 +19,15 @@
 // realized against the moving-average basis per ISIN and depot, plus the broker's
 // dividends ("Ertrag") at 27.5 % KESt and interest ("Zinsen", bank-deposit
 // interest) at 25 % without loss offset; the broker's tax rows ("Steuern")
-// are what it withheld. From 2025 on Trade Republic withholds the KESt for
+// are what it withheld. From 24 April 2025 on Trade Republic withholds the KESt for
 // Austrians (the statement shows that income net, the transaction export
 // gross with a tax row; a withheld deemed-distribution KESt implies its
 // income and raises the fund's basis); earlier years are owed through the
 // E1kv. A fund's deemed distributions are not in the statement: the
-// user enters them per fund and year (the OeKB report); each is taxed in its
-// year and raises the fund's basis at the year's end. Years before 2025 with
-// a fund held at the year's end and no entry for it are flagged.
+// user enters them per fund and year (the OeKB report) with the day they count
+// as received; each is taxed if the fund was held that day and raises its
+// basis then. A year a fund was held in without withholding and without an
+// entry is flagged.
 // Amounts in another currency than EUR and transfer-in values the rows do
 // not carry come from the caller (the app's price caches): needs() lists
 // them, compute() takes them.
@@ -44,6 +45,30 @@
 #include "Transaction/BaseTransaction.h"
 
 namespace Tax {
+
+//! What an ISIN stands for: the E1kv point, and whether deemed distributions apply.
+enum class AssetKind { Share, Fund, Derivative };
+using AssetKinds = std::map<std::string, AssetKind>;
+
+//! "SHARE" / "FUND" / "DERIVATIVE".
+const char *nameOf(AssetKind kind);
+bool assetKindOf(const std::string &name, AssetKind &out);
+
+//! The kind of every ISIN in [rows]: [entered] by the user, else read off
+//! the names the rows give it, else a fund for an Irish or Luxembourg ISIN.
+AssetKinds assetKinds(const std::vector<BaseTransaction> &rows, const AssetKinds &entered = {});
+
+//! A fund's deemed distribution as entered: EUR and the day it counts as
+//! received - for a reporting fund the day its data were published (§ 186
+//! Abs 2 InvFG). "" = 31 December, the day of a fund that does not report.
+struct Deemed {
+    double eur = 0;
+    std::string day;   // "YYYY-MM-DD"
+    Deemed() = default;
+    Deemed(double eur) : eur(eur) {}   // NOLINT: an amount alone is an entry
+    Deemed(double eur, std::string day) : eur(eur), day(std::move(day)) {}
+};
+using DeemedEntries = std::map<std::pair<int, std::string>, Deemed>;
 
 //! An incoming transfer someone else sent (the user's mark, sheet kind "GI"),
 //! found by coin + minute + amount. A gift continues the donor's cost and
@@ -64,7 +89,7 @@ struct Received {
 //! fund's price at the ends of a withholding year it was held through).
 //! [thisYear] and [received] as for compute().
 std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thisYear = 0,
-                               const std::vector<Received> &received = {});
+                               const std::vector<Received> &received = {}, const AssetKinds &entered = {});
 
 //! The overview of [rows]; [prices] = needs() lines with ";<value>"
 //! appended, '|'-joined. Lines:
@@ -94,16 +119,21 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!       securities offset (base = crypto net + securities gains - losses +
 //!       dividends + deemed; estimate = 27.5 % of a positive base + 25 % of
 //!       the interest; withheld = the KESt withheld on both)
-//!   "TK;<year>;<F|D>;<gains>;<losses>;<dividends>;<fundDistributions>;<interest>;<deemed>;<withheld>"
+//!   "TK;<year>;<F|D>;<gains>;<losses>;<dividends>;<fundDistributions>;<interest>;<deemed>;<withheld>;<derivGains>;<derivLosses>;<netDividends>"
 //!       the year's securities figures split for the E1kv: D = the KESt was
-//!       withheld (Trade Republic from 2025, a domestic mapping profile,
-//!       flatex),
-//!       F = self-declared; fund distributions = income naming an IE/LU ISIN
-//!   "TDF;<year>;<isin>;<eur|->" per fund held at the end of a year before
-//!       the broker withheld: its entered deemed distribution, "-" = none;
-//!       from the withholding years on only an entered one the broker did
-//!       not book (a broker deemed-distribution tax row for the ISIN in the
-//!       next calendar year covers the year)
+//!       withheld (Trade Republic from 24 April 2025, a domestic mapping
+//!       profile, flatex),
+//!       F = self-declared; fund distributions = income naming a fund;
+//!       deriv* = the part of gains / losses from derivatives;
+//!       netDividends = the part of the dividends a statement showed after
+//!       the foreign tax
+//!   "TSK;<isin>;<SHARE|FUND|DERIVATIVE>;<AUTO|SET>" per security bought or sold
+//!   "TDF;<year>;<isin>;<eur|->[;<day|->[;NOTHELD]]" per fund held in a year
+//!       at a place that did not withhold: its entered deemed distribution,
+//!       "-" = none; at a withholding broker only an entered one it did not
+//!       book (a broker deemed-distribution tax row for the ISIN in the next
+//!       calendar year covers the year). [day] = the entered day; NOTHELD =
+//!       no units held on it (31 December without a day): not counted
 //!   "TDE;<year>;<isin>;<qty>;<estimate|->;<SHARE|FLAT|NONE>;<perShare|->;<sourceDay|->"
 //!       per fund held at the end of a withholding year that is neither
 //!       covered nor entered: an estimate in no total. SHARE = the fund's
@@ -112,12 +142,14 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!       year's price gain, at least 10 % of the year-end price (an upper
 //!       bound); NONE = no price
 //!   "TDC;<year>;<isin>;<eur>" an entry for a covered year: not counted
-//!   "TSD;<YYYY-MM-DD>;<isin>;<qty>;<proceeds>;<basis>;<gain>" per security sale
+//!   "TSD;<YYYY-MM-DD>;<isin>;<qty>;<proceeds>;<basis>;<gain>[;ALT]" per
+//!       security sale; ALT = the part bought before 2011 (derivatives:
+//!       before April 2012), tax-free and in no total
 //!   "TW;<code>;<subject>;<value>" warnings: UNCOVERED (coin or ISIN, qty sold
 //!       beyond the known lots - basis 0), NOPRICE (cur or coin, day - valued
 //!       0), SKIPPED (row kind, count - rows the rules do not cover), DEEMED
-//!       (year, 0 - a fund held at the end of a year before the broker
-//!       withheld has no deemed distribution entered), NETSALE (year, count -
+//!       (year, 0 - a fund held in the year at a place that did not withhold
+//!       has no deemed distribution entered), NETSALE (year, count -
 //!       statement sales (hash "trs:") with a gain in a withholding year
 //!       without a broker tax row that day: the statement shows proceeds
 //!       after any tax withheld, the gain may be understated), UNCOVEREDIN
@@ -144,13 +176,17 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //! [received] = the user's marks on incoming transfers from someone else;
 //! [thisYear] = the open calendar year: years before it close (0 = up to
 //! the last row's year); [neuFirst] = the years whose sales take Neu lots
-//! before Alt ones (the taxpayer's choice; default FIFO).
+//! before Alt ones (the taxpayer's choice; default FIFO); [entered] = the
+//! kinds of securities the user set; [foreignWht] = year -> the foreign tax
+//! on dividends the user entered: dividends a statement showed after it are
+//! raised by it (the tax is due on the gross).
 struct Received;
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
-                                 const std::map<std::pair<int, std::string>, double> &deemed = {},
+                                 const DeemedEntries &deemed = {},
                                  const std::set<int> &options = {},
                                  const std::vector<Received> &received = {}, int thisYear = 0,
-                                 const std::set<int> &neuFirst = {});
+                                 const std::set<int> &neuFirst = {}, const AssetKinds &entered = {},
+                                 const std::map<int, double> &foreignWht = {});
 
 //! One income payment (a dividend, a fund distribution, interest) or the
 //! broker's tax row on it, classified and valued as compute() does.

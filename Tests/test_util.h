@@ -163,6 +163,15 @@ inline std::vector<std::string> loadFixture(const char *name) {
     return lines;
 }
 
+//! The Trade Republic export fixture (February to April 2025) four months
+//! later, when the broker withholds the KESt.
+inline std::vector<std::string> afterTrSwitch(std::vector<std::string> lines) {
+    for (auto &l: lines)
+        for (const auto &[from, to]: {std::pair{"2025-04", "2025-08"}, {"2025-03", "2025-07"}, {"2025-02", "2025-06"}})
+            for (size_t at = l.find(from); at != std::string::npos; at = l.find(from, at + 7)) l.replace(at, 7, to);
+    return lines;
+}
+
 // XML round-trip helpers for the C set*Data surface (the exact format the
 // app's Firebase restore ships: WalletData/TransactionData serialized to
 // XML strings, deserialized by library.cpp).

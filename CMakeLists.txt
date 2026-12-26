@@ -40,6 +40,7 @@ set(NF_TX_CORE_SOURCES
         Tax.cpp
         TaxEvents.cpp
         TaxLots.cpp
+        TaxKinds.cpp
         SheetSerde.cpp
         TradeRepublic.cpp
         Transaction/BaseTransaction.cpp
@@ -96,6 +97,7 @@ if(NF_TX_CORE_BUILD_TESTS)
             Tests/test_safety.cpp
             Tests/test_import_rules.cpp
             Tests/test_tax_rules.cpp
+            Tests/test_tax_law.cpp
             library.cpp
             nfcore.cpp)
     target_link_libraries(NF_Tx_Core_Tests PRIVATE NF_Tx_Core_core)

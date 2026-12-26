@@ -135,6 +135,16 @@ struct DeemedDistribution {
     std::string isin;
     //! EUR, >= 0.
     double eur = 0.0;
+    //! The day it counts as received ("YYYY-MM-DD", in [year]); "" = 31 December.
+    std::string day;
+};
+
+//! What the user says an ISIN stands for in the tax (kind "AK"): "SHARE",
+//! "FUND" or "DERIVATIVE"; without one the core reads it off the name.
+struct TaxAssetKind {
+    std::string id;
+    std::string isin;
+    std::string kind;
 };
 
 //! The foreign withholding tax of a year the user read off the broker's

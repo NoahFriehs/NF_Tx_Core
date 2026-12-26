@@ -152,6 +152,14 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
                 toAmount = toAmountValue(incomingAmountStr);
                 nativeAmount = -toAmount;
                 if (incomingAsset != "EUR") notes = incomingAsset + " | " + notes;
+                // The fee, in the proceeds' currency: paid from them, or in
+                // the coin sold (its share of the coins that left).
+                const long double coins = -amount;
+                if (feeAsset == incomingAsset) {
+                    notes = withNotesFee(notes, static_cast<double>(feeAmount));
+                } else if (feeAsset == outgoingAsset && feeAmount > 0.0L && coins > feeAmount) {
+                    notes = withNotesFee(notes, static_cast<double>(toAmount * feeAmount / (coins - feeAmount)));
+                }
             } else {
                 // Crypto-to-crypto swap: +incoming here, -outgoing is applied by
                 // the manager to the outgoing asset's wallet.

@@ -32,6 +32,9 @@ using Tax::detail::kOldRegimeEndDay;
 using Tax::detail::kOptionFromDay;
 using Tax::detail::kOptionYear;
 using Tax::detail::kRate;
+using Tax::detail::kNewDerivativesFromDay;
+using Tax::detail::kNewSharesFromDay;
+using Tax::detail::kWithheldFromDay;
 using Tax::detail::kWithheldFromYear;
 using Tax::detail::Unpriced;
 
@@ -55,9 +58,16 @@ struct Year {
 
 //! A security position: the moving-average pool.
 struct Position {
+    //! [cost] = that of the units under the present rules only.
     double qty = 0, cost = 0;
+    //! Of [qty]: units bought before the tax on realized gains, sold first
+    //! (§ 124b Z 185 EStG, EStR: the oldest when the depot does not tell).
+    double altQty = 0, altCost = 0;
+    double newQty() const { return qty - altQty; }
     //! Held at a bank that withholds the KESt in every year.
     bool domestic = false;
+    //! Held at Trade Republic, which withholds from kWithheldFromDay on.
+    bool broker = false;
     Unpriced unpriced;
 };
 
@@ -65,6 +75,9 @@ struct Position {
 //! on (domestic, "mit KESt-Abzug") or self-declared ("ohne KESt-Abzug").
 struct Scope {
     double gains = 0, losses = 0, dividends = 0, fundDistributions = 0, interest = 0, deemed = 0, withheld = 0;
+    double derivGains = 0, derivLosses = 0;
+    //! Of [dividends]: shown by a statement after the foreign tax.
+    double netDividends = 0;
     bool any = false;
 };
 
@@ -89,8 +102,8 @@ std::map<std::string, double> parsePrices(const std::string &prices) {
 
 //! A statement's NET income in a withholding year stands for this gross
 //! (no tax row of its own); otherwise the amount is the gross.
-double grossOf(const Event &e, double eurValue, int year) {
-    if (!(e.net && year >= kWithheldFromYear)) return eurValue;
+double grossOf(const Event &e, double eurValue) {
+    if (!(e.net && e.day >= kWithheldFromDay)) return eurValue;
     return eurValue / (1.0 - (e.kind == Kind::Interest ? kInterestRate : kRate));
 }
 
@@ -99,9 +112,14 @@ double grossOf(const Event &e, double eurValue, int year) {
 namespace Tax {
 
 std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thisYear,
-                               const std::vector<Received> &received) {
+                               const std::vector<Received> &received, const AssetKinds &entered) {
     std::set<std::string> out;
-    const std::vector<Event> events = allEvents(rows, received);
+    const AssetKinds kinds = assetKinds(rows, entered);
+    const auto isFund = [&](const std::string &isin) {
+        const auto it = kinds.find(isin);
+        return it != kinds.end() && it->second == AssetKind::Fund;
+    };
+    const std::vector<Event> events = allEvents(rows, received, kinds);
     // Funds held at the end of a withholding year: the flat estimate of
     // their deemed distribution needs the year's first and last price.
     const int openFrom = thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900;
@@ -135,8 +153,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
                 DateUtil::epochDay(y, m, d) < kNeuFromDay)
                 altCoins.insert(e.coin);
         }
-        if (IdUtil::isFundIsin(e.coin) && e.kind == Kind::SecBuy) fundQty[e.coin] += e.qty;
-        if (IdUtil::isFundIsin(e.coin) && e.kind == Kind::SecSell) fundQty[e.coin] = std::max(0.0, fundQty[e.coin] - e.qty);
+        if (e.kind == Kind::SecBuy && isFund(e.coin)) fundQty[e.coin] += e.qty;
+        if (e.kind == Kind::SecSell && isFund(e.coin)) fundQty[e.coin] = std::max(0.0, fundQty[e.coin] - e.qty);
         const bool trade = e.kind == Kind::Buy || e.kind == Kind::Sell;
         if ((trade && !e.valueCur.empty()) || e.kind == Kind::SecBuy || e.kind == Kind::SecSell ||
             e.kind == Kind::Dividend || e.kind == Kind::Interest || e.kind == Kind::TaxPaid ||
@@ -171,8 +189,11 @@ struct SwapGroup {
 // One compute() run: the inputs, the per-year accumulators and the
 // drill-down ids, with the passes that book the events into them.
 struct Computation {
-    const std::map<std::pair<int, std::string>, double> &deemed;
+    const DeemedEntries &deemed;
     const std::vector<Received> &received;
+    const AssetKinds &entered;
+    const AssetKinds kinds;
+    const std::map<int, double> &foreignWht;
     const std::map<std::string, double> price;   // "FX;USD;2024-03-01" -> value
     const std::vector<Event> events;
     const bool option2022;
@@ -219,6 +240,14 @@ struct Computation {
     // distribution once the fund has reported it, after the fund's year: a
     // KESt row for it in the next calendar year covers the year's end.
     std::set<std::pair<int, std::string>> covered;
+    // The years a broker row for the fund was booked in: an entry dated in
+    // one of them would count that row's income twice.
+    std::set<std::pair<int, std::string>> bookedIn;
+    // The entries with a day, by it: booked when the events pass that day.
+    std::vector<std::pair<long, std::pair<int, std::string>>> dated;
+    size_t nextDated = 0;
+    // Year -> the funds held in it where nobody withheld.
+    std::map<int, std::set<std::string>> heldOwn;
     // Per fund: the last broker deemed distribution per share held, and its day.
     std::map<std::string, std::pair<double, std::string>> lastPerShare;
     int lastYear = 0;
@@ -226,15 +255,25 @@ struct Computation {
     std::map<std::string, SwapGroup> swaps;
 
     Computation(const std::vector<BaseTransaction> &rows, const std::string &prices,
-                const std::map<std::pair<int, std::string>, double> &deemed, const std::set<int> &options,
-                const std::vector<Received> &received, int thisYear, const std::set<int> &neuFirst)
-        : deemed(deemed), received(received), price(parsePrices(prices)), events(allEvents(rows, received)),
+                const DeemedEntries &deemed, const std::set<int> &options,
+                const std::vector<Received> &received, int thisYear, const std::set<int> &neuFirst,
+                const AssetKinds &entered, const std::map<int, double> &foreignWht)
+        : deemed(deemed), received(received), entered(entered), kinds(assetKinds(rows, entered)), foreignWht(foreignWht),
+          price(parsePrices(prices)), events(allEvents(rows, received, kinds)),
           option2022(options.count(kOptionYear) > 0),
           openFrom(thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900),
           neuFirst(neuFirst) {
         for (const auto &e: events)
-            if (e.kind == Kind::TaxPaid && e.deemedTax && IdUtil::isFundIsin(e.coin))
+            if (e.kind == Kind::TaxPaid && e.deemedTax && e.day >= kWithheldFromDay && isFund(e.coin)) {
                 covered.insert({e.date.tm_year + 1900 - 1, e.coin});
+                bookedIn.insert({e.date.tm_year + 1900, e.coin});
+            }
+        for (const auto &[key, entry]: deemed) {
+            int y = 0, m = 0, d = 0;
+            if (!entry.day.empty() && SheetSerde::parseDate(entry.day, y, m, d))
+                dated.push_back({DateUtil::epochDay(y, m, d), key});
+        }
+        std::sort(dated.begin(), dated.end());
         for (const auto &e: events) {
             if (e.kind == Kind::SwapOut) legsOfRow[e.id] |= 1;
             if (e.kind == Kind::SwapIn) legsOfRow[e.id] |= 2;
@@ -295,6 +334,13 @@ struct Computation {
         return c;
     }
 
+    AssetKind kindOf(const std::string &isin) const {
+        const auto it = kinds.find(isin);
+        return it == kinds.end() ? AssetKind::Share : it->second;
+    }
+
+    bool isFund(const std::string &isin) const { return kindOf(isin) == AssetKind::Fund; }
+
     //! The ISIN's quantity held over all depots.
     double heldQty(const std::string &isin) {
         double qty = 0;
@@ -307,28 +353,98 @@ struct Computation {
         if (list.empty() || list.back() != id) list.push_back(id);
     }
 
+    //! An entered deemed distribution on the [qty] units held: income of its
+    //! year, self-declared but for the part a bank here withheld the tax on,
+    //! and more cost for each depot's units.
+    void bookDeemed(int year, const std::string &isin, double eurValue, double qty) {
+        double atBank = 0;
+        for (auto &[depot, p]: positions[isin]) {
+            atBank += p.domestic ? p.qty : 0;
+            // The units outside the tax on gains need no cost.
+            p.cost += eurValue * p.newQty() / qty;
+        }
+        SecYear &sy = secYears[year];
+        sy.deemed += eurValue;
+        const double withheldPart = eurValue * atBank / qty;
+        if (withheldPart > 0) {
+            sy.domestic.deemed += withheldPart;
+            sy.domestic.withheld += withheldPart * kRate;
+            sy.domestic.any = true;
+            sy.withheld += withheldPart * kRate;
+        }
+        if (qty - atBank > 1e-9) {
+            sy.foreign.deemed += eurValue - withheldPart;
+            sy.foreign.any = true;
+        }
+    }
+
+    //! Books the dated entries whose day lies before [day] (all of that day's trades are in).
+    void bookDatedBefore(long day) {
+        for (; nextDated < dated.size() && dated[nextDated].first < day; ++nextDated) {
+            const auto &key = dated[nextDated].second;
+            const Deemed &entry = deemed.at(key);
+            const std::string head = std::to_string(key.first) + ";" + key.second + ";" + num(entry.eur);
+            if (dated[nextDated].first >= kWithheldFromDay && bookedIn.count(key) > 0) {
+                deemedFunds.push_back("TDC;" + head);
+                continue;
+            }
+            const double qty = heldQty(key.second);
+            if (qty > 1e-9) bookDeemed(key.first, key.second, entry.eur, qty);
+            deemedFunds.push_back("TDF;" + head + ";" + entry.day + (qty > 1e-9 ? "" : ";NOTHELD"));
+        }
+    }
+
+    //! Notes the funds held at [day], the first of a year or a buy's, where nobody withholds then.
+    void noteHeldOwn(const std::string &isin, const Position &p, int year, long day) {
+        if (p.qty > 1e-9 && !p.domestic && !(p.broker && day >= kWithheldFromDay) && isFund(isin)) heldOwn[year].insert(isin);
+    }
+
+    //! The entry lines of a fund of the closing year that was sold before its end.
+    void closeSold(int year) {
+        const auto own = heldOwn.find(year);
+        if (own == heldOwn.end()) return;
+        for (const auto &isin: own->second) {
+            if (heldQty(isin) > 1e-9) continue;
+            const std::string head = "TDF;" + std::to_string(year) + ";" + isin + ";";
+            const auto it = deemed.find({year, isin});
+            if (it == deemed.end()) {
+                deemedYears.insert(year);
+                deemedFunds.push_back(head + "-");
+            } else if (it->second.day.empty()) {
+                deemedFunds.push_back(head + num(it->second.eur) + ";-;NOTHELD");
+            }
+        }
+    }
+
     // The deemed pass: closes the years before [year] for the funds held.
     void closeYearsBefore(int year) {
         if (lastYear == 0) lastYear = year;
         for (; lastYear < year; ++lastYear) {
+            const long nextYear = DateUtil::epochDay(lastYear + 1, 1, 1);
+            bookDatedBefore(nextYear);
+            for (const auto &[isin, depots]: positions)
+                for (const auto &[depot, p]: depots) noteHeldOwn(isin, p, lastYear + 1, nextYear);
             if (lastYear >= kWithheldFromYear && lastYear >= openFrom) continue;
+            closeSold(lastYear);
             const bool withheldYear = lastYear >= kWithheldFromYear;
             for (auto &[isin, depots]: positions) {
                 const double qty = heldQty(isin);
-                if (!IdUtil::isFundIsin(isin) || qty <= 1e-9) continue;
+                if (!isFund(isin) || qty <= 1e-9) continue;
                 const std::string y4 = std::to_string(lastYear);
                 const std::string head = "TDF;" + y4 + ";" + isin + ";";
                 auto it = deemed.find({lastYear, isin});
+                if (it != deemed.end() && !it->second.day.empty()) continue;   // booked on its day
                 if (withheldYear && covered.count({lastYear, isin}) > 0) {
                     // The broker's row counts; an entry would count it twice.
-                    if (it != deemed.end()) deemedFunds.push_back("TDC;" + y4 + ";" + isin + ";" + num(it->second));
+                    if (it != deemed.end()) deemedFunds.push_back("TDC;" + y4 + ";" + isin + ";" + num(it->second.eur));
                     continue;
                 }
+                const bool own = heldOwn[lastYear].count(isin) > 0;
                 double atBank = 0;   // of [qty]: taxed by the bank, nothing for the user to look up
                 for (const auto &[depot, p]: depots) atBank += p.domestic ? p.qty : 0;
                 if (it == deemed.end()) {
                     if (!withheldYear && qty - atBank <= 1e-9) continue;
-                    if (!withheldYear) {
+                    if (!withheldYear || own) {
                         deemedYears.insert(lastYear);
                         deemedFunds.push_back(head + "-");
                         continue;
@@ -352,23 +468,8 @@ struct Computation {
                     deemedFunds.push_back(line);
                     continue;
                 }
-                // The fund's deemed distribution raises each depot's basis by its share.
-                for (auto &[depot, p]: depots) p.cost += it->second * p.qty / qty;
-                secYears[lastYear].deemed += it->second;
-                // Self-declared, but for the part a bank here withheld the tax on.
-                SecYear &sy = secYears[lastYear];
-                const double withheldPart = it->second * atBank / qty;
-                if (withheldPart > 0) {
-                    sy.domestic.deemed += withheldPart;
-                    sy.domestic.withheld += withheldPart * kRate;
-                    sy.domestic.any = true;
-                    sy.withheld += withheldPart * kRate;
-                }
-                if (qty - atBank > 1e-9) {
-                    sy.foreign.deemed += it->second - withheldPart;
-                    sy.foreign.any = true;
-                }
-                deemedFunds.push_back(head + num(it->second));
+                bookDeemed(lastYear, isin, it->second.eur, qty);
+                deemedFunds.push_back(head + num(it->second.eur));
             }
         }
     }
@@ -424,6 +525,7 @@ struct Computation {
         bookYear = year;
         bookId = e.id;
         closeYearsBefore(year);
+        bookDatedBefore(e.day);
         if (e.kind == Kind::TaxPaid && e.cryptoTax) {
             const double paid = eur(e.value, e.valueCur, e.priceDay);
             years[year].withheld += paid;
@@ -438,22 +540,44 @@ struct Computation {
             e.kind == Kind::Interest || e.kind == Kind::TaxPaid) {
             SecYear &sy = secYears[year];
             Position &p = positions[e.coin][e.wallet];
-            Scope &scope = e.domestic || (e.broker && year >= kWithheldFromYear) ? sy.domestic : sy.foreign;
+            Scope &scope = e.domestic || (e.broker && e.day >= kWithheldFromDay) ? sy.domestic : sy.foreign;
             scope.any = true;
             switch (e.kind) {
-                case Kind::SecBuy:
+                case Kind::SecBuy: {
+                    const double cost = eur(e.value, e.valueCur, e.priceDay, &p.unpriced);
+                    const long newFrom = kindOf(e.coin) == AssetKind::Derivative ? kNewDerivativesFromDay : kNewSharesFromDay;
+                    if (e.split) {
+                        // New shares of a split are as old as the ones they split.
+                        if (p.qty > 1e-9) p.altQty += e.qty * p.altQty / p.qty;
+                    } else if (e.day < newFrom) {
+                        p.altQty += e.qty;
+                    }
                     p.qty += e.qty;
+                    (!e.split && e.day < newFrom ? p.altCost : p.cost) += cost;
                     p.domestic = e.domestic;
-                    p.cost += eur(e.value, e.valueCur, e.priceDay, &p.unpriced);
+                    p.broker = e.broker;
+                    noteHeldOwn(e.coin, p, year, e.day);
                     break;
+                }
                 case Kind::SecSell: {
                     const double proceeds = eur(e.value, e.valueCur, e.priceDay);
                     // This depot's average first; a shortfall from the
                     // ISIN's other depots (a transfer the files do not show).
-                    double sold = 0, basis = 0;
+                    double sold = 0, basis = 0, altSold = 0, altBasis = 0;
                     auto sellFrom = [&](Position &from) {
-                        const double part = std::min(e.qty - sold, std::max(0.0, from.qty));
-                        const double cost = from.qty > 0 ? from.cost * part / from.qty : 0;
+                        double part = std::min(e.qty - sold, std::max(0.0, from.qty));
+                        const double alt = std::min(part, from.altQty);
+                        if (alt > 0) {
+                            const double cost = from.altCost * alt / from.altQty;
+                            from.altCost -= cost;
+                            from.altQty -= alt;
+                            from.qty -= alt;
+                            altSold += alt;
+                            altBasis += cost;
+                            sold += alt;
+                            part -= alt;
+                        }
+                        const double cost = part > 0 ? from.cost * part / from.newQty() : 0;
                         if (part > 0) inflatedBy(year, from.unpriced);
                         from.cost -= cost;
                         from.qty -= part;
@@ -470,13 +594,23 @@ struct Computation {
                         uncovered[e.coin] += e.qty - sold;
                         ++uncoveredSales[year];
                     }
-                    const double gain = proceeds - basis;
-                    if (gain >= 0) sy.gains += gain; else sy.losses += -gain;
-                    if (gain >= 0) scope.gains += gain; else scope.losses += -gain;
-                    if (e.statementSale && gain > 0.005 && year >= kWithheldFromYear) taxedSales.push_back({year, e.day});
+                    auto sale = [&](double qty, double share, double cost, const char *tag) {
+                        secDisposals.push_back("TSD;" + day + ";" + e.coin + ";" + num(qty) + ";" + num(share) + ";" +
+                                               num(cost) + ";" + num(share - cost) + tag);
+                    };
+                    const double altShare = altSold > 0 ? proceeds * altSold / e.qty : 0;
+                    if (altSold > 0) sale(altSold, altShare, altBasis, ";ALT");
                     ++sy.disposals;
-                    secDisposals.push_back("TSD;" + day + ";" + e.coin + ";" + num(e.qty) + ";" + num(proceeds) +
-                                           ";" + num(basis) + ";" + num(gain));
+                    if (e.qty - altSold > 1e-9) {
+                        const double share = proceeds - altShare;
+                        const double gain = share - basis;
+                        if (gain >= 0) sy.gains += gain; else sy.losses += -gain;
+                        if (gain >= 0) scope.gains += gain; else scope.losses += -gain;
+                        if (kindOf(e.coin) == AssetKind::Derivative)
+                            (gain >= 0 ? scope.derivGains : scope.derivLosses) += std::fabs(gain);
+                        if (e.statementSale && gain > 0.005 && e.day >= kWithheldFromDay) taxedSales.push_back({year, e.day});
+                        sale(e.qty - altSold, share, basis, "");
+                    }
                     note("SSELL:" + y4, e.id);
                     if (e.qty - sold > 1e-9) note("UNCOVERED:" + e.coin, e.id);
                     break;
@@ -485,18 +619,19 @@ struct Computation {
                 case Kind::Interest: {
                     const bool interest = e.kind == Kind::Interest;
                     double gross = eur(e.value, e.valueCur, e.priceDay);
-                    if (e.net && year >= kWithheldFromYear) {
+                    if (e.net && e.day >= kWithheldFromDay) {
                         // The statement credits the income NET of the KESt
                         // (no tax row of its own): gross it up, the
                         // difference is tax already paid.
                         const double net = gross;
-                        gross = grossOf(e, net, year);
+                        gross = grossOf(e, net);
                         sy.withheld += gross - net;
                         scope.withheld += gross - net;
                         note("TAXPAID:" + y4, e.id);
                     }
                     (interest ? sy.interest : sy.dividends) += gross;
                     (interest ? scope.interest : e.fund ? scope.fundDistributions : scope.dividends) += gross;
+                    if (e.net && !interest && !e.fund) scope.netDividends += gross;
                     note((interest ? "INT:" : "DIV:") + y4, e.id);
                     break;
                 }
@@ -506,12 +641,12 @@ struct Computation {
                     scope.withheld += paid;
                     // The KESt withheld on a deemed distribution stands for
                     // the distribution itself: count the income it taxed.
-                    if (e.deemedTax && year >= kWithheldFromYear) {
+                    if (e.deemedTax && e.day >= kWithheldFromDay) {
                         sy.deemed += paid / kRate;
                         scope.deemed += paid / kRate;
                         // Taxed now, so a later sale must not tax it again.
                         if (p.qty > 1e-9) {
-                            p.cost += paid / kRate;
+                            p.cost += paid / kRate * p.newQty() / p.qty;
                             lastPerShare[e.coin] = {paid / kRate / p.qty, day};
                         }
                     }
@@ -706,6 +841,21 @@ struct Computation {
         }
     }
 
+    //! Dividends a statement showed after the foreign tax, before any KESt:
+    //! the tax is due on the gross, so the entered foreign tax goes on top -
+    //! its share, when other dividends of the year came gross.
+    void grossUpForeignTax() {
+        for (auto &[year, sy]: secYears) {
+            const auto entry = foreignWht.find(year);
+            const double net = sy.foreign.netDividends;
+            const double all = sy.foreign.dividends + sy.domestic.dividends;
+            if (entry == foreignWht.end() || net <= 0 || all <= 0) continue;
+            const double tax = entry->second * net / all;
+            sy.foreign.dividends += tax;
+            sy.dividends += tax;
+        }
+    }
+
     std::vector<std::string> report() const {
         std::vector<std::string> out;
         for (const auto &[year, y]: years) {
@@ -741,9 +891,13 @@ struct Computation {
                 if (!s->any) continue;
                 out.push_back("TK;" + std::to_string(year) + ";" + tag + ";" + num(s->gains) + ";" + num(s->losses) +
                               ";" + num(s->dividends) + ";" + num(s->fundDistributions) + ";" + num(s->interest) + ";" +
-                              num(s->deemed) + ";" + num(s->withheld));
+                              num(s->deemed) + ";" + num(s->withheld) + ";" + num(s->derivGains) + ";" +
+                              num(s->derivLosses) + ";" + num(s->netDividends));
             }
         }
+        for (const auto &[isin, depots]: positions)
+            if (IdUtil::isIsin(isin))
+                out.push_back("TSK;" + isin + ";" + nameOf(kindOf(isin)) + ";" + (entered.count(isin) > 0 ? "SET" : "AUTO"));
         // The year's 27.5 % income offset across crypto and securities
         // (§ 27 Abs 8 EStG, in the assessment): losses of one side reduce
         // the other's gains; bank interest (25 %) takes no loss.
@@ -807,22 +961,25 @@ struct Computation {
 } // namespace
 
 std::vector<std::string> compute(const std::vector<BaseTransaction> &rows, const std::string &prices,
-                                 const std::map<std::pair<int, std::string>, double> &deemed,
+                                 const DeemedEntries &deemed,
                                  const std::set<int> &options,
                                  const std::vector<Received> &received, int thisYear,
-                                 const std::set<int> &neuFirst) {
-    Computation run(rows, prices, deemed, options, received, thisYear, neuFirst);
+                                 const std::set<int> &neuFirst, const AssetKinds &entered,
+                                 const std::map<int, double> &foreignWht) {
+    Computation run(rows, prices, deemed, options, received, thisYear, neuFirst, entered, foreignWht);
     for (const auto &e: run.events) run.book(e);
     // Funds still held run up to the year before the broker withholds, or
     // up to the open year when it is known.
     if (run.lastYear != 0) run.closeYearsBefore(std::max({run.lastYear + 1, kWithheldFromYear, thisYear}));
+    run.bookDatedBefore(std::numeric_limits<long>::max());
+    run.grossUpForeignTax();
     return run.report();
 }
 
 IncomeData income(const std::vector<BaseTransaction> &rows, const std::string &prices) {
     const std::map<std::string, double> price = parsePrices(prices);
     IncomeData out;
-    const std::vector<Event> events = allEvents(rows);
+    const std::vector<Event> events = allEvents(rows, {}, assetKinds(rows));
     // The days with a security sale: a broker tax row there may be the
     // sale's tax, so it is not read as tax on that day's income.
     std::set<long> saleDays;
@@ -861,7 +1018,7 @@ IncomeData income(const std::vector<BaseTransaction> &rows, const std::string &p
                 if (r.tax) {
                     r.withheld = value;
                 } else {
-                    r.gross = grossOf(e, value, e.date.tm_year + 1900);
+                    r.gross = grossOf(e, value);
                     r.withheld = r.gross - value;
                     if (!r.isin.empty() && out.held.count(r.isin))
                         r.heldQty = std::max(0.0, out.held[r.isin]);

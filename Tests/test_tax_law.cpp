@@ -1,0 +1,268 @@
+// The tax pass and the E1kv against the letter of the law: when a broker
+// withholds, what a fee may do, which asset goes where on the form, and when
+// "nothing to declare" may be said.
+#include "test_util.h"
+#include "../E1kv.h"
+#include "../MappedCsv.h"
+#include "../RowSource.h"
+#include "../Util/Date.h"
+
+namespace {
+
+using Lines = std::vector<std::string>;
+
+bool any(const Lines &lines, const std::string &prefix) {
+    return std::any_of(lines.begin(), lines.end(), [&](const std::string &l) { return l.rfind(prefix, 0) == 0; });
+}
+
+bool has(const Lines &lines, const std::string &line) { return std::find(lines.begin(), lines.end(), line) != lines.end(); }
+
+//! The [field]-th field of the first line that starts with [prefix].
+double fieldOf(const Lines &lines, const std::string &prefix, size_t field) {
+    for (const auto &l: lines) {
+        if (l.rfind(prefix, 0) != 0) continue;
+        const auto f = TextUtil::splitRaw(l, ';');
+        return field < f.size() ? std::strtod(f[field].c_str(), nullptr) : -1e18;
+    }
+    return -1e18;
+}
+
+//! A Trade Republic row ([hash] "trs:" = the statement, "trc:x" = the export).
+BaseTransaction trRow(int id, const char *when, const std::string &currency, double amount, double native, const char *kind,
+                      const std::string &hash, const std::string &description = "") {
+    TransactionStruct s;
+    s.transactionId = id;
+    s.transactionDate = TimestampConverter::stringToTm(when);
+    s.currencyType = currency;
+    s.amount = amount;
+    s.nativeAmount = native;
+    if (std::string(kind) == "crypto_viban_exchange") {
+        s.toCurrencyType = "EUR";
+        s.toAmount = std::fabs(native);
+    }
+    s.transactionTypeString = kind;
+    s.transactionType = ttConverter(kind);
+    s.transactionHash = hash;
+    s.notes = "EUR";
+    s.description = description;
+    BaseTransaction tx;
+    tx.setTransactionData(s);
+    return tx;
+}
+
+MappedCsv::Profile securities() {
+    MappedCsv::Profile p;
+    p.id = "u-law";
+    p.name = "Depot";
+    p.delimiter = ';';
+    p.columns = {{"date", "Date"}, {"kind", "Type"}, {"isin", "ISIN"}, {"quantity", "Quantity"}, {"amount", "Amount"},
+                 {"name", "Name"}};
+    p.kinds = {{"Buy", MappedCsv::Kind::Buy}, {"Sell", MappedCsv::Kind::Sell}};
+    p.dateFormat = "auto";
+    p.target = MappedCsv::Target::Securities;
+    p.bookCash = true;
+    return p;
+}
+
+std::vector<BaseTransaction> depotRows(Lines rows) {
+    rows.insert(rows.begin(), "Date;Type;ISIN;Quantity;Amount;Name");
+    TransactionManager tm;
+    CHECK(tm.importMapped(rows, securities()) == rows.size() - 1);
+    return tm.getTransactions();
+}
+
+void testBrokerSwitchDay() {
+    SECTION("tax law: Trade Republic withholds from 24 April 2025, not from January");
+    const std::string fund = "IE00B4L5Y983";
+    const std::vector<BaseTransaction> rows{
+            trRow(1, "2025-01-02 10:00:00", fund, 10, 1000, "crypto_purchase", "trc:a"),
+            trRow(2, "2025-01-16 10:00:00", fund, -5, -508, "crypto_viban_exchange", "trc:b"),
+            trRow(3, "2025-02-01 10:00:00", "EUR", 4, 0, "Trade Republic Zinsen (brutto)", "trc:c"),
+            trRow(4, "2025-04-23 10:00:00", "EUR", 7.5, 0, "Trade Republic Zinsen", "trs:"),
+            trRow(5, "2025-04-24 10:00:00", "EUR", 7.5, 0, "Trade Republic Zinsen", "trs:"),
+            trRow(6, "2025-07-16 10:00:00", fund, -5, -520, "crypto_viban_exchange", "trc:d"),
+            trRow(7, "2025-07-16 10:00:00", "EUR", -5.5, -5.5, "Trade Republic Steuern", "trc:d")};
+    const auto form = E1kv::compute(Tax::compute(rows, "", {}, {}, {}, 2026));
+    CHECK(has(form, "KZ;2025;994;8.00;SSELL:2025"));
+    CHECK(has(form, "KZ;2025;861;11.50;INT:2025"));   // 4 + 7.50, nothing withheld yet
+    CHECK(has(form, "KZ;2025;981;20.00;SSELL:2025"));
+    CHECK(has(form, "KZ;2025;860;10.00;INT:2025"));   // 7.50 net of 25 %
+    CHECK(has(form, "KZ;2025;899;8.00;TAXPAID:2025"));
+}
+
+void testNothingToDeclare() {
+    SECTION("e1kv law: nothing to declare only when the year is known in full and no loss could bring tax back");
+    CHECK(!any(E1kv::compute({"TK;2024;F;5;0;0;0;0;0;0", "TW;DEEMED;2024;0"}), "KN;2024;FREIGRENZE"));
+    CHECK(!any(E1kv::compute({"TY;2024;5;0;0;5;1.375;1;0", "TW;INCOMPLETE;2024;2"}), "KN;2024;FREIGRENZE"));
+    CHECK(!any(E1kv::compute({"TY;2024;5;0;0;5;1.375;1;0", "TW;UNPAIREDIN;2024;1"}), "KN;2024;FREIGRENZE"));
+    // 22 EUR is the limit of all capital income, the withheld part included.
+    CHECK(!any(E1kv::compute({"TK;2025;F;5;0;0;0;0;0;0", "TK;2025;D;100;0;0;0;0;0;27.5"}), "KN;2025;FREIGRENZE"));
+    CHECK(has(E1kv::compute({"TK;2025;F;5;0;0;0;0;0;0", "TK;2025;D;10;0;0;0;0;0;2.75"}), "KN;2025;FREIGRENZE;15.00"));
+    const auto loss = E1kv::compute({"TK;2025;F;0;500;0;0;0;0;0", "TK;2025;D;1000;0;0;0;0;0;275"});
+    CHECK(!any(loss, "KN;2025;FREIGRENZE"));
+    CHECK(has(loss, "KN;2025;LOSS_OFFSET;500.00"));
+    CHECK(!any(E1kv::compute({"TK;2025;F;0;500;0;0;0;0;0"}), "KN;2025;LOSS_OFFSET"));
+
+    SECTION("e1kv law: the KESt on bank interest is named, a loss offset leaves it out");
+    CHECK(has(E1kv::compute({"TK;2025;D;80;0;0;0;10;0;24.5"}), "KN;2025;WITHHELD;2.50"));
+    CHECK(has(E1kv::compute({"TK;2025;D;80;0;0;0;0;0;22"}), "KN;2025;WITHHELD;-"));
+}
+
+void testForeignCredit() {
+    SECTION("e1kv law: no credit of foreign tax on income a loss used up");
+    CHECK(!any(E1kv::compute({"TK;2024;F;0;1000;100;0;0;0;0"}, {{2024, 15.0}}), "KZ;2024;998"));
+    // 100 of dividends, 60 of losses left after the gains: 40 stay taxed.
+    const auto part = E1kv::compute({"TK;2024;F;20;80;100;0;0;0;0"}, {{2024, 15.0}});
+    CHECK(has(part, "KZ;2024;998;6.00;-"));
+    CHECK(has(part, "KN;2024;WHT_LOSS;15.00"));
+    SECTION("e1kv law: the foreign tax of a fund that pays nothing out is creditable too");
+    CHECK(has(E1kv::compute({"TK;2024;F;0;0;0;0;0;100;0"}, {{2024, 3.0}}), "KZ;2024;998;3.00;-"));
+}
+
+void testAssetKinds() {
+    SECTION("tax law: an Irish share is no fund, a German fund is one, a certificate is a derivative");
+    const auto share = Tax::compute(depotRows({"2023-01-10;Buy;IE000S9YS762;1;300.00;Linde plc"}), "", {}, {}, {}, 2025);
+    CHECK(!any(share, "TW;DEEMED") && !any(share, "TDF;"));
+    const auto fund = Tax::compute(depotRows({"2023-01-10;Buy;DE0005933931;1;100.00;iShares Core DAX UCITS ETF (DE)"}), "",
+                                   {}, {}, {}, 2025);
+    CHECK(has(fund, "TDF;2023;DE0005933931;-"));
+    const auto warrant = E1kv::compute(Tax::compute(
+            depotRows({"2024-01-10;Buy;DE000HD0AB12;10;100.00;Turbo Long DAX", "2024-02-10;Sell;DE000HD0AB12;5;80.00;Turbo Long DAX",
+                       "2024-03-10;Sell;DE000HD0AB12;5;40.00;Turbo Long DAX"}), ""));
+    CHECK(has(warrant, "KZ;2024;995;30.00;SSELL:2024"));
+    CHECK(has(warrant, "KZ;2024;896;10.00;SSELL:2024"));
+    CHECK(!any(warrant, "KZ;2024;994") && !any(warrant, "KZ;2024;892"));
+
+    SECTION("tax law: shares bought before 2011 are sold first and tax-free");
+    const auto old = Tax::compute(depotRows({"2009-01-10;Buy;US0378331005;10;100.00;Apple", "2020-01-10;Buy;US0378331005;10;500.00;Apple",
+                                             "2024-01-10;Sell;US0378331005;15;1500.00;Apple"}), "");
+    // 10 old ones free; of the 5 new ones 500 of proceeds against 250.
+    CHECK_NEAR(fieldOf(old, "TS;2024;", 2), 250.0, 1e-9);
+}
+
+void testCryptoFees() {
+    SECTION("tax law: a fee does not lower the gain of a coin sale (§ 20 Abs 2 EStG)");
+    auto gainOf = [](const Lines &rows) {
+        Lines data{blockPitHeader()};
+        data.insert(data.end(), rows.begin(), rows.end());
+        return fieldOf(Tax::compute(buildTmFromBlockPitLines(data)->getTaxRows(), ""), "TY;2024;", 2);
+    };
+    const std::string buy = bpLine("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1", "EUR", "2");
+    CHECK_NEAR(gainOf({buy, bpLine("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "200", "EUR", "5")}), 98.0, 1e-6);
+    // Paid in the coin sold: 0.8 sold for 160, 0.2 (worth 40) paid the fee.
+    CHECK_NEAR(gainOf({buy, bpLine("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "0.8", "EUR", "160", "ETH", "0.2")}), 98.0, 1e-6);
+
+    BaseTransaction bought, sold, inverse;
+    bought.parseKraken("\"A\",\"B\",\"XETHZEUR\",\"2023-06-19 13:34:05\",\"buy\",\"limit\",100,100,2,1,0,\"\",\"L\"");
+    sold.parseKraken("\"C\",\"D\",\"XETHZEUR\",\"2024-06-19 13:34:05\",\"sell\",\"limit\",200,200,5,1,0,\"\",\"L\"");
+    CHECK_NEAR(fieldOf(Tax::compute({bought, sold}, ""), "TY;2024;", 2), 98.0, 1e-6);
+    CHECK_NEAR(static_cast<double>(sold.getTransactionData().toAmount), 195.0, 1e-9);   // the cash that arrived
+}
+
+void testPlatformRewards() {
+    SECTION("tax law: a reward on a coin nobody can stake is lending income, whatever its name");
+    BaseTransaction::KrakenLedgerColumns c;
+    CHECK(BaseTransaction::KrakenLedgerColumns::fromHeader(
+            "\"txid\",\"refid\",\"time\",\"type\",\"subtype\",\"aclass\",\"asset\",\"amount\",\"fee\",\"balance\"", c));
+    auto reward = [&](const char *asset) {
+        BaseTransaction tx;
+        CHECK(tx.parseKrakenLedger(std::string("\"T\",\"R\",\"2024-02-01 10:00:00\",\"earn\",\"reward\",\"currency\",\"") + asset +
+                                           "\",0.5,0,0.5", c));
+        return tx;
+    };
+    CHECK_NEAR(fieldOf(Tax::compute({reward("XBT.M")}, "PX;BTC;2024-02-01;40000"), "TY;2024;", 11), 20000.0, 1e-6);
+    CHECK_NEAR(fieldOf(Tax::compute({reward("SOL.M")}, "PX;SOL;2024-02-01;100"), "TY;2024;", 11), 50.0, 1e-6);
+    CHECK_NEAR(fieldOf(Tax::compute({reward("SOL.S")}, "PX;SOL;2024-02-01;100"), "TY;2024;", 11), 0.0, 1e-9);
+
+    SECTION("tax law: coins earned for leaving CRO in the Supercharger are income on receipt");
+    auto tm = buildTmFromCdcLines({"Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,To Amount,Native Currency,"
+                                   "Native Amount,Native Amount (in USD),Transaction Kind,Transaction Hash",
+                                   "2023-02-01 10:00:00,Supercharger Reward,ETH,0.01,,,EUR,15.0,16.0,supercharger_reward_to_app_credited,"});
+    CHECK_NEAR(fieldOf(Tax::compute(tm->getTransactions(), ""), "TY;2023;", 11), 15.0, 1e-9);
+}
+
+void testDeemedDay() {
+    SECTION("tax law: a fund's deemed distribution counts on the day it was reported, for the units held then");
+    const std::string fund = "IE00B4L5Y983";
+    const auto rows = depotRows({"2023-01-10;Buy;" + fund + ";10;1000.00;World ETF", "2023-11-10;Sell;" + fund + ";10;1200.00;World ETF"});
+    // Nothing entered: the year is flagged though the fund was sold before its end.
+    const auto open = Tax::compute(rows, "", {}, {}, {}, 2025);
+    CHECK(has(open, "TDF;2023;" + fund + ";-") && has(open, "TW;DEEMED;2023;0"));
+    CHECK(!any(open, "TDF;2024"));
+    // Reported in May: 50 of income, and 50 less gain in November.
+    const auto held = Tax::compute(rows, "", {{{2023, fund}, Tax::Deemed(50.0, "2023-05-02")}}, {}, {}, 2025);
+    CHECK(has(held, "TDF;2023;" + fund + ";50;2023-05-02"));
+    CHECK(!any(held, "TW;DEEMED;2023"));
+    CHECK_NEAR(fieldOf(held, "TS;2023;", 2), 150.0, 1e-9);
+    CHECK_NEAR(fieldOf(held, "TS;2023;", 11), 50.0, 1e-9);
+    // Reported in December, or 31 December without a day: no units, no income, said so.
+    const auto late = Tax::compute(rows, "", {{{2023, fund}, Tax::Deemed(50.0, "2023-12-02")}}, {}, {}, 2025);
+    CHECK(has(late, "TDF;2023;" + fund + ";50;2023-12-02;NOTHELD"));
+    CHECK_NEAR(fieldOf(late, "TS;2023;", 2), 200.0, 1e-9);
+    CHECK(has(Tax::compute(rows, "", {{{2023, fund}, 50.0}}, {}, {}, 2025), "TDF;2023;" + fund + ";50;-;NOTHELD"));
+    // The day after the last trade, in the open year, still counts.
+    const auto kept = depotRows({"2024-01-10;Buy;" + fund + ";10;1000.00;World ETF"});
+    CHECK_NEAR(fieldOf(Tax::compute(kept, "", {{{2024, fund}, Tax::Deemed(30.0, "2024-06-03")}}, {}, {}, 2024), "TS;2024;", 11), 30.0, 1e-9);
+
+    SECTION("tax law: a day the broker booked its own row for counts once");
+    const std::vector<BaseTransaction> tr{
+            trRow(1, "2025-06-01 10:00:00", fund, 10, 1000, "crypto_purchase", "trc:a", "World ETF"),
+            trRow(2, "2025-08-01 10:00:00", "EUR", -2.75, 0, "Trade Republic Ertrag", "trc:b", "Dividend equivalent for ISIN " + fund)};
+    const auto once = Tax::compute(tr, "", {{{2025, fund}, Tax::Deemed(10.0, "2025-08-01")}}, {}, {}, 2026);
+    CHECK(has(once, "TDC;2025;" + fund + ";10"));
+    CHECK_NEAR(fieldOf(once, "TS;2025;", 11), 10.0, 1e-9);
+    CHECK(!any(once, "TW;DEEMED;2025"));   // bought after the switch: the broker withholds
+}
+
+void testForeignTaxOnNetDividends() {
+    SECTION("tax law: a dividend shown after foreign tax is declared before it");
+    const auto owed = [](const std::map<int, double> &wht) {
+        return Tax::compute({trRow(1, "2024-06-03 10:00:00", "EUR", 85, 0, "Trade Republic Ertrag", "trs:", "US0378331005 Apple")}, "",
+                            {}, {}, {}, 0, {}, {}, wht);
+    };
+    const auto form = E1kv::compute(owed({{2024, 15.0}}), {{2024, 15.0}});
+    CHECK(has(form, "KZ;2024;863;100.00;DIV:2024"));
+    CHECK(has(form, "KZ;2024;998;15.00;-"));
+    CHECK(has(E1kv::compute(owed({})), "KN;2024;FOREIGN_WHT;-"));
+
+    SECTION("tax law: foreign tax inside a withheld dividend is no KESt");
+    const auto paid = Tax::compute({trRow(1, "2025-06-03 10:00:00", "EUR", 72.5, 0, "Trade Republic Ertrag", "trs:", "US0378331005 Apple")},
+                                   "", {}, {}, {}, 0, {}, {}, {{2025, 15.0}});
+    const auto held = E1kv::compute(paid, {{2025, 15.0}});
+    CHECK(has(held, "KZ;2025;862;100.00;DIV:2025"));
+    CHECK(has(held, "KZ;2025;984;15.00;-"));
+    CHECK(has(held, "KZ;2025;899;12.50;TAXPAID:2025"));
+    CHECK(!any(held, "KN;2025;WHT_CAPPED"));
+}
+
+void testEnteredKind() {
+    SECTION("tax law: the user's word on an ISIN beats its name");
+    const auto rows = depotRows({"2024-01-10;Buy;LU1778762911;1;100.00;Spotify", "2024-02-10;Sell;LU1778762911;1;150.00;Spotify"});
+    CHECK(has(Tax::compute(rows, ""), "TSK;LU1778762911;FUND;AUTO"));
+    const auto set = Tax::compute(rows, "", {}, {}, {}, 2025, {}, {{"LU1778762911", Tax::AssetKind::Share}});
+    CHECK(has(set, "TSK;LU1778762911;SHARE;SET") && !any(set, "TDF;"));
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("AK;LU1778762911;LU1778762911;SHARE"));
+    CHECK(!sheet.setLine("AK;x;LU1778762911;BOND") && !sheet.setLine("AK;x;BTC;SHARE"));
+    CHECK(sheet.setLine("DD;2023-a;2023;IE00B4L5Y983;50;2023-05-02"));
+    CHECK(!sheet.setLine("DD;2023-b;2023;IE00B4L5Y983;50;2024-05-02"));
+    BalanceSheet copy;
+    CHECK(copy.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0);
+    CHECK(copy.listLines("AK", SheetSerde::todayWallClock()) == Lines{"AK;LU1778762911;LU1778762911;SHARE"});
+    CHECK(copy.listLines("DD", SheetSerde::todayWallClock()) == Lines{"DD;2023-a;2023;IE00B4L5Y983;50;2023-05-02"});
+    CHECK(copy.deleteEntry("AKLU1778762911") && copy.listLines("AK", SheetSerde::todayWallClock()).empty());
+}
+
+} // namespace
+
+void testTaxLaw() {
+    testDeemedDay();
+    testForeignTaxOnNetDividends();
+    testEnteredKind();
+    testBrokerSwitchDay();
+    testNothingToDeclare();
+    testForeignCredit();
+    testAssetKinds();
+    testCryptoFees();
+    testPlatformRewards();
+}

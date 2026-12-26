@@ -411,9 +411,14 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
             received.push_back({r.coin, r.minute, r.amount, r.gift, r.basisEur, r.acqDay});
         return received;
     };
+    const auto assetKinds = [this] {
+        Tax::AssetKinds kinds;
+        for (const auto &k: sheet_.getTaxAssetKinds()) Tax::assetKindOf(k.kind, kinds[k.isin]);
+        return kinds;
+    };
     if (head == "TAXNEEDS")
         return Tax::needs(transactionManager->getTaxRows(), SheetSerde::todayWallClock().tm_year + 1900,
-                          receivedMarks());
+                          receivedMarks(), assetKinds());
     if (head == "PAIDIN") {
         // "PAIDIN;<cur|cur>": the payments of SPENTBY without the sales.
         std::set<std::string> currencies;
@@ -449,15 +454,15 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
                                     LookThrough::parseFetched(fetched), manual, transactionManager->getUnpricedHeld());
     }
     if (head == "TAX" || head == "E1KV") {
-        std::map<std::pair<int, std::string>, double> deemed;
-        for (const auto &d: sheet_.getDeemed()) deemed[{d.year, d.isin}] = d.eur;
+        Tax::DeemedEntries deemed;
+        for (const auto &d: sheet_.getDeemed()) deemed[{d.year, d.isin}] = Tax::Deemed(d.eur, d.day);
+        std::map<int, double> foreignWht;
+        for (const auto &t: sheet_.getForeignTax()) foreignWht[t.year] += t.eur;
         std::set<int> options, neuFirst;
         for (const auto &o: sheet_.getTaxOptions()) (o.kind == "NEUFIRST" ? neuFirst : options).insert(o.year);
         const auto lines = Tax::compute(transactionManager->getTaxRows(), arg, deemed, options, receivedMarks(),
-                                        SheetSerde::todayWallClock().tm_year + 1900, neuFirst);
+                                        SheetSerde::todayWallClock().tm_year + 1900, neuFirst, assetKinds(), foreignWht);
         if (head == "TAX") return lines;
-        std::map<int, double> foreignWht;
-        for (const auto &t: sheet_.getForeignTax()) foreignWht[t.year] += t.eur;
         return E1kv::compute(lines, foreignWht);
     }
     if (head == "BANK") {

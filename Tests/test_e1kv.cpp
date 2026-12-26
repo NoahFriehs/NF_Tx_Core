@@ -41,7 +41,7 @@ static void testE1kvTable() {
     CHECK(has(out, "KZ;2024;898;60.00;DIV:2024"));
     CHECK(has(out, "KZ;2024;937;12.00;-"));
     CHECK(has(out, "KZ;2024;861;10.00;INT:2024"));
-    CHECK(has(out, "KZ;2024;998;15.00;-"));          // 15 % of 40 + 60
+    CHECK(has(out, "KZ;2024;998;16.80;-"));          // 15 % of 40 + 60 + 12
     CHECK(has(out, "KN;2024;WHT_CAPPED;20.00"));
     CHECK(has(out, "KN;2024;CRYPTO_INCOME;2"));
     CHECK(has(out, "KN;2024;INCOMPLETE;2"));
@@ -53,7 +53,7 @@ static void testE1kvTable() {
     CHECK(has(out, "KZ;2025;862;30.00;DIV:2025"));
     CHECK(has(out, "KZ;2025;860;5.00;INT:2025"));
     CHECK(has(out, "KZ;2025;899;31.50;TAXPAID:2025"));
-    CHECK(has(out, "KN;2025;WITHHELD;-"));
+    CHECK(has(out, "KN;2025;WITHHELD;1.25"));        // 25 % of the 5 of bank interest
     CHECK(!has(out, "KN;2025;FOREIGN_WHT;-"));
     // Past the newest checked form: placed per that form, said so.
     CHECK(has(out, "KN;2026;FORM;2025"));
@@ -80,7 +80,7 @@ static void testE1kvMappedForeign() {
     // Bought 10 for 800 (the fee is no cost), sold 4 for 360 before the fee
     // and the 10 of tax: basis 320, gain 40, and the 10 count as paid. The
     // distribution names an Irish fund.
-    CHECK(has(tax, "TK;2025;F;40;0;0;12.5;2;0;13.99"));
+    CHECK(has(tax, "TK;2025;F;40;0;0;12.5;2;0;13.99;0;0;0"));
     const auto out = E1kv::compute(tax);
     CHECK(has(out, "KZ;2025;994;40.00;SSELL:2025"));
     CHECK(has(out, "KZ;2025;898;12.50;DIV:2025"));
@@ -186,20 +186,27 @@ static void testE1kvOldRegime() {
 }
 
 static void testE1kvTradeRepublic() {
-    SECTION("e1kv: the Trade Republic export - from 2025 the broker withholds");
-    const auto lines = loadFixture("tr_transactions.csv");
+    SECTION("e1kv: the Trade Republic export - after the switch the broker withholds");
+    const auto lines = afterTrSwitch(loadFixture("tr_transactions.csv"));
     if (lines.empty()) return;
     TransactionManager tm;
     tm.importTradeRepublic(lines);
     const auto tax = Tax::compute(tm.getTransactions(), "");
-    // Every TR figure of 2025 is in the withheld scope; TS is unchanged.
+    // Every figure is in the withheld scope.
     CHECK(has(tax, "TS;2025;105;0;4;2;121;33.225;34.05;WITHHELD;2;10"));
     CHECK(countPrefix(tax, "TK;2025;F;") == 0);
     CHECK(countPrefix(tax, "TK;2025;D;105;0;") == 1);
     const auto out = E1kv::compute(tax);
     CHECK(has(out, "KZ;2025;981;105.00;SSELL:2025"));
     CHECK(has(out, "KZ;2025;899;34.05;TAXPAID:2025"));
-    CHECK(has(out, "KN;2025;WITHHELD;-"));
+    CHECK(has(out, "KN;2025;WITHHELD;0.50"));
+
+    // The same rows as they stand, February to April: all of it is to be declared.
+    TransactionManager early;
+    early.importTradeRepublic(loadFixture("tr_transactions.csv"));
+    const auto owed = Tax::compute(early.getTransactions(), "");
+    CHECK(countPrefix(owed, "TK;2025;D;") == 0);
+    CHECK(has(E1kv::compute(owed), "KZ;2025;994;110.00;SSELL:2025"));
 }
 
 static void testE1kvRawFields() {

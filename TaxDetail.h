@@ -31,8 +31,14 @@ inline constexpr double kRate = 0.275;
 // Interest on bank deposits (the broker's cash account) is taxed at 25 %
 // and securities losses do not offset it.
 inline constexpr double kInterestRate = 0.25;
-// Trade Republic withholds the Austrian KESt from this year on.
+// Trade Republic withholds the Austrian KESt from this day on (its Austrian
+// branch opened; what came in before is the customer's to declare).
+inline constexpr long kWithheldFromDay = 20202;   // 2025-04-24
 inline constexpr int kWithheldFromYear = 2025;
+// Shares and fund units bought before this day stay outside the tax on
+// realized gains (§ 124b Z 185 EStG); derivatives have their own day.
+inline constexpr long kNewSharesFromDay = 14975;        // 2011-01-01
+inline constexpr long kNewDerivativesFromDay = 15431;   // 2012-04-01
 // Austrian crypto providers (Bitpanda) must withhold it on income from this
 // year on (income after 31.12.2023).
 inline constexpr int kCryptoWithheldFromYear = 2024;
@@ -103,7 +109,7 @@ struct Event {
     bool domestic = false;
     //! A Trade Republic row: it withholds the KESt from kWithheldFromYear on.
     bool broker = false;
-    //! Income from a fund (an IE/LU ISIN named in the row).
+    //! Income from a fund (the security named in the row is one).
     bool fund = false;
     //! The security an income row names ("" = none, e.g. cash interest).
     std::string named;
@@ -155,7 +161,8 @@ const Received *markOf(const std::vector<Received> &received, const Event &e);
 
 //! Every tax event of [rows], chronological, own-wallet moves paired - but
 //! never a deposit the user marked as someone else's ([received]).
-std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows, const std::vector<Received> &received = {});
+std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows, const std::vector<Received> &received = {},
+                             const AssetKinds &kinds = {});
 
 } // namespace Tax::detail
 

@@ -46,6 +46,7 @@ void BaseTransaction::parseKraken(const std::string &txString) {
             amount = -(cost + fee);
             toCurrencyType = base;
             toAmount = vol;
+            notes = withNotesFee(base, static_cast<double>(feeAmount));
         } else {
             transactionTypeString = "buy";
             transactionType = crypto_purchase;
@@ -78,7 +79,8 @@ void BaseTransaction::parseKraken(const std::string &txString) {
     // currency rides in notes, as on a CDC row).
     if (quote != "EUR" && !quote.empty()) notes = quote;
     // The fee is part of what a buy cost and comes out of what a sale
-    // returns (the rule every source follows).
+    // returns (the rule every source follows); the tax reads it off the tag.
+    if (!buy) notes = withNotesFee(notes.empty() ? "EUR" : notes, static_cast<double>(fee));
     nativeAmount = buy ? cost + fee : cost - fee;
     if (buy) {
         amount = vol;
@@ -143,6 +145,10 @@ bool BaseTransaction::parseKrakenLedger(const std::string &txString, const Krake
     description = "Kraken " + type + (subtype.empty() ? "" : " " + subtype);
     transactionTypeString = type;
     currencyType = asset;
+    // Kraken's opt-in (".M") and yield (".B") balances are lent out, not staked.
+    const std::string held = col(c.asset);
+    if (reward && held.size() > 2 && (held.ends_with(".M") || held.ends_with(".B")))
+        transactionTypeString = kKrakenLendingType;
     if (reward) {
         transactionType = crypto_earn_interest_paid;
         amount = value - fee;

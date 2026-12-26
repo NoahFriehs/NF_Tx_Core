@@ -123,8 +123,17 @@ static void testIncomeTradeRepublicExport() {
 
 static void testIncomeTradeRepublicStatement() {
     SECTION("income: the statement's net income in a withholding year is grossed up like the tax overview");
-    const auto lines = loadFixture("tr_statement.txt");
+    auto lines = loadFixture("tr_statement.txt");
     if (lines.empty()) return;
+    {
+        // January to March 2025: the broker withheld nothing yet.
+        TransactionManager early;
+        early.importTradeRepublic(lines);
+        const auto owed = Tax::income(early.getTransactions(), "");
+        CHECK(owed.rows.size() == 2 && std::fabs(owed.rows[0].gross - 0.46) < 1e-9 && owed.rows[0].withheld == 0.0);
+    }
+    for (auto &l: lines)
+        for (size_t at = l.find("2025"); at != std::string::npos; at = l.find("2025", at)) l.replace(at, 4, "2026");
     TransactionManager tm;
     tm.importTradeRepublic(lines);
     const auto data = Tax::income(tm.getTransactions(), "");

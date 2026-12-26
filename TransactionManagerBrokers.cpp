@@ -2,6 +2,7 @@
 
 #include "TransactionParser.h"
 #include "RowSource.h"
+#include "Util/Ids.h"
 #include <set>
 #include <algorithm>
 #include <ctime>
@@ -613,8 +614,10 @@ std::optional<BaseTransaction> mappedAssetLeg(const MappedCsv::Row &row, const s
         default:
             return std::nullopt;
     }
-    // EUR rows only: the day's rate converts the native of a foreign row, not this tag.
-    if ((row.kind == Kind::Buy || row.kind == Kind::Sell) && row.fee > 0.0 && row.currency == "EUR") {
+    // EUR rows only: the day's rate converts the native of a foreign row, not this tag. A coin sale's tag is read
+    // against its to-side, which stays in the row's currency.
+    if ((row.kind == Kind::Buy || row.kind == Kind::Sell) && row.fee > 0.0 &&
+        (row.currency == "EUR" || (row.kind == Kind::Sell && !IdUtil::isIsin(row.asset)))) {
         TransactionStruct s = tx.getTransactionStruct();
         s.notes = withNotesFee(s.notes, static_cast<double>(row.fee));
         tx.fromTransactionStruct(s);

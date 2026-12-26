@@ -358,7 +358,7 @@ bool BalanceSheet::parseWatchLine(const std::string &line, std::string &outId, W
 
 bool BalanceSheet::parseDeemedLine(const std::string &line, std::string &outId, DeemedDistribution &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
-    if (f.size() != 5 || f[0] != "DD") return false;
+    if ((f.size() != 5 && f.size() != 6) || f[0] != "DD") return false;
     outId = f[1];
     if (!IdUtil::isValidId(outId)) return false;
     int year = 0;
@@ -366,7 +366,10 @@ bool BalanceSheet::parseDeemedLine(const std::string &line, std::string &outId, 
     if (!IdUtil::isIsin(f[3])) return false;
     double eur = 0.0;
     if (!SheetSerde::parseDecimal(f[4], eur) || eur < 0.0) return false;
+    int y = 0, m = 0, d = 0;
+    if (f.size() == 6 && (!SheetSerde::parseDate(f[5], y, m, d) || y != year)) return false;
     out = DeemedDistribution();
+    if (f.size() == 6) out.day = f[5];
     out.id = outId;
     out.year = year;
     out.isin = f[3];
@@ -593,8 +596,21 @@ std::string BalanceSheet::taxOptionLine(const TaxOption &t) {
 }
 
 std::string BalanceSheet::deemedLine(const DeemedDistribution &d) {
-    return "DD;" + d.id + ";" + std::to_string(d.year) + ";" + d.isin + ";" + SheetSerde::formatEntry(d.eur);
+    return "DD;" + d.id + ";" + std::to_string(d.year) + ";" + d.isin + ";" + SheetSerde::formatEntry(d.eur) +
+           (d.day.empty() ? "" : ";" + d.day);
 }
+
+bool BalanceSheet::parseTaxAssetKindLine(const std::string &line, std::string &outId, TaxAssetKind &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "AK") return false;
+    outId = f[1];
+    if (!IdUtil::isValidId(outId) || !IdUtil::isIsin(f[2])) return false;
+    if (f[3] != "SHARE" && f[3] != "FUND" && f[3] != "DERIVATIVE") return false;
+    out = {outId, f[2], f[3]};
+    return true;
+}
+
+std::string BalanceSheet::taxAssetKindLine(const TaxAssetKind &k) { return "AK;" + k.id + ";" + k.isin + ";" + k.kind; }
 
 std::string BalanceSheet::watchLine(const WatchItem &w) {
     return "W;" + w.id + ";" + w.symbol + ";" + w.added;

@@ -31,15 +31,22 @@ constexpr double kCreditableWhtRate = 0.15;
 //! [foreignWht] = year -> the entered foreign withholding tax (EUR). Lines:
 //!   "KZ;<year>;<code>;<amount>;<ref>" a Kennzahl with a non-zero amount;
 //!       ref = the Tax drill-down ref of its rows ("SSELL:2024", "-" = none)
+//!       (982 / 995 and 895 / 896 = the derivatives' gains and losses, point
+//!       1.3.3; 984 / 998 = the creditable foreign tax)
 //!   "KN;<year>;<code>;<arg>" a note: FORM (the year is past the newest
 //!       checked form: placed per form <arg>), NOFORM (before the first
 //!       checked form: no numbers), WITHHELD (the "mit KESt-Abzug" figures
-//!       are final - only for a loss offset), FOREIGN_WHT (foreign dividends
+//!       are final unless the broker used flat values - only for a loss
+//!       offset; <arg> = the KESt in KZ 899 on bank interest, which takes no
+//!       part in one, "-" = none), LOSS_OFFSET (<arg> = self-declared losses
+//!       that could bring back KESt withheld on other income), FOREIGN_WHT (foreign dividends
 //!       without an entered withholding tax), WHT_CAPPED (the entry was
 //!       capped at 15 % of the foreign dividends, <arg> = the entry),
+//!       WHT_LOSS (the same, because losses used up a part of the dividends),
 //!       CRYPTO_INCOME (rewards at 0 cost: taxed on sale, KZ 172 needs
-//!       lending interest only), FREIGRENZE (the self-declared total is at
-//!       most 22 EUR: nothing needs declaring), and the Tax warnings
+//!       lending interest only), FREIGRENZE (all capital income is at most
+//!       22 EUR, known in full, and no loss could bring tax back: nothing
+//!       needs declaring), and the Tax warnings
 //!       INCOMPLETE / DEEMED / NETSALE / UNCOVERED for the year; for the
 //!       old regime: SPEC (E1 KZ 801 holds speculation income, taxed at the
 //!       progressive rate with the other income), SPEC_FREI (the year's

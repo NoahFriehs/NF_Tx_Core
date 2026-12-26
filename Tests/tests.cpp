@@ -106,6 +106,7 @@ void testSafety();
 void testCutParse();
 void testImportRules();
 void testTaxRules();
+void testTaxLaw();
 void testOnchainProfile();
 void testOnchainRowsOfTwoAddresses();
 void testBlockPitFixture();
@@ -288,6 +289,7 @@ int main() {
     testCutParse();
     testImportRules();
     testTaxRules();
+    testTaxLaw();
 
     std::printf("\n%d checks, %d failure%s\n", g_checks, g_failures,
                 g_failures == 1 ? "" : "s");

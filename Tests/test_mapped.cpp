@@ -219,7 +219,7 @@ static void testMappedBroker() {
         const auto tax = Tax::compute(sale.getTransactions(), "");
         const auto has = [&](const std::string &line) { return std::find(tax.begin(), tax.end(), line) != tax.end(); };
         CHECK(has("TSD;2025-03-01;IE00B4L5Y983;10;2000;1000;1000"));
-        CHECK(has("TK;2025;D;1000;0;0;0;0;0;275"));
+        CHECK(has("TK;2025;D;1000;0;0;0;0;0;275;0;0;0"));
         // The money is what moved: 1001.50 paid, 1722.50 received.
         CHECK_NEAR(static_cast<double>(sale.getWallets().at("IE00B4L5Y983").getMoneySpent()), 1001.5 - 1722.5, 1e-9);
     }
@@ -236,7 +236,7 @@ static void testMappedBroker() {
                                 usd) == 2);
         TransactionParser::setFxRates({});
         const auto tax = Tax::compute(sale.getTransactions(), "");
-        CHECK(std::find(tax.begin(), tax.end(), "TK;2025;D;500;0;0;0;0;0;137.5") != tax.end());
+        CHECK(std::find(tax.begin(), tax.end(), "TK;2025;D;500;0;0;0;0;0;137.5;0;0;0") != tax.end());
     }
 
     // A transfer on a money account is money in or out, by the file's sign or by its kind.
@@ -331,7 +331,7 @@ static void testMappedForeignCurrency() {
         tm.calculateWalletBalances();
         size_t needRate = 0;
         for (const auto &tx: tm.getTransactions())
-            if (tx.getNotes() == "USD" && tx.getCurrencyType() != "USD") ++needRate;
+            if (leadingNotesCurrency(tx.getNotes()) == "USD" && tx.getCurrencyType() != "USD") ++needRate;
         CHECK(needRate == 2);
         CHECK(tm.getWallets().count("USD") == 1);
         // Only the BTC cost counts: the USD cash wallet is no asset bought.
@@ -349,7 +349,7 @@ static void testMappedForeignCurrency() {
     for (const auto &tx: tm.getTransactions()) {
         if (tx.getTransactionType() == crypto_viban_exchange) {
             sale = true;
-            CHECK(tx.getNotes() == "EUR (USD -109.5)");
+            CHECK(tx.getNotes() == "EUR (USD -109.5) | Fee: 0.5");
             CHECK(tx.getToCurrencyType() == "USD");
         }
         if (tx.getTransactionType() == crypto_purchase) CHECK(tx.getNotes() == "EUR (USD 251.25)");

@@ -61,6 +61,7 @@ public:
     const std::vector<DeemedDistribution> &getDeemed() const { return deemed_; }
     const std::vector<ForeignTax> &getForeignTax() const { return foreignTax_; }
     const std::vector<TaxOption> &getTaxOptions() const { return taxOptions_; }
+    const std::vector<TaxAssetKind> &getTaxAssetKinds() const { return taxAssetKinds_; }
     const std::vector<TaxPrice> &getTaxPrices() const { return taxPrices_; }
     const std::vector<BankBalance> &getBankBalances() const { return bankBalances_; }
     //! The account of a renamed import profile keeps its known balance.
@@ -235,7 +236,7 @@ public:
     //! The watchlist line (kind "W"):
     //!   W;<id>;<symbol>;<added YYYY-MM-DD>
     //! The KIND PREFIX selects the collection; this build activates
-    //! "L", "A", "G", "AL", "S", "T", "CM", "MA", "BG", "W", "DD", "QW", "TO", "TP", "GI", "FS", "BK", "FL", "OA" and "MP" (a mapping
+    //! "L", "A", "G", "AL", "S", "T", "CM", "MA", "BG", "W", "DD", "QW", "TO", "AK", "TP", "GI", "FS", "BK", "FL", "OA" and "MP" (a mapping
     //! profile, MappedCsv::toLine) ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a
     //! rejected line (bad shape/text/number/date/category, or a kind this
     //! build does not activate) leaves the sheet completely untouched and
@@ -356,6 +357,8 @@ private:
     //! option, NEUFIRST = the year's sales take Neu before Alt.
     static bool parseTaxOptionLine(const std::string &line, std::string &outId, TaxOption &out);
     static std::string taxOptionLine(const TaxOption &t);
+    static bool parseTaxAssetKindLine(const std::string &line, std::string &outId, TaxAssetKind &out);
+    static std::string taxAssetKindLine(const TaxAssetKind &k);
     //! "FS;<id>;<isin>;<COUNTRY|REGION|SECTOR>;<key>=<pct>|<key>=<pct>..." -
     //! keys without '=' / '|', percents > 0, at most 100 in sum.
     static bool parseFundSplitLine(const std::string &line, std::string &outId, FundSplit &out);
@@ -388,6 +391,7 @@ private:
     std::vector<DeemedDistribution> deemed_;
     std::vector<ForeignTax> foreignTax_;
     std::vector<TaxOption> taxOptions_;
+    std::vector<TaxAssetKind> taxAssetKinds_;
     std::vector<TaxPrice> taxPrices_;
     std::vector<BankBalance> bankBalances_;
     std::vector<FlowMark> flowMarks_;

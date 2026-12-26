@@ -815,7 +815,7 @@ void testTaxSecurities() {
                 row("2025-03-02 10:00:00", "EUR", -5.5, -5.5, "Trade Republic Steuern"),
                 // From 2025 the statement shows interest net of the 25 % KESt:
                 // 7.50 received = 10 gross, 2.50 withheld.
-                row("2025-04-01 10:00:00", "EUR", 7.5, 0, "Trade Republic Zinsen"),
+                row("2025-04-25 10:00:00", "EUR", 7.5, 0, "Trade Republic Zinsen"),
                 // A debit typed "Ertrag" (TR's "Dividend equivalent"): the KESt
                 // on a fund's deemed distribution - 2.75 tax = 10 deemed income,
                 // which also raises the fund's basis.
@@ -855,8 +855,8 @@ void testTaxSecurities() {
         // The fund's deemed distribution for 2024 entered: taxed in 2024,
         // the flag goes, and the basis of the 15 shares held rises by it
         // (1650 + 30), so the 2025 sale is not taxed on it again.
-        const std::map<std::pair<int, std::string>, double> deemed2024{{{2024, "IE00B4L5Y983"}, 30.0}};
-        const std::map<std::pair<int, std::string>, double> deemed2023{{{2023, "IE00B4L5Y983"}, 99.0}};
+        const Tax::DeemedEntries deemed2024{{{2024, "IE00B4L5Y983"}, 30.0}};
+        const Tax::DeemedEntries deemed2023{{{2023, "IE00B4L5Y983"}, 99.0}};
         const auto withDeemed = Tax::compute(rows, "", deemed2024);
         auto hasD = [&withDeemed](const std::string &line) {
             return std::find(withDeemed.begin(), withDeemed.end(), line) != withDeemed.end();
@@ -884,6 +884,7 @@ void testTaxSecurities() {
             s.transactionTypeString = kind;
             s.transactionType = ttConverter(kind);
             s.notes = "EUR";
+            s.transactionHash = "trc:" + std::to_string(s.transactionId);
             s.description = description;
             BaseTransaction tx;
             tx.setTransactionData(s);
@@ -892,8 +893,8 @@ void testTaxSecurities() {
         const std::string share = "IE00B4L5Y983", flat = "LU0274208692", none = "IE00BK5BQT80";
         const std::vector<BaseTransaction> rows{
                 row("2024-02-01 10:00:00", share.c_str(), 10, 1000, "crypto_purchase"),
-                row("2025-01-10 10:00:00", flat.c_str(), 2, 200, "crypto_purchase"),
-                row("2025-01-10 10:00:00", none.c_str(), 3, 300, "crypto_purchase"),
+                row("2025-04-28 10:00:00", flat.c_str(), 2, 200, "crypto_purchase"),
+                row("2025-04-28 10:00:00", none.c_str(), 3, 300, "crypto_purchase"),
                 // 2.75 KESt = 10 deemed income on 10 shares: 1 per share. It
                 // covers 2024 (before the withholding years: no effect).
                 row("2025-05-01 10:00:00", "EUR", -2.75, 0, "Trade Republic Ertrag", "Dividend equivalent for ISIN " + share),
@@ -913,7 +914,7 @@ void testTaxSecurities() {
 
         const std::string prices = "PX;" + flat + ";2024-12-31;100|PX;" + flat + ";2025-12-31;110|PX;" + flat +
                                    ";2026-12-31;160";
-        const std::map<std::pair<int, std::string>, double> entered{
+        const Tax::DeemedEntries entered{
                 {{2025, share}, 30.0}, {{2026, share}, 40.0}, {{2025, none}, 12.0}};
         const auto out = Tax::compute(rows, prices, entered, {}, {}, 2027);
         auto has = [&out](const std::string &line) {
@@ -1690,7 +1691,7 @@ void testTradeRepublicStatement() {
         for (const auto &l: Tax::compute(tm.getTransactions(), "")) {
             if (l.find("LU1681043599") == std::string::npos) continue;
             if (l.rfind("TSD;", 0) == 0) sale = l;
-            else if (l.rfind("TI;", 0) != 0 && l.rfind("TW;", 0) != 0) etfInCrypto = true;
+            else if (l.rfind("TI;", 0) != 0 && l.rfind("TW;", 0) != 0 && l.rfind("TSK;", 0) != 0) etfInCrypto = true;
         }
         CHECK(!etfInCrypto);
         CHECK(sale.rfind("TSD;", 0) == 0 && sale.find(";LU1681043599;1;500;") != std::string::npos);
@@ -1898,7 +1899,7 @@ static std::vector<std::string> withUnreadableLine(std::vector<std::string> stat
 void testTradeRepublicExport() {
     SECTION("trade republic export: detected, booked gross with tax rows, positions from the columns");
     {
-        const auto lines = loadFixture("tr_transactions.csv");
+        const auto lines = afterTrSwitch(loadFixture("tr_transactions.csv"));
         CHECK(TrStatement::looksLikeCsv(lines));
         CHECK(!TrStatement::looksLikeStatement(lines));
         CHECK(TransactionParser::detectMode(lines) == Mode::TradeRepublic);
@@ -1932,8 +1933,8 @@ void testTradeRepublicExport() {
         CHECK(has("TS;2025;105;0;4;2;121;33.225;34.05;WITHHELD;2;10"));
         // The order fee is neither cost nor a deduction from the proceeds;
         // the deemed income raised the basis.
-        CHECK(has("TSD;2025-04-01;IE00B4L5Y983;2;300;205;95"));
-        CHECK(has("TSD;2025-04-02;LU3176111881;1;110;100;10"));
+        CHECK(has("TSD;2025-08-01;IE00B4L5Y983;2;300;205;95"));
+        CHECK(has("TSD;2025-08-02;LU3176111881;1;110;100;10"));
         // The fee rides in the notes after the currency (save, export, cloud).
         size_t feeRows = 0;
         for (const auto &tx: tm.getTransactions()) {

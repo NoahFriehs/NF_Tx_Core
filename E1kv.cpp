@@ -26,6 +26,9 @@ std::string cents(double v) {
 
 struct Figures {
     double gains = 0, losses = 0, dividends = 0, fund = 0, interest = 0, deemed = 0, withheld = 0;
+    double derivGains = 0, derivLosses = 0, netDividends = 0;
+    //! What a loss may offset (§ 27 Abs 8 EStG), before the losses.
+    double income() const { return gains + dividends + fund + deemed; }
     bool any = false;
 };
 
@@ -37,8 +40,9 @@ struct YearData {
     bool cryptoHeld = false;
     int rewards = 0;
     bool crypto = false;
-    //! Sales in no figure: the year's income is not known in full.
-    bool leftOut = false;
+    //! Sales in no figure, a price, a fund's income or a cost missing: the
+    //! year's income is not known in full.
+    bool incomplete = false;
     Figures foreign, domestic;
     std::vector<std::pair<std::string, std::string>> warnings;
 };
@@ -93,12 +97,20 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
             s.interest = num(f[7]);
             s.deemed = num(f[8]);
             s.withheld = num(f[9]);
+            if (f.size() >= 13) {
+                s.derivGains = num(f[10]);
+                s.derivLosses = num(f[11]);
+                s.netDividends = num(f[12]);
+            }
+        } else if (f[0] == "TW" && f.size() >= 4 && f[1] == "UNPAIREDIN") {
+            // Valued on arrival, not at cost: named by the overview's own check.
+            if (whole(f[2], year)) years[year].incomplete = true;
         } else if (f[0] == "TW" && f.size() >= 4 &&
                    (f[1] == "INCOMPLETE" || f[1] == "DEEMED" || f[1] == "NETSALE" || f[1] == "OPT2022" ||
                     f[1] == "OPT2022ON" || f[1] == "OLDREWARD" || f[1] == "LEFTOUT" || f[1] == "UNCOVEREDIN")) {
             if (!whole(f[2], year)) continue;
             years[year].warnings.emplace_back(f[1] == "UNCOVEREDIN" ? "UNCOVERED" : f[1], f[3]);
-            if (f[1] == "LEFTOUT") years[year].leftOut = true;
+            if (f[1] == "LEFTOUT" || f[1] == "INCOMPLETE" || f[1] == "DEEMED" || f[1] == "NETSALE") years[year].incomplete = true;
         }
     }
 
@@ -144,8 +156,10 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
 
         // Self-declared securities income ("ohne KESt-Abzug").
         const Figures &fo = y.foreign;
-        kz(994, fo.gains, "SSELL:" + y4);
-        kz(892, fo.losses, "SSELL:" + y4);
+        kz(994, fo.gains - fo.derivGains, "SSELL:" + y4);
+        kz(892, fo.losses - fo.derivLosses, "SSELL:" + y4);
+        kz(995, fo.derivGains, "SSELL:" + y4);
+        kz(896, fo.derivLosses, "SSELL:" + y4);
         kz(863, fo.dividends, "DIV:" + y4);
         kz(898, fo.fund, "DIV:" + y4);
         kz(937, fo.deemed, "-");
@@ -153,35 +167,58 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
 
         // Income the KESt was withheld on: final, declared only to offset losses.
         const Figures &d = y.domestic;
-        kz(981, d.gains, "SSELL:" + y4);
-        kz(891, d.losses, "SSELL:" + y4);
+        kz(981, d.gains - d.derivGains, "SSELL:" + y4);
+        kz(891, d.losses - d.derivLosses, "SSELL:" + y4);
+        kz(982, d.derivGains, "SSELL:" + y4);
+        kz(895, d.derivLosses, "SSELL:" + y4);
         kz(862, d.dividends, "DIV:" + y4);
         kz(897, d.fund, "DIV:" + y4);
         kz(936, d.deemed, "-");
         kz(860, d.interest, "INT:" + y4);
-        kz(899, d.withheld + y.cryptoWithheld, "TAXPAID:" + y4);
-        if (d.any || y.cryptoHeld) kn("WITHHELD", "-");
+        // The entered foreign tax belongs to both columns by their dividends.
+        // A statement's net dividend hides it in the KESt grossed up from it:
+        // that part is credited in 984, not in 899.
+        const auto wht = foreignWht.find(year);
+        const double entered = wht != foreignWht.end() ? wht->second : 0.0;
+        const double allDividends = fo.dividends + d.dividends;
+        const double entryHeld = allDividends > 0 ? entered * d.dividends / allDividends : 0.0;
+        const double inKest = d.dividends > 0 ? entryHeld * d.netDividends / d.dividends : 0.0;
+        const double creditHeld = std::min(inKest, d.netDividends * kCreditableWhtRate);
+        kz(984, creditHeld, "-");
+        kz(899, d.withheld + y.cryptoWithheld - creditHeld, "TAXPAID:" + y4);
+        const double onInterest = std::min(d.withheld, d.interest * 0.25);
+        if (d.any || y.cryptoHeld) kn("WITHHELD", onInterest > 0.005 ? cents(onInterest) : "-");
         if (y.taxUnknown > 0) kn("NOTAXROW", std::to_string(y.taxUnknown));
 
         // 1.6 creditable foreign tax on 27.5 % income, without KESt (998).
-        const double foreignDividends = fo.dividends + fo.fund;
-        const auto wht = foreignWht.find(year);
-        if (wht != foreignWht.end() && wht->second > 0) {
-            const double cap = foreignDividends * kCreditableWhtRate;
-            kz(998, std::min(wht->second, cap), "-");
-            if (wht->second > cap + 0.005) kn("WHT_CAPPED", cents(wht->second));
-        } else if (foreignDividends > 0.005) {
-            kn("FOREIGN_WHT", "-");
+        // Losses beyond the other income use up dividends, whose foreign tax
+        // is then no longer creditable (the form's note 22).
+        const double foreignIncome = fo.dividends + fo.fund + fo.deemed;
+        const double otherIncome = ownGains + ownIncome + fo.gains;
+        const double lossesLeft = std::max(0.0, ownLosses + fo.losses - otherIncome);
+        const double entryOwn = entered - entryHeld;
+        if (entryOwn > 0.005) {
+            const double cap = std::max(0.0, foreignIncome - lossesLeft) * kCreditableWhtRate;
+            kz(998, std::min(entryOwn, cap), "-");
+            if (entryOwn > cap + 0.005)
+                kn(foreignIncome > 0.005 && lossesLeft > 0.005 ? "WHT_LOSS" : "WHT_CAPPED", cents(entryOwn));
         }
+        if (entered <= 0 && (fo.dividends + fo.fund > 0.005 || d.netDividends > 0.005)) kn("FOREIGN_WHT", "-");
 
-        const double declared = ownGains - ownLosses + ownIncome + fo.gains - fo.losses + fo.dividends + fo.fund +
-                                fo.deemed + fo.interest;
+        const double declared = ownGains - ownLosses + ownIncome + fo.income() - fo.losses + fo.interest;
+        const double held = y.heldGains - y.heldLosses + y.heldIncome + d.income() - d.losses + d.interest;
         // 2021's E1kv has no crypto point: crypto alone declares nothing there.
         // Nor does crypto the provider already withheld on.
         const bool allHeld = y.cryptoHeld && std::fabs(ownGains) + std::fabs(ownLosses) + std::fabs(ownIncome) < 0.005;
         const bool kvCrypto = y.crypto && !allHeld && year >= kFirstCryptoFormYear;
         // Not with an E1 speculation amount: that one must be declared.
-        if ((kvCrypto || fo.any) && !y.leftOut && declared <= 22.0 && spec <= 0.005) kn("FREIGRENZE", cents(declared));
+        // A loss beyond the self-declared income brings back KESt withheld on the rest.
+        const double spareLoss = std::max(0.0, ownLosses + fo.losses - otherIncome - foreignIncome);
+        const bool refund = spareLoss > 0.005 && y.heldGains + y.heldIncome + d.income() > 0.005;
+        if (refund) kn("LOSS_OFFSET", cents(spareLoss));
+        // The 22 EUR hold for all capital income together (§ 39 Abs 1 EStG).
+        if ((kvCrypto || fo.any) && !y.incomplete && !refund && declared + std::max(0.0, held) <= 22.0 && spec <= 0.005)
+            kn("FREIGRENZE", cents(declared + std::max(0.0, held)));
         for (const auto &[code, arg]: y.warnings) kn(code, arg);
     }
     return out;

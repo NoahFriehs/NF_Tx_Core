@@ -23,6 +23,9 @@ namespace RowSourceTag {
     inline const char *const kBank = "bank";
 }
 
+//! The type string of a Kraken reward for coins lent out (no staking).
+inline constexpr const char *kKrakenLendingType = "Lending";
+
 //! The hash prefixes the import builders write: a manual row, a mapped
 //! import row and a mapped row from a domestic (tax-withholding) broker.
 namespace RowHash {

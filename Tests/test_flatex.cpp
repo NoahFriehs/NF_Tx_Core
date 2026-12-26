@@ -146,7 +146,7 @@ void testFlatexNotes() {
         }
         CHECK(!sold.empty());
         CHECK(scope.rfind("TK;2026;D;", 0) == 0);
-        CHECK(scope.size() > 5 && scope.substr(scope.rfind(';') + 1) == "6.07");
+        CHECK(TextUtil::splitRaw(scope, ';').size() > 9 && TextUtil::splitRaw(scope, ';')[9] == "6.07");
     }
 
     SECTION("flatex: the C surface starts a model and adds onto one");
