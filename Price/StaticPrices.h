@@ -168,14 +168,16 @@ public:
         // is the gram price of 2026-12-20 (PAX Gold per ounce / 31.1035).
         // CAT = Simon's Cat and NFT = APENFT since 2026-12-11.
     }
+
+    //! Offline lookup: the table price, 0.0 for unknown symbols (never an
+    //! invented price). One table for the process: a series asks once per coin and day.
+    static double priceOf(const std::string &symbol) {
+        static const StaticPrices table;
+        const auto it = table.prices.find(symbol);
+        return it != table.prices.end() ? it->second : 0.0;
+    }
 };
 
-//! Offline lookup: the table price, 0.0 for unknown symbols (never an
-//! invented price).
-inline double getPrice(const std::string &symbol) {
-    StaticPrices staticPrices;
-    auto it = staticPrices.prices.find(symbol);
-    return it != staticPrices.prices.end() ? it->second : 0.0;
-}
+inline double getPrice(const std::string &symbol) { return StaticPrices::priceOf(symbol); }
 
 #endif // NF_TX_CORE_STATICPRICES_H

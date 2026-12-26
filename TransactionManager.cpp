@@ -110,7 +110,8 @@ std::map<std::string, double> TransactionManager::getWalletValues() const {
 std::set<std::string> TransactionManager::getUnpricedHeld() const {
     std::set<std::string> out;
     for (const auto &[currency, balance]: walletBalanceMap)
-        if (currency != "EUR" && std::fabs(static_cast<double>(balance.balance)) > 1e-9 && !(balance.nativeBalance > 0))
+        if (currency != "EUR" && std::fabs(static_cast<double>(balance.balance)) > 1e-9 &&
+            !(assetValue.getPrice(balance.currencyType) > 0))
             out.insert(currency);
     return out;
 }

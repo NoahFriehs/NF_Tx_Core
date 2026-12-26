@@ -6,8 +6,6 @@
 
 AssetValue::AssetValue() = default;
 
-class StaticPrices;
-
 double AssetValue::getPrice(const std::string &symbol) const {
     // The price hierarchy, pinned in one place and identical offline and
     // online: fresh (5-minute TTL) -> stale (any age) -> static baseline
@@ -28,12 +26,7 @@ double AssetValue::getPrice(const std::string &symbol) const {
         return stale;
     }
 
-    StaticPrices staticPrices;
-
-    // find() instead of operator[]: the static table is a read-only fallback
-    // (unknown symbols price at 0.0, same as the old operator[] default).
-    auto it = staticPrices.prices.find(symbol);
-    return it != staticPrices.prices.end() ? it->second : 0.0;
+    return StaticPrices::priceOf(symbol);
 }
 
 void AssetValue::ageCacheEntryForTest(const std::string &symbol, long long ageSeconds) {

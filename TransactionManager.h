@@ -355,7 +355,8 @@ public:
     //! [getTotalValueOfAssetsIncludingBuffer]: a negative buffer counts 0.
     std::map<std::string, double> getWalletValues() const;
 
-    //! The currencies held (non-zero amount) whose wallet value is not positive: no price.
+    //! The currencies held (non-zero amount) without a price. A balance below
+    //! zero (an incomplete export) has a negative value, yet a price.
     std::set<std::string> getUnpricedHeld() const;
 
     //! A mapped card wallet's new name (its profile was renamed): the wallet,

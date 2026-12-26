@@ -52,7 +52,8 @@ public:
 
     void updateTransaction(BaseTransaction &transaction);
 
-    void removeTransaction(BaseTransaction &transaction);
+    //! Takes one copy of the row out; false = the wallet holds none.
+    bool removeTransaction(BaseTransaction &transaction);
 
     //! Return the wallet transactions (copy)
     std::vector<BaseTransaction> getTransactions() const;

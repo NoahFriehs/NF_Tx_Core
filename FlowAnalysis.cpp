@@ -171,6 +171,17 @@ double median(std::vector<double> v) {
     return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0;
 }
 
+//! True for a cash row that never moved between the bank and the broker: what
+//! the broker's card paid or got back, a fee, a tax, an order's cash. It is
+//! booked like a payout (its native is its amount), only its kind tells.
+bool staysAtBroker(const BaseTransaction &tx, const std::string &source) {
+    const std::string kind = RowHash::mappedKind(tx.getTransactionHash());
+    if (kind == "FEE" || kind == "TAX" || kind == "CARD") return true;
+    const std::string &type = tx.getTransactionTypeString();
+    return source == RowSourceTag::kTradeRepublic &&
+           (type == "Trade Republic Kartentransaktion" || type == "Trade Republic Handel");
+}
+
 //! The broker / exchange rows: deposits and payouts of EUR cash that are no
 //! trade's cash leg, and buys no cash leg of the same source paid for.
 std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
@@ -207,6 +218,7 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
                              d.transactionTypeOrdinal == crypto_withdrawal);
         if (d.currencyType == "EUR") {
             if (tradeStamps.count(stamp) > 0 && !transfer(tx)) continue;   // a trade's cash leg
+            if (staysAtBroker(tx, o.source)) continue;
             // Earnings put no money in (their "spent" is 0).
             if (blockPitTransfer) o.role = d.amount > 0 ? Role::Deposit : Role::Payout;
             // Bitpanda's own rows carry none either; only a deposit or a

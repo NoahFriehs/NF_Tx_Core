@@ -736,7 +736,10 @@ void TransactionManager::redrawSwapCosts() {
         for (size_t i = 0; i < rows.size(); ++i) {
             const auto type = rows[i].getTransactionType();
             any = any || type == crypto_wallet_swap_debited;
-            if (type == STRING && rows[i].getToAmount() > 0.0L && !rows[i].getToCurrencyType().empty())
+            // A coin swapped into itself (Kraken's staked ETH2.S is ETH) has both
+            // copies in one wallet: plain rows, their cost cancels out.
+            if (type == STRING && rows[i].getToAmount() > 0.0L && !rows[i].getToCurrencyType().empty() &&
+                rows[i].getToCurrencyType() != rows[i].getCurrencyType())
                 credits[rows[i].getTransactionId()] = {w, i};
         }
     }
@@ -756,6 +759,8 @@ void TransactionManager::redrawSwapCosts() {
             const auto credit = type == STRING ? credits.find(id) : credits.end();
             if (tx.isExcludedFromTotals()) {
                 phase = Step::In;
+            } else if (isThirdTokenFeeCopy(tx)) {
+                // Keeps the type of the row it was paid for, but is only a fee: it goes out.
             } else if (type == crypto_wallet_swap_debited) {
                 phase = Step::Swap;
             } else if (type == crypto_wallet_swap_credited) {

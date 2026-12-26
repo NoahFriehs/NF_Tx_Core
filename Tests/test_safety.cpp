@@ -228,6 +228,37 @@ void testAlertsWithoutPrice() {
     DataHolder::getInstance().resetForTests();
 }
 
+void testNegativeBalanceHasAPrice() {
+    SECTION("unpriced: a priced wallet below zero is no missing price, a reached goal re-arms");
+    DataHolder::getInstance().resetForTests();
+    const std::vector<std::string> data{CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase"),
+                                        cdcLine("2024-01-02 10:00:00", "ETH", "-2", "20", "crypto_withdrawal")};
+    CHECK(initWithData(data, static_cast<int>(Mode::CDC), "tests.log", 0));
+    TransactionManager *tm = DataHolder::getInstance().getTransactionManager();
+    const auto price = [&](double btc, double eth) {
+        std::vector<double> prices;
+        for (const auto &c: tm->getCurrencies()) prices.push_back(c == "BTC" ? btc : c == "ETH" ? eth : 1.0);
+        tm->setPrices(prices);
+        tm->calculateWalletBalances();
+    };
+    price(1000.0, 5.0);
+    CHECK(tm->getWallets().at("ETH").getBalance() < 0.0L);
+    CHECK(tm->getUnpricedHeld().empty());
+    const auto look = coreQuery("LOOKTHROUGH;COUNTRY;");
+    CHECK(!look.empty());
+    CHECK(std::none_of(look.begin(), look.end(), [](const std::string &l) { return l.rfind("LU;", 0) == 0; }));
+    CHECK(sheetSet("G;g1;Fund;500;-;ASSETS"));
+    CHECK(DataHolder::getInstance().alertCheck().size() == 1);
+    price(100.0, 5.0);
+    CHECK(DataHolder::getInstance().alertCheck().empty());
+    price(1000.0, 5.0);
+    CHECK(DataHolder::getInstance().alertCheck().size() == 1);   // reached again
+    // Below zero and without a price: still named.
+    price(1000.0, 0.0);
+    CHECK(tm->getUnpricedHeld() == std::set<std::string>{"ETH"});
+    DataHolder::getInstance().resetForTests();
+}
+
 void testKeepNothing() {
     SECTION("keep nothing: no save, no auto-save and no log line reaches the disk until it is switched back");
     const std::string dir = freshDir("keep");
@@ -356,6 +387,7 @@ void testSafety() {
     testTaxOptionKeepsManualRows();
     testKeepNothing();
     testAlertsWithoutPrice();
+    testNegativeBalanceHasAPrice();
     testDamagedSaveKeepsSheet();
     testTradeWithoutSides();
     testSheetTextsSurviveLoad();

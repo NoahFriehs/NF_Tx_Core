@@ -1003,6 +1003,45 @@ static void testFlowDayOnlyBroker() {
     CHECK(field(monthLine(out, "2025-01"), 3) == "0");
 }
 
+static void testFlowBrokerSpending() {
+    SECTION("flows: card payments, refunds and fees at a broker are no payouts or deposits of a bank row");
+    std::vector<std::string> tr = {trLines().front(), trRow("2025-03-10", "CARD_TRANSACTION", "-50.000000", "c01"),
+                                   trRow("2025-04-10", "CARD_TRANSACTION", "-20.000000", "c02"),
+                                   trRow("2025-05-10", "CARD_TRANSACTION", "30.000000", "c03")};
+    const char *friendIban = "AT000000000000000088";
+    CHECK(initWithData(std::vector<std::string>{kStmkHeader,
+                                                bankRow("11.03.2025", "Friend", friendIban, "50,00", "Essen", "P1"),
+                                                bankRow("11.04.2025", "Friend", friendIban, "20,00", "Kino", "P2"),
+                                                bankRow("12.05.2025", "Strom AG", "", "-30,00", "Strom", "P3"),
+                                                bankRow("20.05.2025", "Friend", friendIban, "77,00", "Urlaub", "P4")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(tr, Mode::TradeRepublic, "tests.log", 0));
+    const auto cards = coreQuery("FLOWS");
+    CHECK(std::none_of(cards.begin(), cards.end(), [](const std::string &l) { return l.find(";INVEST;") != std::string::npos; }));
+    CHECK(field(monthLine(cards, "2025-03"), 2) == "50");
+    CHECK(field(monthLine(cards, "2025-04"), 2) == "20");
+    CHECK(field(monthLine(cards, "2025-05"), 2) == "77");
+    CHECK(field(monthLine(cards, "2025-05"), 3) == "30");
+    clearAll();
+
+    const auto row = [](const std::string &hash, const char *type, const char *source) {
+        return flowRow(3, 10, "EUR", -12, -12, hash, STRING, type, source);
+    };
+    const std::vector<std::string> paid = {bankRow("11.03.2025", "Friend", friendIban, "12,00", "Kaffee", "P5")};
+    for (const auto &spent: {row("mp:brk:FEE:1", "Broker FEE", RowSourceTag::kMapped),
+                             row("mp:brk:TAX:1", "Broker TAX", RowSourceTag::kMapped),
+                             row("mp:brk:CARD:1", "Broker CARD", RowSourceTag::kMapped),
+                             // A private-market order: the cash stays at the broker.
+                             row("tr:x:1", "Trade Republic Handel", RowSourceTag::kTradeRepublic)}) {
+        const auto out = flowsWith(paid, {}, {spent});
+        CHECK(std::none_of(out.begin(), out.end(), [](const std::string &l) { return l.find(";INVEST;") != std::string::npos; }));
+        CHECK(field(monthLine(out, "2025-03"), 2) == "12");
+    }
+    // A withdrawal still is one.
+    const auto payout = flowsWith(paid, {}, {row("mp:brk:WITHDRAWAL:1", "Broker WITHDRAWAL", RowSourceTag::kMapped)});
+    CHECK(field(monthLine(payout, "2025-03"), 2) == "0");
+}
+
 static void testFlowCutMonths() {
     SECTION("flows: a cut first month and a missing statement with a card payment stay out of the averages");
     const auto bankOf = [](int firstMonth, int skip) {
@@ -1089,5 +1128,6 @@ void testFlows() {
     testFlowBatches();
     testFlowTopUpTakesTheClosestDay();
     testFlowDayOnlyBroker();
+    testFlowBrokerSpending();
     testFlowCutMonths();
 }

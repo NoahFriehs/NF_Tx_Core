@@ -954,6 +954,48 @@ void testSwapCostInDateOrder() {
                         bpLine("01.03.2024 10:00:00", "Kraken", "Trade", "EUR", "100", "BTC", "1")}, {});
     CHECK_NEAR(spent(*chain, "SOL"), 100.0, 1e-9);
     CHECK_NEAR(spent(*chain, "USDT"), 0.0, 1e-9);
+
+    SECTION("swap cost: a migration's fee in a third coin is no second migrated coin");
+    for (const bool onCredit: {false, true}) {
+        const char *feeCoin = "BEST", *fee = "5";
+        auto feeTm = build({bpLine("20.03.2024 10:00:00", "Bitpanda", "Deposit", "", "", "NEW", "20",
+                                   onCredit ? feeCoin : "", onCredit ? fee : "", "Merger Crypto"),
+                            bpLine("20.03.2024 10:00:00", "Bitpanda", "Withdrawal", "OLD", "10", "", "",
+                                   onCredit ? "" : feeCoin, onCredit ? "" : fee, "Merger Crypto"),
+                            bpLine("03.03.2024 10:00:00", "Bitpanda", "Airdrop", "", "", "OLD", "5"),
+                            bpLine("02.03.2024 10:00:00", "Bitpanda", "Trade", "EUR", "50", "BEST", "50"),
+                            bpLine("01.03.2024 10:00:00", "Bitpanda", "Trade", "EUR", "100", "OLD", "5")}, {});
+        CHECK_NEAR(spent(*feeTm, "NEW"), 100.0, 1e-9);
+        CHECK_NEAR(spent(*feeTm, "OLD"), 0.0, 1e-9);
+        CHECK_NEAR(spent(*feeTm, "BEST"), 50.0, 1e-9);
+        CHECK_NEAR(rewards(*feeTm, "NEW"), 10.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(feeTm->getWallets().at("BEST").getBalance()), 45.0, 1e-9);
+        checkLedgersSurviveLoad(*feeTm, "migration_third_fee");
+    }
+
+    SECTION("swap cost: a coin swapped into itself keeps its amount and cost in the walk");
+    TransactionParser staked({loadFixture("kraken_trades.csv").front(),
+                              R"("T1","O1","XETHZEUR","2024-03-01 10:00:00","buy","limit",1000.0,2000.0,0.0,2.0,0.0,"x","L1")",
+                              R"("T2","O2","ETH2.SETH","2024-03-02 10:00:00","sell","limit",1.0,2.0,0.0,2.0,0.0,"x","L2")",
+                              R"("T3","O3","SOLETH","2024-03-03 10:00:00","buy","limit",0.1,1.0,0.0,10.0,0.0,"x","L3")"});
+    staked.parseFromCsv(Mode::Kraken);
+    CHECK(staked.getFailedLines() == 0);
+    TransactionManager self;
+    self.setTransactions(staked.getTransactions(), Mode::Kraken);
+    self.processTransactions();
+    CHECK_NEAR(static_cast<double>(self.getWallets().at("ETH").getBalance()), 1.0, 1e-12);
+    CHECK_NEAR(spent(self, "ETH"), 1000.0, 1e-9);
+    CHECK_NEAR(spent(self, "SOL"), 1000.0, 1e-9);
+    checkLedgersSurviveLoad(self, "self_swap");
+    // Both copies of the row leave with it.
+    auto both = build({bpLine("03.03.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "SOL", "10"),
+                       bpLine("02.03.2024 10:00:00", "Kraken", "Trade", "ETH", "2", "ETH", "2", "", "", "", "self1"),
+                       bpLine("01.03.2024 10:00:00", "Kraken", "Trade", "EUR", "2000", "ETH", "2")}, {});
+    CHECK_NEAR(spent(*both, "SOL"), 1000.0, 1e-9);
+    CHECK(both->removeTransactionsByHashPrefix("self1") == 1);
+    CHECK(both->getWallets().at("ETH").getTransactions().size() == 2);
+    CHECK_NEAR(static_cast<double>(both->getWallets().at("ETH").getBalance()), 1.0, 1e-12);
+    CHECK_NEAR(spent(*both, "SOL"), 1000.0, 1e-9);
 }
 
 void testSwapRowsKeepTheirParsedValue() {

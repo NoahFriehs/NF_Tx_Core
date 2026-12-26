@@ -191,7 +191,7 @@ void Wallet::updateTransaction(BaseTransaction &transaction) {
     }
 }
 
-void Wallet::removeTransaction(BaseTransaction &transaction) {
+bool Wallet::removeTransaction(BaseTransaction &transaction) {
     int id = transaction.getTransactionId();
     // Plain index scan: erase-remove with a capture referencing the loop
     // element is invalid, and erasing invalidates iterators and references.
@@ -216,9 +216,10 @@ void Wallet::removeTransaction(BaseTransaction &transaction) {
             bonusBalance -= delta.bonus;
             transactions.erase(transactions.begin() + static_cast<long>(i));
             if (parallel) ledger.erase(ledger.begin() + static_cast<long>(i));
-            return;
+            return true;
         }
     }
+    return false;
 }
 
 std::vector<LedgerDelta> Wallet::getLedger() const {

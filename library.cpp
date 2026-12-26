@@ -309,9 +309,7 @@ double getStaticPrice(const char *symbol) {
     if (symbol == nullptr) {
         return 0.0;
     }
-    StaticPrices table;
-    auto it = table.prices.find(symbol);
-    return it != table.prices.end() ? it->second : 0.0;
+    return StaticPrices::priceOf(symbol);
 }
 
 double getTotalMoneySpent() {

@@ -560,7 +560,8 @@ size_t TransactionManager::removeTransactionsWhere(const std::function<bool(cons
                 TransactionStruct s;
                 s.transactionId = id;
                 probe.setTransactionData(s);
-                wallet.removeTransaction(probe);
+                // A coin swapped into itself has both its copies in one wallet.
+                while (wallet.removeTransaction(probe)) {}
             }
         }
     }
