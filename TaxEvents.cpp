@@ -312,6 +312,17 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
                     return {make(Kind::Buy, coin, std::fabs(amount), toAmount, to)};
                 }
                 if (isFiat(coin)) return {make(Kind::Sell, to, toAmount, std::fabs(amount), coin)};
+                if (to == coin) {
+                    // A coin into itself (Kraken's staked ETH2.S is ETH) is no
+                    // disposal: the lots keep their days and cost. What is
+                    // missing after it was the fee, what is more came for free.
+                    const double more = std::fabs(amount) - toAmount;
+                    if (std::fabs(more) <= 1e-9 * toAmount) return {};
+                    if (more > 0) return {make(Kind::Reward, coin, more, 0, "")};
+                    Event x = make(Kind::TransferOut, coin, -more, 0, "");
+                    x.cost = true;
+                    return {x};
+                }
                 // BlockPit crypto -> crypto: the out leg first.
                 return {make(Kind::SwapOut, to, toAmount, 0, ""), make(Kind::SwapIn, coin, std::fabs(amount), 0, "")};
             }

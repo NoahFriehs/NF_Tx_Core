@@ -256,12 +256,52 @@ void testAustrianDay() {
     CHECK(any(lines, "TD;2024-12-31;ETH;"));
 }
 
+void testSelfSwap() {
+    SECTION("tax: a coin swapped into itself (Kraken's staked ETH2.S) keeps its days and cost, no sale");
+    TransactionParser kraken({loadFixture("kraken_trades.csv").front(),
+                              R"("T1","O1","XETHZEUR","2020-03-01 10:00:00","buy","limit",200.0,400.0,0.0,2.0,0.0,"x","L1")",
+                              R"("T2","O2","ETH2.SETH","2024-03-02 10:00:00","sell","limit",1.0,2.0,0.0,2.0,0.0,"x","L2")",
+                              R"("T3","O3","XETHZEUR","2024-04-02 10:00:00","sell","limit",3000.0,6000.0,0.0,2.0,0.0,"x","L3")"});
+    kraken.parseFromCsv(Mode::Kraken);
+    CHECK(kraken.getFailedLines() == 0);
+    const auto old = kraken.getTransactions();
+    CHECK(old.size() == 3);
+    CHECK(Tax::needs(old).empty());
+    Lines lines = Tax::compute(old, "PX;ETH;2024-03-02;2500");
+    CHECK(!any(lines, "TD;2024-03-02"));
+    // The coins of 2020 were sold: tax-free proceeds.
+    CHECK(lineOf(lines, "TD;2024-04-02").find(";ALT") != std::string::npos);
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 2), 0.0, 1e-9);
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 4), 6000.0, 1e-9);
+
+    SECTION("tax: a coin swapped into itself in the old regime is no sale either");
+    const auto before = rowsOf({bpLine("01.06.2021 10:00:00", "Kraken", "Trade", "EUR", "1000", "ETH", "1"),
+                                bpLine("01.09.2021 10:00:00", "Kraken", "Trade", "ETH", "1", "ETH", "1")});
+    CHECK(Tax::needs(before).empty());
+    CHECK(!any(Tax::compute(before, "PX;ETH;2021-09-01;3000"), "TD;2021"));
+
+    SECTION("tax: what a swap into itself lost was its fee, what it gained came for free");
+    const auto fee = rowsOf({bpLine("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "1000", "ETH", "10"),
+                             bpLine("01.07.2023 10:00:00", "Kraken", "Trade", "ETH", "10", "ETH", "9"),
+                             bpLine("01.03.2024 10:00:00", "Kraken", "Trade", "ETH", "9", "EUR", "2000")});
+    lines = Tax::compute(fee, "");
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 2), 1100.0, 1e-9);
+    CHECK(!any(lines, "TW;UNCOVERED"));
+    const auto more = rowsOf({bpLine("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "1000", "ETH", "10"),
+                              bpLine("01.07.2023 10:00:00", "Kraken", "Trade", "ETH", "10", "ETH", "11"),
+                              bpLine("01.03.2024 10:00:00", "Kraken", "Trade", "ETH", "11", "EUR", "2000")});
+    lines = Tax::compute(more, "");
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 2), 1000.0, 1e-9);
+    CHECK(!any(lines, "TW;UNCOVERED"));
+}
+
 void testTaxRules() {
     testSmallRules();
     testAustrianDay();
     testThirdCoinFee();
     testMarks();
     testNearestMove();
+    testSelfSwap();
     testFreeShares();
     testDomesticFund();
 }
