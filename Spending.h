@@ -55,6 +55,8 @@ struct SpendRow {
     std::string keywordText;
     //! A bank statement row (see Flow::spendRows), not a card payment.
     bool bank = false;
+    //! The transaction the row stands for.
+    int transactionId = 0;
 };
 
 namespace Spending {
@@ -110,7 +112,7 @@ SpendCategory categoryOf(const SpendRow &row,
 //! "YYYY-MM" -> (year, month); false on a malformed month.
 bool parseMonth(const std::string &ym, int &year, int &month);
 
-//! Spend per category in [year]/[month] (net of refunds), every category
+//! Spend per category in [year]/[month] (year 0 = all time; net of refunds), every category
 //! with activity, in vocabulary order: "CAT;<token>;<eur>;<payments>".
 std::vector<std::string> byCategory(const std::vector<SpendRow> &rows,
                                     const std::map<std::string, SpendCategory> &overrides,
@@ -138,6 +140,10 @@ std::vector<std::string> daily(const std::vector<SpendRow> &rows);
 std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
                                    const std::map<std::string, SpendCategory> &overrides,
                                    int year, int month);
+
+//! The payments and refunds of the merchant shown as [merchant] in
+//! merchants(), over all months: "MROW;<transactionId>" in row order.
+std::vector<std::string> merchantRows(const std::vector<SpendRow> &rows, const std::string &merchant);
 
 //! Recurring payments: a merchant whose payments come at a steady rhythm -
 //! WEEKLY (median gap 5-9 days), MONTHLY (25-35), YEARLY (350-380, two

@@ -530,6 +530,11 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     }
     int y = 0, m = 0;
     if (head == "MERCHANTS" && arg == "ALL") return Spending::merchants(rows, overrides, 0, 0);
+    if (head == "SPEND" && arg == "ALL") return Spending::byCategory(rows, overrides, 0, 0);
+    if (head == "MERCHANTROWS") {
+        const auto merchant = SheetSerde::splitLine(arg);
+        return merchant.empty() ? std::vector<std::string>{} : Spending::merchantRows(rows, merchant.front());
+    }
     if (!Spending::parseMonth(arg, y, m)) return {};
     if (head == "SPEND") return Spending::byCategory(rows, overrides, y, m);
     if (head == "MERCHANTS") return Spending::merchants(rows, overrides, y, m);

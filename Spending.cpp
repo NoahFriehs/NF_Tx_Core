@@ -52,6 +52,7 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
         row.month = d.transactionDate.tm_mon + 1;
         row.epochDay = DateUtil::epochDay(row.year, row.month, d.transactionDate.tm_mday);
         row.eur = eur;
+        row.transactionId = tx.getTransactionId();
         if (curve) {
             const size_t sep = d.notes.find(": ");
             row.exportCategory = sep == std::string::npos ? d.notes : d.notes.substr(0, sep);
@@ -105,7 +106,7 @@ std::vector<std::string> byCategory(const std::vector<SpendRow> &rows,
                                     int year, int month) {
     std::map<SpendCategory, std::pair<double, int>> sums;
     for (const auto &r: rows) {
-        if (r.year != year || r.month != month) continue;
+        if (year != 0 && (r.year != year || r.month != month)) continue;
         auto &s = sums[categoryOf(r, overrides)];
         s.first += r.eur;
         if (r.eur > 0.0) ++s.second;
@@ -193,6 +194,16 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
                         spendCategoryToken(main->first) + ";" + SheetSerde::formatCents(a.eur) + ";" +
                         std::to_string(a.payments) + ";" + (overrides.count(key) ? "1" : "0"));
     }
+    return lines;
+}
+
+std::vector<std::string> merchantRows(const std::vector<SpendRow> &rows, const std::string &merchant) {
+    // The group by its key: its rows show one text, but a row can carry more than that text.
+    std::map<std::string, std::string> shownAs;
+    for (const auto &r: rows) shownAs.emplace(r.key, displayMerchant(r.merchant));
+    std::vector<std::string> lines;
+    for (const auto &r: rows)
+        if (shownAs[r.key] == merchant) lines.push_back("MROW;" + std::to_string(r.transactionId));
     return lines;
 }
 

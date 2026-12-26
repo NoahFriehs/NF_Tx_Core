@@ -711,6 +711,23 @@ static void testFlowSpendInSpending() {
         CHECK(field(spendDays[i], 0) == "DAY" && field(spendDays[i], 1).size() == 10);
         if (i > 0) CHECK(field(spendDays[i - 1], 1) < field(spendDays[i], 1));
     }
+    // All months at once: the same total as the days.
+    double all = 0, everyDay = 0;
+    for (const auto &l: coreQuery("SPEND;ALL")) all += std::stod(field(l, 2));
+    for (const auto &l: spendDays) everyDay += std::stod(field(l, 2));
+    CHECK(all > 0 && std::fabs(all - everyDay) < 0.005);
+    // A merchant's rows: every payment and refund of all months, each row under one merchant.
+    std::set<std::string> seen;
+    for (const auto &l: coreQuery("MERCHANTS;ALL")) {
+        const auto ids = coreQuery("MERCHANTROWS;" + field(l, 1));
+        CHECK(ids.size() >= static_cast<size_t>(std::stoi(field(l, 4))));
+        // The supermarket: its payment and its refund.
+        if (field(l, 2) == "GROCERIES") CHECK(ids.size() == 2);
+        for (const auto &id: ids) CHECK(field(id, 0) == "MROW" && std::stoi(field(id, 1)) > 0 && seen.insert(id).second);
+    }
+    CHECK(!seen.empty());
+    CHECK(coreQuery("MERCHANTROWS;Nobody").empty());
+    CHECK(coreQuery("MERCHANTROWS").empty());
     // A re-filed bank partner moves with its payments; an own account leaves.
     CHECK(sheetSet("CM;o1;Me Savings;SHOPPING"));
     CHECK((coreQuery("SPEND;2025-01") == std::vector<std::string>{

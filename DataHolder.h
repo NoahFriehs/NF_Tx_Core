@@ -194,11 +194,13 @@ public:
     //!   "MERGES"               -> "MRG;<id>;<from>;<group>" per merchant merge: the
     //!                             merged text and its group's name as MERCHANTS
     //!                             shows it (both ';;'-escaped)
-    //!   "SPEND;YYYY-MM"        -> Spending::byCategory lines
+    //!   "SPEND;YYYY-MM|ALL"    -> Spending::byCategory lines
     //!   "SPLITCHECK"           -> TransactionManager::getUnclearSplits lines
     //!   "SWAPIN"               -> TransactionManager::getSwappedIn lines (the base of a sold-out coin's percent)
     //!   "SPENDDAYS"            -> Spending::daily lines (the chart's spending line)
     //!   "MERCHANTS;YYYY-MM|ALL"-> Spending::merchants lines
+    //!   "MERCHANTROWS;<merchant>" -> Spending::merchantRows lines (the text of a
+    //!                             merchants line, ';;'-escaped)
     //!   "RECURRING"            -> Spending::recurring lines (as of today)
     //!   "BUDGETS;YYYY-MM"      -> "BUD;<id>;<category>;<limit>;<spent>;<percent>;<bank part of spent>"
     //!   "HISTORY;<category>|ALL" -> Spending::history lines, then

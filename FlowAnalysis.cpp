@@ -91,6 +91,7 @@ struct CardPay {
 
 struct BankRow {
     std::string key;
+    int transactionId = 0;
     std::string account;      // the bank account (the row's wallet)
     long long day = 0;
     long long cents = 0;
@@ -305,6 +306,7 @@ std::vector<BankRow> bankRowsOf(const std::vector<BaseTransaction> &card, std::s
         const TransactionData d = tx.getTransactionData();
         BankRow r;
         r.key = rowKey(tx);
+        r.transactionId = tx.getTransactionId();
         r.account = d.transactionTypeString;
         r.day = dayOf(d.transactionDate);
         const auto eur = Bank::eurOf(d);
@@ -672,6 +674,7 @@ SpendRow spendRowOf(const BankRow &r) {
     if (r.purpose != r.partner) s.keywordText = r.purpose;
     if (r.kind == Kind::Cash) s.exportCategory = "cash";
     s.bank = true;
+    s.transactionId = r.transactionId;
     return s;
 }
 
