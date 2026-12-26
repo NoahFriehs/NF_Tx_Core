@@ -33,6 +33,27 @@ void BaseTransaction::parseKraken(const std::string &txString) {
     const bool buy = tx[4] == "buy";
     // The base coin moves either way; cost and fee are in the quote.
     const auto [base, quote] = splitKrakenPair(tx[2]);
+    if (isFiatCurrency(base) && !quote.empty() && !isFiatCurrency(quote)) {
+        // "EURUSDT": selling the fiat buys the coin, buying it sells the coin.
+        // The same trade as USDTEUR seen from the other side; the fee is in the coin.
+        if (base != "EUR") notes = base;
+        nativeAmount = vol;
+        feeAmount = cost > 0.0L ? fee * vol / cost : 0.0L;
+        if (buy) {
+            transactionTypeString = "sell";
+            transactionType = crypto_viban_exchange;
+            currencyType = quote;
+            amount = -(cost + fee);
+            toCurrencyType = base;
+            toAmount = vol;
+        } else {
+            transactionTypeString = "buy";
+            transactionType = crypto_purchase;
+            currencyType = quote;
+            amount = cost - fee;
+        }
+        return;
+    }
     if (!quote.empty() && !isFiatCurrency(quote)) {
         // A crypto quote ("XETHXXBT", "SOLUSDT") is a swap: one coin in, the
         // other out, no cash side. The fee is paid in the quote, on top of

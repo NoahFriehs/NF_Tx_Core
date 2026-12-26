@@ -324,6 +324,10 @@ std::vector<std::string> TransactionManager::getUncostedLegs() const {
             const LedgerDelta &delta = ledger[i];
             if (delta.spent != 0.0L) continue;
             if (txs[i].getTransactionType() == stock_split) continue; // more shares of the same money
+            // Lost coins and coins paid as a fee are gone: a loss, no money taken out.
+            const std::string kind = txs[i].getTransactionTypeString();
+            if (delta.balance < 0.0L && txs[i].getTransactionType() == STRING && (kind == "Fee" || kind == "Lost")) continue;
+            if (isThirdTokenFeeCopy(txs[i])) continue;
             const long double qty = delta.balance - delta.bonus; // a reward is income, not a move
             const long double moved = std::fabs(delta.balance);
             if (std::fabs(qty) <= 1e-12L * std::max(moved, std::fabs(delta.bonus))) continue;

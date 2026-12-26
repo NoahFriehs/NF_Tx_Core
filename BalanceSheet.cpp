@@ -147,6 +147,10 @@ bool appendLine(const std::string &line, std::vector<T> &items,
 
 } // namespace
 
+void BalanceSheet::renameBankAccount(const std::string &from, const std::string &to) {
+    for (BankBalance &b: bankBalances_) if (b.account == from) b.account = to;
+}
+
 bool BalanceSheet::setLine(const std::string &line) {
     const std::string kind = line.substr(0, line.find(';'));
     if (kind == "L") {
@@ -227,7 +231,13 @@ bool BalanceSheet::setLine(const std::string &line) {
     }
     if (kind == "TP") return upsertLine(line, taxPrices_, &parseTaxPriceLine, "setLine rejected a tax price line");
     if (kind == "BK") {
-        return upsertLine(line, bankBalances_, &parseBankBalanceLine, "setLine rejected a bank balance line");
+        if (!upsertLine(line, bankBalances_, &parseBankBalanceLine, "setLine rejected a bank balance line")) return false;
+        // One entry per account: a renamed one kept the id of its old name.
+        std::string id;
+        BankBalance entry;
+        parseBankBalanceLine(line, id, entry);
+        std::erase_if(bankBalances_, [&](const BankBalance &b) { return b.account == entry.account && b.id != id; });
+        return true;
     }
     if (kind == "FL") {
         std::string id;

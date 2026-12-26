@@ -104,6 +104,13 @@ bool validTicker(const std::string &symbol) {
     return true;
 }
 
+//! A coin code as an export writes it: like a ticker, lower case too ("stETH").
+bool validCoinCode(const std::string &code) {
+    std::string upper = code;
+    for (char &c: upper) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    return validTicker(upper);
+}
+
 } // namespace
 
 bool BalanceSheet::parseAssetLine(const std::string &line, std::string &outId,
@@ -389,7 +396,7 @@ bool BalanceSheet::parseTaxPriceLine(const std::string &line, std::string &outId
     outId = f[1];
     if (!IdUtil::isValidId(outId)) return false;
     if (f[2] != "PX" && f[2] != "FX") return false;
-    if (!validTicker(f[3])) return false;
+    if (!validCoinCode(f[3])) return false;
     int y, m, d;
     if (!SheetSerde::parseDate(f[4], y, m, d)) return false;
     double eur = 0.0;
@@ -485,7 +492,7 @@ bool BalanceSheet::parseReceivedLine(const std::string &line, std::string &outId
     if (f.size() != 8 || f[0] != "GI") return false;
     outId = f[1];
     if (!IdUtil::isValidId(outId)) return false;
-    if (!validTicker(f[2])) return false;
+    if (!validCoinCode(f[2])) return false;
     // "YYYY-MM-DD HH:MM"
     int y, m, d;
     if (f[3].size() != 16 || f[3][10] != ' ' || f[3][13] != ':' || !SheetSerde::parseDate(f[3].substr(0, 10), y, m, d))

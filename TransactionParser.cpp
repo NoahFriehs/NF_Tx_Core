@@ -182,6 +182,7 @@ void TransactionParser::parseCDC() {
             ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
+        if (isBlank(item)) continue;
         BaseTransaction transaction;
         try {
             transaction.parseCDC(cleanCsvLine(item));
@@ -222,6 +223,7 @@ void TransactionParser::parseCard() {
             ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
+        if (isBlank(item)) continue;
         BaseTransaction transaction;
         try {
             transaction.parseCard(cleanCsvLine(item));
@@ -262,6 +264,7 @@ void TransactionParser::parseCurveCard() {
             ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
+        if (isBlank(item)) continue;
         BaseTransaction transaction;
         try {
             transaction.parseCurve(cleanCsvLine(item), columns);
@@ -311,6 +314,7 @@ void TransactionParser::parseKraken() {
             ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
+        if (isBlank(item)) continue;
         BaseTransaction transaction;
         try {
             // Deposited cash is not tracked, so exchanging it for another
@@ -424,6 +428,7 @@ void TransactionParser::parseBlockPit() {
             ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
+        if (isBlank(item)) continue;
         BaseTransaction transaction;
         try {
             transaction.parseBlockPit(cleanCsvLine(item));

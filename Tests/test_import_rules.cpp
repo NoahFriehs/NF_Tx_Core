@@ -2,6 +2,7 @@
 // dates, reversals, fees, equal rows of two accounts, exchange special cases.
 #include "test_util.h"
 #include "../MappedCsv.h"
+#include <sstream>
 
 using MappedCsv::Kind;
 
@@ -340,9 +341,267 @@ void testSeriesAmounts() {
     CHECK(std::find(legs.begin(), legs.end(), "POL;2024-01-03;0.000000;5.000000") != legs.end());
 }
 
+double spentOn(const TransactionManager &tm, const std::string &coin) {
+    auto &wallets = const_cast<TransactionManager &>(tm).getWallets();
+    const auto at = wallets.find(coin);
+    return at == wallets.end() ? 0.0 : static_cast<double>(at->second.getMoneySpent());
+}
+
+std::vector<std::string> trExport(const std::vector<std::string> &rows) {
+    auto csv = loadFixture("tr_transactions.csv");
+    csv.resize(1);
+    csv.insert(csv.end(), rows.begin(), rows.end());
+    return csv;
+}
+
+std::string trDeposit(const char *day, const char *time, const char *eur, const char *id) {
+    return std::string("\"") + day + "T" + time + ".000Z\",\"" + day +
+           "\",\"DEFAULT\",\"CASH\",\"CUSTOMER_INBOUND\",\"\",\"\",\"\",\"\",\"\",\"" + eur +
+           "\",\"\",\"\",\"EUR\",\"\",\"\",\"\",\"in\",\"" + id + "\",\"\",\"\",\"\",\"\"";
+}
+
+void testTrLastExportDay() {
+    SECTION("trade republic: a booking made after the export, on its last day, is not lost");
+    const std::vector<std::string> statement{
+            "TRADE REPUBLIC BANK GMBH, BRANCH AUSTRIA", "DATUM 01 Juni 2025 - 30 Juni 2025", "KONTOÜBERSICHT",
+            "PRODUKT ANFANGSSALDO ZAHLUNGSEINGANG ZAHLUNGSAUSGANG ENDSALDO", "Cashkonto € 0,00 € 650,00 € 0,00 € 650,00",
+            "UMSATZÜBERSICHT", "DATUM TYP BESCHREIBUNG ZAHLUNGSEINGANG ZAHLUNGSAUSGANG SALDO",
+            "10", "Juni", "2025", "Überweisung Direct Debit Top up € 100,00 € 100,00",
+            "10", "Juni", "2025", "Überweisung Direct Debit Top up € 500,00 € 600,00",
+            "11", "Juni", "2025", "Überweisung Direct Debit Top up € 50,00 € 650,00",
+            "BARMITTELÜBERSICHT"};
+    const auto csv = trExport({trDeposit("2025-06-10", "09:00:00", "100.00", "a")});
+    for (const bool exportFirst: {true, false}) {
+        TransactionManager tm;
+        tm.importTradeRepublic(exportFirst ? csv : statement);
+        tm.importTradeRepublic(exportFirst ? statement : csv);
+        CHECK_NEAR(held(tm, "EUR"), 650.0, 1e-9);
+        CHECK(tm.getTransactions().size() == 3);
+    }
+    // An export row of that day the statement words differently: the day stays the export's.
+    const auto other = trExport({trDeposit("2025-06-10", "09:00:00", "100.50", "a")});
+    TransactionManager tm;
+    tm.importTradeRepublic(other);
+    tm.importTradeRepublic(statement);
+    CHECK_NEAR(held(tm, "EUR"), 150.5, 1e-9);
+}
+
+void testBlankLines() {
+    SECTION("blank lines are no failed lines, whatever the file");
+    const std::vector<std::pair<const char *, Mode>> files{{"cdc_crypto.csv", Mode::CDC}, {"cdc_card.csv", Mode::Card},
+                                                           {"curve_card.csv", Mode::CurveCard},
+                                                           {"kraken_trades.csv", Mode::Kraken}, {"blockpit_export.csv", Mode::BlockPit}};
+    for (const auto &[name, mode]: files) {
+        auto lines = loadFixture(name);
+        TransactionParser plain(lines);
+        plain.parseFromCsv(mode);
+        lines.emplace_back("");
+        lines.emplace_back("  ");
+        TransactionParser blank(lines);
+        blank.parseFromCsv(mode);
+        CHECK(blank.getFailedLines() == plain.getFailedLines());
+        CHECK(blank.getTransactions().size() == plain.getTransactions().size());
+    }
+}
+
+void testKrakenFiatBase() {
+    SECTION("kraken: a coin bought or sold through a fiat base (EURUSDT) costs what was paid");
+    const std::string head = loadFixture("kraken_trades.csv").at(0);
+    const std::string in = R"("T1","O1","EURUSDT","2024-03-01 10:00:00","sell","limit",1.1,1100.0,1.0,1000.0,0.0,"x","L1")";
+    const std::string out = R"("T2","O2","EURUSDT","2024-03-05 10:00:00","buy","limit",0.5495,1099.0,0.0,2000.0,0.0,"x","L2")";
+    const auto book = [&](const std::vector<std::string> &rows) {
+        auto tm = std::make_unique<TransactionManager>();
+        TransactionParser parser(rows);
+        parser.parseFromCsv(Mode::Kraken);
+        CHECK(parser.getFailedLines() == 0);
+        tm->setTransactions(parser.getTransactions(), Mode::Kraken);
+        tm->processTransactions();
+        tm->calculateWalletBalances();
+        return tm;
+    };
+    const auto bought = book({head, in});
+    CHECK_NEAR(held(*bought, "USDT"), 1099.0, 1e-9);
+    CHECK_NEAR(spentOn(*bought, "USDT"), 1000.0, 1e-9);
+    CHECK_NEAR(bought->getTotalMoneySpent(), 1000.0, 1e-9);
+    CHECK(held(*bought, "EUR") >= 0.0);
+    const auto sold = book({head, in, out});
+    CHECK_NEAR(held(*sold, "USDT"), 0.0, 1e-9);
+    CHECK_NEAR(sold->getTotalMoneySpent(), -1000.0, 1e-9);
+    checkLedgersSurviveLoad(*sold, "kraken_fiat_base");
+}
+
+void testMappedCardCurrency() {
+    SECTION("mapped card: a payment in another currency counts at the day's rate");
+    MappedCsv::Profile p = bank("u-usd", "Visa");
+    p.target = MappedCsv::Target::Card;
+    p.defaultKind = Kind::Card;
+    p.columns["currency"] = "Cur";
+    std::vector<std::string> lines{MappedCsv::toLine(p), "Date;Amount;Text;Ref;Fee;Cur", "2025-01-02;-100;Shop;r1;2;USD"};
+    start(lines, Mode::Custom);
+    CHECK((coreQuery("FXNEEDS") == std::vector<std::string>{"USD;2"}));
+    DataHolder::getInstance().resetForTests();   // drops the rates too
+    TransactionParser::setFxRates({"USD;2025-01-02;0.9"});
+    CHECK(initWithData(lines, static_cast<int>(Mode::Custom), "tests.log", 0));
+    TransactionParser::setFxRates({});
+    double eur = 0;
+    for (const auto &tx: live().getCardTransactions()) eur += static_cast<double>(tx.getNativeAmount());
+    CHECK_NEAR(eur, -91.8, 1e-9);
+    CHECK(coreQuery("FXNEEDS").empty());
+    clearAll();
+}
+
+void testMappedCoinQuote() {
+    SECTION("mapped: a trade priced in a coin (USDT) is a swap, not a EUR purchase");
+    MappedCsv::Profile p = coins();
+    p.columns["currency"] = "Cur";
+    for (const bool cash: {true, false}) {
+        p.bookCash = cash;
+        const std::vector<std::string> lines{std::string(kCoinHeader) + ";Cur", "2025-01-02;Buy;USDT;1000;900;;EUR",
+                                             "2025-01-03;Buy;BTC;0.02;999;1;USDT"};
+        TransactionManager tm;
+        tm.importMapped(lines, p);
+        tm.calculateWalletBalances();
+        CHECK_NEAR(held(tm, "BTC"), 0.02, 1e-12);
+        CHECK_NEAR(held(tm, "USDT"), 0.0, 1e-9);
+        CHECK_NEAR(spentOn(tm, "BTC"), 900.0, 1e-9);
+        CHECK_NEAR(spentOn(tm, "USDT"), 0.0, 1e-9);
+        const size_t rows = tm.getTransactions().size();
+        tm.importMapped(lines, p);
+        CHECK(tm.getTransactions().size() == rows);
+        checkLedgersSurviveLoad(tm, "mapped_coin_quote");
+        TransactionManager back;
+        back.importMapped({std::string(kCoinHeader) + ";Cur", "2025-01-02;Buy;BTC;1;900;;EUR", "2025-01-03;Sell;BTC;1;1000;1;USDT"}, p);
+        CHECK_NEAR(held(back, "USDT"), 999.0, 1e-9);
+        CHECK_NEAR(held(back, "BTC"), 0.0, 1e-9);
+        CHECK_NEAR(spentOn(back, "USDT"), 900.0, 1e-9);
+    }
+}
+
+void testLostCoinsAreALoss() {
+    SECTION("uncosted legs: a lost coin and a coin fee are no money taken out");
+    const auto tm = buildTmFromBlockPitLines({blockPitHeader(),
+            bpLine("01.02.2026 10:00:00", "Kraken", "Trade", "EUR", "1000", "BTC", "1"),
+            bpLine("02.02.2026 10:00:00", "Kraken", "Lost", "BTC", "0.5", "", ""),
+            bpLine("03.02.2026 10:00:00", "Kraken", "Fee", "BTC", "0.1", "", ""),
+            bpLine("04.02.2026 10:00:00", "Kraken", "Withdrawal", "BTC", "0.2", "", "", "ETH", "0.01")});
+    const auto legs = tm->getUncostedLegs();
+    for (const auto &leg: legs) CHECK(leg.rfind("BTC;2026-02-04;", 0) == 0);
+    CHECK(legs.size() == 1);
+}
+
+void testBankFileAfterRestore() {
+    SECTION("own export: the bank file imported again brings the account back");
+    const auto lines = loadFixture("stmk_umsaetze.csv");
+    start(lines, Mode::Custom);
+    const auto before = coreQuery("BANK");
+    std::vector<std::string> file;
+    std::istringstream in(exportCsv());
+    for (std::string l; std::getline(in, l);) file.push_back(l);
+    start(file, Mode::OwnExport);
+    CHECK(appendWithData(lines, static_cast<int>(Mode::Custom), "tests.log", 0));
+    live().calculateWalletBalances();
+    CHECK(coreQuery("BANK") == before);
+    clearAll();
+}
+
+void testRenamedBankBalance() {
+    SECTION("mapped: a renamed bank profile keeps its known balance");
+    std::vector<std::string> data = {MappedCsv::toLine(bank("u-giro", "Giro A")), "Date;Amount;Text;Ref;Fee",
+                                     "2025-01-02;100;in;r1;", "2025-01-05;-30;out;r2;"};
+    start(data, Mode::Custom);
+    CHECK(sheetSet(MappedCsv::toLine(bank("u-giro", "Giro A"))));
+    CHECK(sheetSet("BK;bk-1;Giro A;2025-01-03;500.00"));
+    const auto cents = [] {
+        const auto rows = coreQuery("BANK");
+        return rows.empty() || rows[0].size() < 12 ? std::string() : rows[0].substr(12);
+    };
+    const std::string before = cents();
+    CHECK(before.rfind("470;", 0) == 0);
+    CHECK(sheetSet(MappedCsv::toLine(bank("u-giro", "Giro B"))));
+    CHECK(!coreQuery("BANK").empty() && coreQuery("BANK")[0].rfind("BANK;Giro B;", 0) == 0);
+    CHECK(cents() == before);
+    clearAll();
+}
+
+void testRestoredRowsBesideManual() {
+    SECTION("restored rows stay when the sheet holds a manual entry");
+    start({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "0.1", "100", "crypto_purchase"),
+           cdcLine("2024-01-02 10:00:00", "BTC", "0.1", "100", "crypto_purchase")}, Mode::CDC);
+    const auto rows = getTransactionsAsStrings();
+    CHECK(rows.size() == 2);
+    CHECK(sheetSet("T;m-1;2024-02-01T12:00:00;BUY;ETH;1;50;-"));
+    clearAll();
+    setTransactionData(rows);
+    setWalletData({walletDataXml(1, "BTC", 0.2)});
+    calculateBalances();
+    CHECK(live().getTransactions().size() == 3);
+    clearAll();
+}
+
+void testLowerCaseCoins() {
+    SECTION("tax price and gift mark: a coin code may hold lower-case letters");
+    start({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "stETH", "0.1", "100", "crypto_purchase")}, Mode::CDC);
+    CHECK(sheetSet("TP;tp-1;PX;stETH;2024-01-03;2000"));
+    CHECK(sheetSet("GI;g-1;stETH;2024-01-01 10:00;0.1;INCOME;-;-"));
+    CHECK(!sheetSet("TP;tp-2;PX;st ETH;2024-01-03;2000"));
+    CHECK(!sheetSet("W;w-1;steth"));
+    clearAll();
+}
+
+void testDamagedSaveStaysUnusable() {
+    SECTION("load: manual entries never pass a damaged save off as the model");
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_damaged").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    start({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "0.1", "100", "crypto_purchase")}, Mode::CDC);
+    CHECK(sheetSet("T;m-1;2024-02-01T12:00:00;BUY;ETH;1;50;-"));
+    CHECK(save(dir));
+    std::filesystem::resize_file(dir + "wallets", std::filesystem::file_size(dir + "wallets") / 2);
+    DataHolder::getInstance().resetForTests();
+    CHECK(!init("tests.log", dir));
+    CHECK(!init("tests.log", dir));
+    DataHolder::getInstance().resetForTests();
+}
+
+void testAmountTextSurvivesLoad() {
+    SECTION("a row's shown amount is the same before and after a save");
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_amount").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto shown = [] {
+        std::vector<std::string> amounts;
+        for (const auto &row: getTransactionsAsStrings()) {
+            const size_t at = row.find("<amount>");
+            amounts.push_back(row.substr(at, row.find("</amount>") - at));
+        }
+        return amounts;
+    };
+    start({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "0.0019685", "100", "crypto_deposit"),
+           cdcLine("2024-01-02 10:00:00", "BTC", "0.0012345", "100", "crypto_deposit"),
+           cdcLine("2024-01-03 10:00:00", "BTC", "0.0200005", "100", "crypto_deposit")}, Mode::CDC);
+    const auto before = shown();
+    CHECK(save(dir));
+    DataHolder::getInstance().resetForTests();
+    CHECK(init("tests.log", dir));
+    CHECK(shown() == before);
+    DataHolder::getInstance().resetForTests();
+}
+
 } // namespace
 
 void testImportRules() {
+    testTrLastExportDay();
+    testBlankLines();
+    testKrakenFiatBase();
+    testMappedCardCurrency();
+    testMappedCoinQuote();
+    testLostCoinsAreALoss();
+    testBankFileAfterRestore();
+    testRenamedBankBalance();
+    testRestoredRowsBesideManual();
+    testLowerCaseCoins();
+    testDamagedSaveStaysUnusable();
+    testAmountTextSurvivesLoad();
     testBrokenBrokerRows();
     testAppendAfterLoad();
     testCardWalletNames();

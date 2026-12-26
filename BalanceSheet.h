@@ -63,6 +63,8 @@ public:
     const std::vector<TaxOption> &getTaxOptions() const { return taxOptions_; }
     const std::vector<TaxPrice> &getTaxPrices() const { return taxPrices_; }
     const std::vector<BankBalance> &getBankBalances() const { return bankBalances_; }
+    //! The account of a renamed import profile keeps its known balance.
+    void renameBankAccount(const std::string &from, const std::string &to);
     const std::vector<FlowMark> &getFlowMarks() const { return flowMarks_; }
     const std::vector<OwnAccount> &getOwnAccounts() const { return ownAccounts_; }
     const std::vector<ReceivedMark> &getReceivedMarks() const { return receivedMarks_; }

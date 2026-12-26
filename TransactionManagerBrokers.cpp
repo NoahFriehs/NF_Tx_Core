@@ -99,6 +99,30 @@ void checkQuantityReading(TrStatement::Trade &trade, double value, const std::ma
     trade.quantity = trade.altQuantity;
 }
 
+//! An export is made during its last day: what a statement books on that day
+//! and the export does not hold came later. Marks those of [statement] (EUR
+//! cash amounts) by taking each export booking of the day ([exported], net of
+//! its tax) off the list. An export booking without a counterpart means the
+//! two files word the day differently: then none is marked.
+std::vector<bool> bookedAfterExport(const std::vector<double> &statement, const std::map<std::string, double> &exported) {
+    std::vector<bool> later(statement.size(), true);
+    for (const auto &[id, eur]: exported) {
+        if (std::fabs(eur) < 0.005) continue;
+        size_t i = 0;
+        while (i < statement.size() && (!later[i] || std::fabs(statement[i] - eur) >= 0.005)) ++i;
+        if (i == statement.size()) return std::vector<bool>(statement.size(), false);
+        later[i] = false;
+    }
+    return later;
+}
+
+//! A stored statement booking's text and EUR value: its cash, position and card rows share both.
+std::pair<std::string, long long> trBookingOf(const BaseTransaction &tx) {
+    const TransactionData d = tx.getTransactionData();
+    const long double eur = d.currencyType == "EUR" ? d.amount : d.nativeAmount;
+    return {d.description, std::llround(std::fabs(eur) * 100.0L)};
+}
+
 } // namespace
 
 std::pair<long, long> TransactionManager::trExportDays(bool csv, const std::vector<TrStatement::Row> &rows) {
@@ -111,10 +135,27 @@ std::pair<long, long> TransactionManager::trExportDays(bool csv, const std::vect
     if (csv) {
         for (const auto &row: rows) widen(row.date);
         const long from = exportFrom, to = exportTo;
+        std::map<std::string, double> exported;
+        for (const auto &row: rows)
+            if (row.cashLeg && trDay(row.date) == to) exported[row.id] += row.amount;
+        std::vector<double> amounts;
+        std::vector<std::pair<std::string, long long>> bookings;
+        for (const auto &tx: transactions) {
+            const TransactionData d = tx.getTransactionData();
+            if (!hasTag(tx, TrStatement::kStatementTag) || d.currencyType != "EUR" || trDay(d.transactionDate) != to ||
+                d.transactionTypeString == kTrOpeningKind) continue;
+            amounts.push_back(static_cast<double>(d.amount));
+            bookings.push_back(trBookingOf(tx));
+        }
+        const std::vector<bool> later = bookedAfterExport(amounts, exported);
+        std::set<std::pair<std::string, long long>> kept;
+        for (size_t i = 0; i < later.size(); ++i) if (later[i]) kept.insert(bookings[i]);
+        for (size_t i = 0; i < later.size(); ++i) if (!later[i]) kept.erase(bookings[i]);
         removeTransactionsWhere(
                 [&](const BaseTransaction &tx) {
                     const long d = trDay(tx.getTransactionData().transactionDate);
-                    return hasTag(tx, TrStatement::kStatementTag) && d >= from && d <= to;
+                    return hasTag(tx, TrStatement::kStatementTag) && d >= from && d <= to &&
+                           !(d == to && kept.count(trBookingOf(tx)) > 0);
                 },
                 "of a Trade Republic statement the transaction export covers");
     } else {
@@ -220,6 +261,25 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
     };
 
     const std::vector<TrStatement::Row> rows = withOpeningRow(st);
+    // The rows of the export's last day that came after it was made.
+    std::set<const TrStatement::Row *> afterExport;
+    if (!csv && exportTo != 0) {
+        std::map<std::string, double> exported;
+        for (const auto &tx: transactions) {
+            const TransactionData d = tx.getTransactionData();
+            if (hasTag(tx, TrStatement::kExportTag) && d.currencyType == "EUR" && trDay(d.transactionDate) == exportTo)
+                exported[d.transactionHash] += static_cast<double>(d.amount);
+        }
+        std::vector<double> amounts;
+        std::vector<const TrStatement::Row *> day;
+        for (const auto &row: rows) {
+            if (trDay(row.date) != exportTo || "Trade Republic " + row.type == kTrOpeningKind) continue;
+            amounts.push_back(row.amount);
+            day.push_back(&row);
+        }
+        const std::vector<bool> later = bookedAfterExport(amounts, exported);
+        for (size_t i = 0; i < day.size(); ++i) if (later[i]) afterExport.insert(day[i]);
+    }
     size_t booked = 0;
     size_t duplicates = 0;
     size_t covered = 0;
@@ -240,7 +300,8 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
             break;
         }
         ++seen;
-        if (!csv && exportTo != 0 && trDay(row.date) >= exportFrom && trDay(row.date) <= exportTo) {
+        if (!csv && exportTo != 0 && trDay(row.date) >= exportFrom && trDay(row.date) <= exportTo &&
+            afterExport.count(&row) == 0) {
             ++covered;
             continue;
         }
@@ -486,6 +547,34 @@ bool sameMappedAccount(const BaseTransaction &stored, const BaseTransaction &fre
     return kind == profileName || kind.rfind(profileName + " ", 0) == 0;
 }
 
+//! The coins exchanges price trades in. A list, not "anything but a fiat
+//! code": a bank's odd currency text must not become a coin.
+bool isQuoteCoin(const std::string &code) {
+    static const std::set<std::string> coins{"USDT", "USDC", "BUSD", "FDUSD", "TUSD", "DAI", "EURC", "EURI", "EURT",
+                                             "BTC", "XBT", "ETH", "BNB", "SOL", "XRP", "TRX"};
+    return coins.count(code) > 0;
+}
+
+//! A trade priced in a coin is a swap: one coin in, the other out, no cash.
+//! The fee is in the quote, like a Kraken coin pair's.
+std::optional<BaseTransaction> mappedSwap(const MappedCsv::Row &row, const std::string &hash) {
+    using MappedCsv::Kind;
+    if ((row.kind != Kind::Buy && row.kind != Kind::Sell) || row.asset.empty() || row.quantity == 0.0 ||
+        !isQuoteCoin(row.currency)) return std::nullopt;
+    const bool buy = row.kind == Kind::Buy;
+    const std::string quote = row.currency == "XBT" ? "BTC" : row.currency;
+    const long double coins = std::fabs(row.quantity);
+    const long double paid = std::fabs(row.cash);
+    BaseTransaction tx = mappedRow(row.date, buy ? row.asset : quote, buy ? coins : paid - row.fee - row.tax, 0.0L, 0.0L,
+                                   "Swap", STRING, row.description, hash, "EUR");
+    TransactionStruct s = tx.getTransactionStruct();
+    s.toCurrencyType = buy ? quote : row.asset;
+    s.toAmount = buy ? paid + row.fee : coins;
+    tx.fromTransactionStruct(s);
+    tx.setParty(row.party);
+    return tx;
+}
+
 //! The asset leg of a mapped row; nullopt for a kind without one.
 std::optional<BaseTransaction> mappedAssetLeg(const MappedCsv::Row &row, const std::string &hash) {
     using MappedCsv::Kind;
@@ -593,12 +682,14 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         const std::string code = leadingNotesCurrency(stored.getNotes());
         const bool rated = !code.empty() && code != "EUR" && notesConvertedToEur(now.notes);
         if (!rated && stored.getTransactionHash() == fresh.getTransactionHash() &&
-            stored.getTransactionData().description == now.description && stored.getParty() == fresh.getParty()) {
+            stored.getTransactionData().description == now.description && stored.getParty() == fresh.getParty() &&
+            stored.getSource() == fresh.getSource()) {
             return false;
         }
         stored.setTransactionHash(fresh.getTransactionHash());
         stored.setDescription(now.description);
         stored.setParty(fresh.getParty());
+        stored.setSource(fresh.getSource());   // an own export names no bank account
         if (rated) {
             stored.setNativeAmount(now.nativeAmount);
             stored.setNotes(now.notes);
@@ -646,6 +737,23 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             tax.setParty(row.party);
             return tax;
         };
+
+        if (profile.target != MappedCsv::Target::Card && profile.target != MappedCsv::Target::Bank) {
+            if (std::optional<BaseTransaction> swap = mappedSwap(row, hash)) {
+                if (bookedBefore(false, *swap)) {
+                    if (refresh(false, *swap)) ++updated;
+                    else ++duplicates;
+                    continue;
+                }
+                bookSwap(*swap);
+                transactions.push_back(*swap);
+                appendCryptoKeys_.insert(appendKeyOf(*swap, restoredBase_));
+                addCurrency(swap->getCurrencyType());
+                addCurrency(swap->getToCurrencyType());
+                ++booked;
+                continue;
+            }
+        }
 
         // A trade's fee is part of its cash; on any other row it is a payment
         // of its own, so the row keeps the amount the file names.
@@ -706,12 +814,10 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             BaseTransaction card = mappedRow(row.date, row.currency, row.cash, row.cash, 0.0L, profile.name, STRING,
                                              row.description, hash, row.currency);
             card.setParty(row.party);
-            if (profile.target == MappedCsv::Target::Bank) {
-                card.setSource(RowSourceTag::kBank);
-                // Only the EUR value is converted; the amount, which the
-                // duplicate and taught-link keys read, stays the bank's.
-                if (!TransactionParser::convertNativeToEur(card)) ++unconverted;
-            }
+            if (profile.target == MappedCsv::Target::Bank) card.setSource(RowSourceTag::kBank);
+            // Only the EUR value is converted; the amount, which the
+            // duplicate and taught-link keys read, stays the file's.
+            if (!TransactionParser::convertNativeToEur(card)) ++unconverted;
             if (bookedBefore(true, card)) {
                 if (rowBooked) ++booked;
                 else if (refresh(true, card)) ++updated;
@@ -726,7 +832,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
                                                 row.description, feeHash, row.currency);
                 fee.setParty(row.party);
                 fee.setSource(card.getSource());
-                if (profile.target == MappedCsv::Target::Bank) TransactionParser::convertNativeToEur(fee);
+                TransactionParser::convertNativeToEur(fee);
                 getOrCreateWallet(cardWallets, profile.name).addTransaction(fee);
                 cardTransactions.push_back(fee);
                 appendCardKeys_.insert(appendKeyOf(fee, restoredBase_));

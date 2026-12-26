@@ -342,7 +342,9 @@ void withdrawalLines(const Plan &p, double muMonth, double sigmaYear, std::vecto
     for (int path = 0; path < kPaths; ++path) {
         double pv = p.investableEur;
         for (int y = 1; y <= years; ++y) {
-            pv = std::max(0.0, pv * std::exp(muYear + sigmaYear * phaseRng.normal()) + flowsToYearEnd[y]);
+            const bool owed = pv < 0.0 && y * 12 <= start;   // a debt it started with stays one, as in the plain line
+            pv = pv * std::exp(muYear + sigmaYear * phaseRng.normal()) + flowsToYearEnd[y];
+            if (!owed) pv = std::max(0.0, pv);
             paths[y][path] = pv;
         }
     }

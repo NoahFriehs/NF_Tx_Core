@@ -50,7 +50,8 @@ bool DataHolder::loadData(const std::string &dirPath) {
                            " line(s) rejected (skipped)");
     }
     syncManualLocked();
-    if (usable) initialized_ = transactionManager->isReady();
+    // The manual rows alone are no model: a damaged save stays unusable.
+    initialized_ = usable && transactionManager->isReady();
     return usable;
 }
 
@@ -181,7 +182,9 @@ void DataHolder::syncManualLocked() {
     // No dedup: two identical manual entries are two entries.
     auto add = [&](std::vector<BaseTransaction> &rows, Mode mode) {
         if (rows.empty()) return;
-        if (tm.isReady()) {
+        // Rows restored without an import are a model too, though not "ready".
+        if (tm.isReady() || !tm.getTransactions().empty() || !tm.getCardTransactions().empty() ||
+            !tm.getWallets().empty() || !tm.getCardWallets().empty()) {
             tm.appendTransactions(rows, mode, false);
         } else {
             tm.setTransactions(rows, mode);
@@ -239,7 +242,8 @@ bool DataHolder::sheetSet(const std::string &line) {
         FileLog::e("DataHolder", "sheetSet: the core validator rejected the line");
         return false;
     }
-    if (!renamedFrom.empty()) transactionManager->renameCardWallet(renamedFrom, renamed.name);
+    if (!renamedFrom.empty() && transactionManager->renameCardWallet(renamedFrom, renamed.name))
+        sheet_.renameBankAccount(renamedFrom, renamed.name);
     if (line.rfind("T;", 0) == 0) syncManualLocked();
     sheetAutoSave();
     return true;
@@ -358,7 +362,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         }
         // A bank or card row needs its rate too: the amount is no wallet of its own.
         for (const auto &tx: transactionManager->getCardTransactions()) {
-            if (tx.getSource() != RowSourceTag::kBank && tx.getSource() != RowSourceTag::kCard) continue;
+            if (tx.getSource() != RowSourceTag::kBank && tx.getSource() != RowSourceTag::kCard &&
+                tx.getSource() != RowSourceTag::kMapped) continue;
             const std::string code = leadingNotesCurrency(tx.getNotes());
             if (!code.empty() && code != "EUR") ++rows[code];
         }

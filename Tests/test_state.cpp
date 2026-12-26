@@ -2170,6 +2170,18 @@ void testFire() {
         s.volatilityPct = 0;
         s.savingsMonthly = 100;
         CHECK(firstWithPrefix(Fire::compute(s, -2000, {}, "", today), "PJ;1;").rfind("PJ;1;-800;-800;-800;-800;", 0) == 0);
+        // Nor by the simulated paths of the chart: without a spread they are the plain line.
+        s.stopYear = 2036;
+        s.stopMonth = 12;
+        s.endAge = 0;
+        size_t paths = 0;
+        for (const auto &line: Fire::compute(s, -2000, {}, "", today)) {
+            if (line.rfind("WP;", 0) != 0) continue;
+            const auto f = SheetSerde::splitLine(line);
+            ++paths;
+            CHECK_NEAR(std::stod(f[4]), std::stod(f[2]), 0.02);
+        }
+        CHECK(paths > 10);
     }
 
     SECTION("fire: the way there, Coast FIRE and the history");

@@ -98,10 +98,11 @@ struct TransactionData {
         addNode("currencyType", transaction.currencyType);
         addNode("toCurrencyType", transaction.toCurrencyType);
         addNode("feeAsset", transaction.feeAsset);
-        addNode("amount", std::to_string(transaction.amount));
-        addNode("toAmount", std::to_string(transaction.toAmount));
-        addNode("nativeAmount", std::to_string(transaction.nativeAmount));
-        addNode("amountBonus", std::to_string(transaction.amountBonus));
+        // As the save holds them: the text (it keys a mark) must not change with a load.
+        addNode("amount", std::to_string(static_cast<double>(transaction.amount)));
+        addNode("toAmount", std::to_string(static_cast<double>(transaction.toAmount)));
+        addNode("nativeAmount", std::to_string(static_cast<double>(transaction.nativeAmount)));
+        addNode("amountBonus", std::to_string(static_cast<double>(transaction.amountBonus)));
         addNode("tTO", std::to_string(transaction.transactionTypeOrdinal));
         addNode("tTS", transaction.transactionTypeString);
         addNode("transactionHash", transaction.transactionHash);
