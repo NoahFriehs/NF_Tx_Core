@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <regex>
 #include <tuple>
@@ -419,6 +420,56 @@ void pairMoves(std::vector<Event> &events, const std::vector<Received> &received
     }
 }
 
+//! A coin merged into itself in two rows (BlockPit's "Merger Crypto") is no
+//! disposal, like the one-row swap in [eventsOf]: its legs become a move, so
+//! the lots keep their days and cost. What is missing after it was the fee,
+//! what is more came for free - unless another coin's leg has no partner of
+//! its own: then the difference belongs to that coin and it stays a swap.
+void pairSelfSwaps(std::vector<Event> &events, const std::function<bool(const Event &)> &separate) {
+    struct Legs {
+        std::vector<size_t> outs, ins;
+        double out = 0, in = 0;
+    };
+    std::map<std::pair<long long, std::string>, std::map<std::string, Legs>> groups;   // minute + wallet -> coin
+    for (size_t i = 0; i < events.size(); ++i) {
+        const Event &e = events[i];
+        if (!separate(e)) continue;
+        Legs &legs = groups[{e.minute, e.wallet}][e.coin];
+        const bool out = e.kind == Kind::SwapOut;
+        (out ? legs.outs : legs.ins).push_back(i);
+        (out ? legs.out : legs.in) += e.qty;
+    }
+    for (const auto &[key, coins]: groups) {
+        bool otherOut = false, otherIn = false;
+        for (const auto &[coin, legs]: coins) {
+            otherOut = otherOut || (legs.ins.empty() && !legs.outs.empty());
+            otherIn = otherIn || (legs.outs.empty() && !legs.ins.empty());
+        }
+        for (const auto &[coin, legs]: coins) {
+            if (legs.outs.empty() || legs.ins.empty()) continue;
+            const double more = legs.in - legs.out;
+            const bool same = std::fabs(more) <= 1e-9 * legs.in;
+            if (!same && otherOut != otherIn) continue;
+            for (const size_t i: legs.outs) {
+                events[i].kind = Kind::TransferOut;
+                events[i].moved = true;
+                events[i].qty = 0;
+            }
+            for (const size_t i: legs.ins) {
+                events[i].kind = Kind::Ignore;
+                events[i].moved = true;
+            }
+            if (same) continue;
+            Event &rest = events[more > 0 ? legs.ins.back() : legs.outs.back()];
+            rest.qty = std::fabs(more);
+            if (more > 0) {
+                rest.kind = Kind::Reward;
+                rest.moved = false;
+            }
+        }
+    }
+}
+
 } // namespace
 
 const Received *markOf(const std::vector<Received> &received, const Event &e) {
@@ -490,6 +541,7 @@ std::vector<Event> allEvents(const std::vector<BaseTransaction> &rows, const std
     sorted.reserve(events.size());
     for (const auto &[time, i]: order) sorted.push_back(std::move(events[i]));
     events = std::move(sorted);
+    pairSelfSwaps(events, separate);
     pairMoves(events, received);
     return events;
 }

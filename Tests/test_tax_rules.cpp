@@ -295,6 +295,76 @@ void testSelfSwap() {
     CHECK(!any(lines, "TW;UNCOVERED"));
 }
 
+//! A BlockPit merger as Bitpanda books it: the deposit first, both legs in one second.
+Lines mergerOf(const char *date, const char *from, const char *out, const char *to, const char *in,
+               const char *account = "Bitpanda") {
+    return {bpLine(date, account, "Deposit", "", "", to, in, "", "", "Merger Crypto"),
+            bpLine(date, account, "Withdrawal", from, out, "", "", "", "", "Merger Crypto")};
+}
+
+void testSelfMerger() {
+    const auto with = [](Lines rows, const std::vector<Lines> &more) {
+        for (const auto &lines: more) rows.insert(rows.end(), lines.begin(), lines.end());
+        return rows;
+    };
+    const Lines bought{bpLine("01.03.2020 10:00:00", "Bitpanda", "Trade", "EUR", "400", "ETH", "2")};
+    const Lines sold{bpLine("02.04.2024 10:00:00", "Bitpanda", "Trade", "ETH", "2", "EUR", "6000")};
+
+    SECTION("tax: a merger of a coin into itself keeps its days and cost, no sale");
+    const Lines data = with(bought, {mergerOf("02.03.2024 10:00:00", "ETH", "2", "ETH", "2"), sold});
+    const auto old = rowsOf(data);
+    CHECK(old.size() == 4);
+    CHECK(Tax::needs(old).empty());
+    Lines lines = Tax::compute(old, "PX;ETH;2024-03-02;2500");
+    CHECK(!any(lines, "TD;2024-03-02"));
+    CHECK(lineOf(lines, "TD;2024-04-02").find(";ALT") != std::string::npos);
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 2), 0.0, 1e-9);
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 4), 6000.0, 1e-9);
+    CHECK(any(lines, "TI;MOVE:2024;"));
+
+    SECTION("money spent: a merger of a coin into itself moves no cost");
+    Lines held{blockPitHeader()};
+    held.insert(held.end(), data.begin(), data.end() - 1);
+    const auto tm = buildTmFromBlockPitLines(held);
+    CHECK_NEAR(static_cast<double>(tm->getWallets().at("ETH").getMoneySpent()), 400.0, 1e-9);
+    CHECK_NEAR(static_cast<double>(tm->getWallets().at("ETH").getBalance()), 2.0, 1e-9);
+
+    SECTION("tax: a merger of a coin into itself in the old regime is no sale either");
+    const auto before = rowsOf(with({bpLine("01.06.2021 10:00:00", "Bitpanda", "Trade", "EUR", "1000", "ETH", "1")},
+                                    {mergerOf("01.09.2021 10:00:00", "ETH", "1", "ETH", "1")}));
+    CHECK(Tax::needs(before).empty());
+    CHECK(!any(Tax::compute(before, "PX;ETH;2021-09-01;3000"), "TD;2021"));
+
+    SECTION("tax: what such a merger lost was its fee, what it gained came for free");
+    const Lines ten{bpLine("01.06.2023 10:00:00", "Bitpanda", "Trade", "EUR", "1000", "ETH", "10")};
+    lines = Tax::compute(rowsOf(with(ten, {mergerOf("01.07.2023 10:00:00", "ETH", "10", "ETH", "9"),
+                                           {bpLine("01.03.2024 10:00:00", "Bitpanda", "Trade", "ETH", "9", "EUR", "2000")}})),
+                         "");
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 2), 1100.0, 1e-9);
+    CHECK(!any(lines, "TW;UNCOVERED"));
+    lines = Tax::compute(rowsOf(with(ten, {mergerOf("01.07.2023 10:00:00", "ETH", "10", "ETH", "11"),
+                                           {bpLine("01.03.2024 10:00:00", "Bitpanda", "Trade", "ETH", "11", "EUR", "2000")}})),
+                         "");
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 2), 1000.0, 1e-9);
+    CHECK(!any(lines, "TW;UNCOVERED"));
+
+    SECTION("tax: a real merger of the same second keeps its own cost beside one into itself");
+    lines = Tax::compute(rowsOf(with(ten, {{bpLine("01.06.2023 11:00:00", "Bitpanda", "Trade", "EUR", "100", "OBT", "10")},
+                                           mergerOf("01.07.2023 10:00:00", "ETH", "10", "ETH", "9"),
+                                           mergerOf("01.07.2023 10:00:00", "OBT", "10", "OOB", "50"),
+                                           {bpLine("01.03.2024 10:00:00", "Bitpanda", "Trade", "OOB", "50", "EUR", "300")}})),
+                         "");
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 2), 200.0, 1e-9);
+
+    SECTION("tax: a merger that turns only a part into another coin stays a swap");
+    lines = Tax::compute(rowsOf(with(ten, {mergerOf("01.07.2023 10:00:00", "ETH", "10", "ETH", "5"),
+                                           {bpLine("01.07.2023 10:00:00", "Bitpanda", "Deposit", "", "", "OOB", "50", "", "",
+                                                   "Merger Crypto"),
+                                            bpLine("01.03.2024 10:00:00", "Bitpanda", "Trade", "OOB", "50", "EUR", "800")}})),
+                         "");
+    CHECK_NEAR(fieldOf(lines, "TY;2024;", 2), 300.0, 1e-9);
+}
+
 void testTaxRules() {
     testSmallRules();
     testAustrianDay();
@@ -302,6 +372,7 @@ void testTaxRules() {
     testMarks();
     testNearestMove();
     testSelfSwap();
+    testSelfMerger();
     testFreeShares();
     testDomesticFund();
 }
