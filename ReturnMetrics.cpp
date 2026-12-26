@@ -66,6 +66,10 @@ struct DayLine {
     //! Everything was sold (on this day or before) and nothing bought since:
     //! a value of 0 that is no missing price.
     bool closed = false;
+    //! What was paid in that day, sales aside; < 0 = not told (the net flow stands in).
+    double paidIn = -1.0;
+    //! The caller says nothing was held at the day's end.
+    bool empty = false;
 };
 
 //! Below half a cent nothing is held.
@@ -76,12 +80,13 @@ constexpr double kNothing = 0.005;
 void markClosed(std::vector<DayLine> &days) {
     bool closed = false;
     for (DayLine &d: days) {
-        if (d.value > kNothing) closed = false;
+        if (d.empty) closed = true;
+        else if (d.value > kNothing) closed = false;
         else if (d.flow < 0.0) closed = true;
         else if (d.flow > 0.0) closed = false;
         d.closed = closed;
     }
-    while (days.size() > 1 && days.back().closed && days[days.size() - 2].closed) days.pop_back();
+    while (days.size() > 1 && days.back().closed && days[days.size() - 2].closed && days.back().flow == 0.0) days.pop_back();
 }
 
 //! [priceReturn]: the series is one asset, its TWR the asset's own price
@@ -102,7 +107,11 @@ std::string ReturnMetrics::compute(const std::string &series) {
     while (std::getline(in, raw)) {
         if (!raw.empty() && raw.back() == '\r') raw.pop_back(); // CRLF-safe
         if (raw.empty()) continue;
-        const std::vector<std::string> f = TextUtil::splitRaw(raw, ';');
+        std::vector<std::string> f = TextUtil::splitRaw(raw, ';');
+        // "C<paid in>" at the end: nothing was held when the day ended.
+        double paidIn = -1.0;
+        const bool empty = f.size() > 4 && f.back().rfind('C', 0) == 0 && parseDouble(f.back().substr(1), &paidIn);
+        if (empty) f.pop_back();
         // The day: strict "YYYY-MM-DD", calendar-checked (2023-02-30 is rejected).
         const std::optional<long long> day =
                 (f.size() == 4 || f.size() == 5) && f[0] == "R" ? DateUtil::parseIsoDay(f[1]) : std::nullopt;
@@ -113,6 +122,8 @@ std::string ReturnMetrics::compute(const std::string &series) {
             continue;
         }
         line.day = *day;
+        line.empty = empty;
+        line.paidIn = paidIn;
         lines.push_back(line);
     }
     if (lines.empty()) return {};
@@ -185,13 +196,22 @@ std::string metricLines(const std::vector<DayLine> &days, const std::string &twr
     size_t skipped = 0;
     double product = 1.0;
     for (size_t i = 1; i < n; i++) {
-        if (days[i - 1].closed) continue;
+        double paidIn = priceReturn ? 0.0 : std::max(days[i].flow, 0.0);
+        if (days[i - 1].closed) {
+            // Bought after nothing was held: the spread and fee are a loss of the money paid.
+            if (paidIn <= 0.0 || days[i].closed) continue;
+            periods++;
+            product *= (days[i].value - days[i].flow + paidIn) / paidIn;
+            continue;
+        }
         if (days[i - 1].value <= 0.0) {
             skipped++;
             continue;
         }
         periods++;
-        const double paidIn = priceReturn ? 0.0 : std::max(days[i].flow, 0.0);
+        // Everything sold on a day that also bought: the money that worked is
+        // all that was paid in, not what the sales left of it.
+        if (days[i].empty && !priceReturn) paidIn = std::max(paidIn, days[i].paidIn);
         product *= (days[i].value - days[i].flow + paidIn) / (days[i - 1].value + paidIn); // 1 + R_t
     }
     // The valuation guard: a negative portfolio value (negative balances

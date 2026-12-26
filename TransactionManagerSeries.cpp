@@ -368,6 +368,27 @@ std::vector<std::string> TransactionManager::getSpentSeriesOf(
     return rows;
 }
 
+std::vector<std::string> TransactionManager::getPaidIn(const std::set<std::string> &currencies) const {
+    std::map<std::string, long double> byDay;
+    for (const auto &[currency, wallet]: wallets) {
+        if (currencies.count(currency) == 0) continue;
+        const std::vector<LedgerDelta> ledger = wallet.getLedger();
+        const auto &txs = wallet.getTransactions();
+        if (ledger.size() != txs.size()) continue; // buildWindowState logs this case
+        for (size_t i = 0; i < txs.size(); ++i) {
+            // A swap or migration hands on a cost: no money came in.
+            const auto type = txs[i].getTransactionType();
+            const bool carried = (type == STRING && !txs[i].getToCurrencyType().empty()) ||
+                                 type == crypto_wallet_swap_credited || type == crypto_wallet_swap_debited;
+            const auto &date = txs[i].getTransactionData().transactionDate;
+            if (!carried && ledger[i].spent > 0.0L && date.tm_year > 0) byDay[dayKey(date)] += ledger[i].spent;
+        }
+    }
+    std::vector<std::string> rows;
+    for (const auto &[day, eur]: byDay) rows.push_back(day + ";" + dailyValue(static_cast<double>(eur)));
+    return rows;
+}
+
 std::vector<std::string> TransactionManager::getSubDailySpentSeries(
         int windowSeconds, long long fromEpoch) const {
     if (windowSeconds <= 0) return {};

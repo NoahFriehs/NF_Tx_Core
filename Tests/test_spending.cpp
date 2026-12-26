@@ -414,6 +414,33 @@ void testReturnMetrics() {
         CHECK(again.rfind("TWR;0.6500;", 0) == 0);
     }
 
+    SECTION("portfolio-return metric: everything sold on a day that paid in as much is a loss, no total one");
+    {
+        // 500 held, 1000 bought and all of it sold for 990: 510 of 1500 are gone.
+        std::string sold = "R;2023-01-01;400;400\nR;2023-07-01;500;0\nR;2023-10-28;0;10;C1000";
+        const std::string atSale = rates(computeReturns(sold));
+        CHECK(atSale.rfind("TWR;-0.1750;", 0) == 0);
+        for (int d = 1; d <= 28; ++d) {
+            char day[40];
+            std::snprintf(day, sizeof day, "\nR;2024-02-%02d;0;0;C0", d);
+            sold += day;
+        }
+        CHECK(rates(computeReturns(sold)) == atSale);
+        // Bought again above the close: the spread counts, the empty days do not.
+        CHECK(rates(computeReturns(sold + "\nR;2024-03-01;180;200\nR;2024-05-01;180;0")).rfind("TWR;-0.2575;", 0) == 0);
+    }
+
+    SECTION("portfolio-return metric: a window that opens with nothing held starts at the money paid");
+    {
+        const std::string r = computeReturns("R;2022-12-31;0;0;-;C0\nR;2023-01-01;970;1000\nR;2023-12-31;1000;0");
+        CHECK(r.rfind("TWR;0.0000;", 0) == 0);
+        CHECK(r.find("\nMWR;0.0000;") != std::string::npos);
+        CHECK(r.find("\nPNL;0.00") != std::string::npos);
+        // A payout after the last sale still counts for the money.
+        CHECK(computeReturns("R;2022-12-31;0;0;C0\nR;2023-01-01;100;100\nR;2023-06-01;0;-100;C0\nR;2023-07-01;0;-5;C0")
+                      .find("\nPNL;5.00") != std::string::npos);
+    }
+
     SECTION("portfolio-return metric: the window's profit in EUR (PNL)");
     // Two-deposit drift: 176 - 100 - 50 = 26 EUR earned.
     CHECK(computeReturns("R;2023-01-01;100;0\nR;2023-02-10;110;0\nR;2023-02-20;160;50\nR;2023-04-11;176;0")

@@ -41,6 +41,10 @@
 //!   - a TWR product <= 0 has no real 365-geometric: the annualized
 //!     field carries the marker "-" (product == 0 -> "-1.0000"), the
 //!     absolute value is still reported.
+//! A line may end in ";C<eur>": nothing was held when that day ended (no
+//! missing price), and <eur> was paid in on it before the sales. A day after
+//! such a one counts from the money paid: its spread and fees are a loss. A
+//! series that opens with one starts at the first purchase's payment.
 //! A third line always follows: "PNL;<eur>" - the window's profit in EUR
 //! (V_end - V_0 - the post-start flows, two decimals), defined for any
 //! window length (no marker).

@@ -2,6 +2,7 @@
 // dates, reversals, fees, equal rows of two accounts, exchange special cases.
 #include "test_util.h"
 #include "../MappedCsv.h"
+#include "../SheetSerde.h"
 #include <sstream>
 
 using MappedCsv::Kind;
@@ -489,6 +490,33 @@ void testLostCoinsAreALoss() {
     CHECK(legs.size() == 1);
 }
 
+void testPaidInAndPayouts() {
+    SECTION("the money paid in per day without the sales, and what securities paid out");
+    start({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "1000", "crypto_purchase"),
+           cdcLine("2024-01-01 12:00:00", "BTC", "-1", "990", "crypto_viban_exchange"),
+           cdcLine("2024-01-02 12:00:00", "ETH", "1", "50", "crypto_purchase")}, Mode::CDC);
+    CHECK((coreQuery("PAIDIN;BTC") == std::vector<std::string>{"2024-01-01;1000.000000"}));
+    CHECK(coreQuery("PAYOUTS").empty());
+    clearAll();
+    start(loadFixture("tr_transactions.csv"), Mode::TradeRepublic);
+    double paid = 0;
+    const auto rows = coreQuery("PAYOUTS");
+    CHECK(!rows.empty());
+    for (const auto &row: rows) {
+        const auto f = SheetSerde::splitLine(row);
+        CHECK(f.size() == 3 && f[0].size() == 10 && f[1].size() == 12);
+        if (f.size() == 3) paid += std::stod(f[2]);
+    }
+    double gross = 0;
+    for (const auto &line: coreQuery("INCOME")) {
+        const auto f = SheetSerde::splitLine(line);
+        if (f[0] == "IS" && f[1].size() == 12) gross += std::stod(f[3]);
+    }
+    CHECK_NEAR(paid, gross, 0.01);
+    CHECK(paid > 0.0);
+    clearAll();
+}
+
 void testBankFileAfterRestore() {
     SECTION("own export: the bank file imported again brings the account back");
     const auto lines = loadFixture("stmk_umsaetze.csv");
@@ -596,6 +624,7 @@ void testImportRules() {
     testMappedCardCurrency();
     testMappedCoinQuote();
     testLostCoinsAreALoss();
+    testPaidInAndPayouts();
     testBankFileAfterRestore();
     testRenamedBankBalance();
     testRestoredRowsBesideManual();

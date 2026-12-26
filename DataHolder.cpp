@@ -414,6 +414,22 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     if (head == "TAXNEEDS")
         return Tax::needs(transactionManager->getTaxRows(), SheetSerde::todayWallClock().tm_year + 1900,
                           receivedMarks());
+    if (head == "PAIDIN") {
+        // "PAIDIN;<cur|cur>": the payments of SPENTBY without the sales.
+        std::set<std::string> currencies;
+        for (const auto &c: TextUtil::splitRaw(arg, '|'))
+            if (!c.empty()) currencies.insert(c);
+        return transactionManager->getPaidIn(currencies);
+    }
+    if (head == "PAYOUTS") {
+        // "PAYOUTS": what each security paid, gross: "<day>;<ISIN>;<eur>".
+        std::vector<std::string> out;
+        for (const auto &r: Tax::income(transactionManager->getTaxRows(), "").rows) {
+            if (r.tax || r.isin.empty() || r.gross == 0.0) continue;
+            out.push_back(DateUtil::isoDay(DateUtil::epochDay(r.date)) + ";" + r.isin + ";" + SheetSerde::formatDecimalSigned(r.gross));
+        }
+        return out;
+    }
     if (head == "INCOME") {
         // "INCOME;<prices>": the TAXNEEDS lines with their values, '|'-joined.
         const std::tm today = SheetSerde::todayWallClock();

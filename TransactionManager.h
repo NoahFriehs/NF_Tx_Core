@@ -295,6 +295,10 @@ public:
     std::vector<std::string> getSpentSeriesOf(const std::set<std::string> &currencies,
                                               int windowSeconds = 0) const;
 
+    //! What was paid into the wallets of [currencies] per day, sales and
+    //! costs a swap hands on left out: "YYYY-MM-DD;eur".
+    std::vector<std::string> getPaidIn(const std::set<std::string> &currencies) const;
+
     //!
     //! Per-wallet series in UNPRICED token amounts (the windowed sibling of
     //! getDailyWalletSeries - buffer-inclusive scope, EUR line included):
