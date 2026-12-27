@@ -6,6 +6,10 @@
 #include "../Util/Util.h"
 
 void BaseTransaction::parseKraken(const std::string &txString) {
+    parseKraken(txString, KrakenTradeColumns());
+}
+
+void BaseTransaction::parseKraken(const std::string &txString, const KrakenTradeColumns &c) {
     source = RowSourceTag::kKraken;
     //"txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers"
     //"T67CDX-SB6EI-XIRITS","O3VT22-PENXL-5BRYNG","XXBTZEUR","2023-06-19 13:34:05.4856","buy","limit",24300.00000,49.99992,0.13000,0.00205761,0.00000,"initiated","LUBMNQ-ZAVX6-IGKZMJ,LWLY4J-OZSCV-P4RHND"
@@ -15,24 +19,29 @@ void BaseTransaction::parseKraken(const std::string &txString) {
     // Guard the unbounded column accesses below (operator[] does not check).
     // Columns up to vol are required; the split drops empty trailing
     // fields, so a row with an empty misc and ledgers ends at margin.
-    if (tx.size() < 10) {
+    const int need = std::max({c.pair, c.time, c.type, c.cost, c.fee, c.vol});
+    if (static_cast<int>(tx.size()) <= need) {
         throw std::invalid_argument(
-                "Kraken line needs at least 10 columns, got " + std::to_string(tx.size()));
+                "Kraken line needs at least " + std::to_string(need + 1) + " columns, got " + std::to_string(tx.size()));
     }
-    const long double cost = std::stold(tx[7]);
-    const long double fee = std::stold(tx[8]);
-    const long double vol = std::stold(tx[9]);
+    auto col = [&](int i) {
+        return i < 0 || i >= static_cast<int>(tx.size()) ? std::string() : tx[static_cast<size_t>(i)];
+    };
+    const std::string margin = col(c.margin), type = col(c.type), pair = col(c.pair);
+    const long double cost = std::stold(col(c.cost));
+    const long double fee = std::stold(col(c.fee));
+    const long double vol = std::stold(col(c.vol));
     // A margin trade opens or closes a loaned position: no coin is bought.
-    if (tx.size() > 10 && !tx[10].empty() && std::stold(tx[10]) > 0.0L)
+    if (!margin.empty() && std::stold(margin) > 0.0L)
         throw std::invalid_argument("Kraken margin trade: not booked");
     transactionId = nextTransactionId();
-    transactionDate = TimestampConverter::stringToTm(tx[3]);
-    description = tx[2] + "   " + (tx.size() > 11 ? tx[11] : std::string());
-    transactionTypeString = tx[4];
+    transactionDate = TimestampConverter::stringToTm(col(c.time));
+    description = pair + "   " + col(c.misc);
+    transactionTypeString = type;
     feeAmount = fee;
-    const bool buy = tx[4] == "buy";
+    const bool buy = type == "buy";
     // The base coin moves either way; cost and fee are in the quote.
-    const auto [base, quote] = splitKrakenPair(tx[2]);
+    const auto [base, quote] = splitKrakenPair(pair);
     if (isFiatCurrency(base) && !quote.empty() && !isFiatCurrency(quote)) {
         // "EURUSDT": selling the fiat buys the coin, buying it sells the coin.
         // The same trade as USDTEUR seen from the other side; the fee is in the coin.
@@ -94,13 +103,36 @@ void BaseTransaction::parseKraken(const std::string &txString) {
     }
 }
 
+namespace {
+
+int columnOf(const std::vector<std::string> &header, const char *name) {
+    for (size_t i = 0; i < header.size(); ++i)
+        if (header[i] == name) return static_cast<int>(i);
+    return -1;
+}
+
+} // namespace
+
+bool BaseTransaction::KrakenTradeColumns::fromHeader(const std::string &header, KrakenTradeColumns &out) {
+    const auto f = splitCsvLine(header, ',');
+    KrakenTradeColumns c;
+    c.pair = columnOf(f, "pair");
+    c.time = columnOf(f, "time");
+    c.type = columnOf(f, "type");
+    c.cost = columnOf(f, "cost");
+    c.fee = columnOf(f, "fee");
+    c.vol = columnOf(f, "vol");
+    c.margin = columnOf(f, "margin");
+    c.misc = columnOf(f, "misc");
+    // Without "margin" a trade cannot be told from a loaned position.
+    if (std::min({c.pair, c.time, c.type, c.cost, c.fee, c.vol, c.margin}) < 0 || columnOf(f, "ordertxid") < 0) return false;
+    out = c;
+    return true;
+}
+
 bool BaseTransaction::KrakenLedgerColumns::fromHeader(const std::string &header, KrakenLedgerColumns &out) {
     const auto f = splitCsvLine(header, ',');
-    auto at = [&](const char *name) {
-        for (size_t i = 0; i < f.size(); ++i)
-            if (f[i] == name) return static_cast<int>(i);
-        return -1;
-    };
+    auto at = [&](const char *name) { return columnOf(f, name); };
     KrakenLedgerColumns c;
     c.txid = at("txid");
     c.time = at("time");

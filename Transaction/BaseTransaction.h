@@ -42,7 +42,14 @@ public:
     //! Parse one Curve card export row laid out as [columns]
     void parseCurve(const std::string &txString, const CurveColumns &columns);
 
+    //! The column positions of a Kraken trades export; without a header the order Kraken writes.
+    struct KrakenTradeColumns {
+        int pair = 2, time = 3, type = 4, cost = 7, fee = 8, vol = 9, margin = 10, misc = 11;
+        static bool fromHeader(const std::string &header, KrakenTradeColumns &out);
+    };
+
     void parseKraken(const std::string &txString);
+    void parseKraken(const std::string &txString, const KrakenTradeColumns &c);
 
     //! The column positions of a Kraken ledger export (with or without "wallet").
     struct KrakenLedgerColumns {

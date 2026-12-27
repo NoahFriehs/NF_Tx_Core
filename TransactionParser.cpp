@@ -36,9 +36,8 @@ std::string cleanCsvLine(std::string line) {
     if (line.rfind(bom, 0) == 0) line.erase(0, bom.size());
     return line;
 }
-// The shared Crypto.com app / card export header and Kraken's trades header.
+// The shared Crypto.com app / card export header.
 constexpr const char *kCdcHeader = "Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,To Amount,Native Currency,Native Amount,Native Amount (in USD),Transaction Kind,Transaction Hash";
-constexpr const char *kKrakenTradesHeader = R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw";
 
 // One header test for detection and the parsers' header strip: a header
 // detection accepts (an export with an extra column) must also be stripped,
@@ -108,7 +107,8 @@ int TransactionParser::detectMode(const std::vector<std::string> &lines) {
     if (FlatexNote::looksLikeNote(lines)) return Mode::Flatex;
     if (Bitpanda::looksLikeExport(lines)) return BitpandaCsv;
     if (looksLikeBlockPitHeader(header)) return BlockPit;
-    if (hasHeader(header, kKrakenTradesHeader)) return Kraken;
+    if (BaseTransaction::KrakenTradeColumns trades; BaseTransaction::KrakenTradeColumns::fromHeader(header, trades))
+        return Kraken;
     if (BaseTransaction::KrakenLedgerColumns ledger; BaseTransaction::KrakenLedgerColumns::fromHeader(header, ledger))
         return Kraken;
     BaseTransaction::CurveColumns curve;
@@ -288,16 +288,18 @@ void TransactionParser::parseCurveCard() {
     hasData = false;
 }
 
-static bool isKrakenCashPair(const std::string &line) {
+static bool isKrakenCashPair(const std::string &line, int pairColumn) {
     const auto f = splitCsvLine(line, ',');
-    if (f.size() < 3) return false;
-    const auto [base, quote] = splitKrakenPair(f[2]);
+    if (static_cast<int>(f.size()) <= pairColumn) return false;
+    const auto [base, quote] = splitKrakenPair(f[static_cast<size_t>(pairColumn)]);
     return BaseTransaction::isFiatCurrency(base) && BaseTransaction::isFiatCurrency(quote);
 }
 
 void TransactionParser::parseKraken() {
 
-    if (hasHeader(data[0], kKrakenTradesHeader)) data.erase(data.begin());   // remove header row, if needed
+    BaseTransaction::KrakenTradeColumns trades;
+    if (!data.empty() && BaseTransaction::KrakenTradeColumns::fromHeader(cleanCsvLine(data[0]), trades))
+        data.erase(data.begin());   // remove header row, if needed
     else if (BaseTransaction::KrakenLedgerColumns columns;
              !data.empty() && BaseTransaction::KrakenLedgerColumns::fromHeader(cleanCsvLine(data[0]), columns)) {
         data.erase(data.begin());
@@ -319,8 +321,8 @@ void TransactionParser::parseKraken() {
         try {
             // Deposited cash is not tracked, so exchanging it for another
             // currency moves nothing here either.
-            if (isKrakenCashPair(cleanCsvLine(item))) continue;
-            transaction.parseKraken(cleanCsvLine(item));
+            if (isKrakenCashPair(cleanCsvLine(item), trades.pair)) continue;
+            transaction.parseKraken(cleanCsvLine(item), trades);
             if (!convertNativeToEur(transaction)) ++unconverted;
             transactions.push_back(transaction);
         } catch (const std::exception &e) {

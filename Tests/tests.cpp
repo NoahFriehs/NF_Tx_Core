@@ -94,6 +94,7 @@ void testKrakenOlderFileAfterNewer();
 void testCdcUnknownKindsMoveTheirCoin();
 void testSwapRowsKeepTheirParsedValue();
 void testKrakenCashReinvested();
+void testKrakenColumnsByName();
 void testKrakenCashIsKrakensOwn();
 void testKrakenCashFileOrder();
 void testOutsideWalletDirection();
@@ -235,6 +236,7 @@ int main() {
     testCdcUnknownKindsMoveTheirCoin();
     testSwapRowsKeepTheirParsedValue();
     testKrakenCashReinvested();
+    testKrakenColumnsByName();
     testKrakenCashIsKrakensOwn();
     testKrakenCashFileOrder();
     testOutsideWalletDirection();

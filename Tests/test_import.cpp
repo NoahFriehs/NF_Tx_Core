@@ -549,6 +549,39 @@ void testKrakenLedgerFixture() {
     CHECK_NEAR(w.at("EUR").getBalance(), 20.95, 1e-12);      // the deposit stays out
 }
 
+void testKrakenColumnsByName() {
+    SECTION("kraken: the trades file is read by column name, a new or moved column changes nothing");
+    const std::vector<std::string> fixed{
+            R"raw("txid","ordertxid","pair","time","type","ordertype","price","cost","fee","vol","margin","misc","ledgers")raw",
+            R"raw("T1","O1","XXBTZEUR","2024-03-01 10:00:00","buy","limit",70000.0,49.5,0.15,0.0007,0.0,"initiated","L1,L2")raw",
+            R"raw("T2","O2","ZUSDZEUR","2024-03-01 11:00:00","buy","limit",0.9,9,0,10,0.0,"","L3,L4")raw",
+            R"raw("T3","O3","XXBTZEUR","2024-03-02 10:00:00","sell","limit",70000.0,21,0.05,0.0003,0.0,"initiated","L5")raw"};
+    // "aclass" new in the middle, "vol" before "price", "time" first.
+    const std::vector<std::string> moved{
+            R"raw("time","txid","ordertxid","pair","aclass","type","ordertype","vol","price","cost","fee","margin","misc","ledgers")raw",
+            R"raw("2024-03-01 10:00:00","T1","O1","XXBTZEUR","forex","buy","limit",0.0007,70000.0,49.5,0.15,0.0,"initiated","L1,L2")raw",
+            R"raw("2024-03-01 11:00:00","T2","O2","ZUSDZEUR","forex","buy","limit",10,0.9,9,0,0.0,"","L3,L4")raw",
+            R"raw("2024-03-02 10:00:00","T3","O3","XXBTZEUR","forex","sell","limit",0.0003,70000.0,21,0.05,0.0,"initiated","L5")raw"};
+    CHECK(TransactionParser::detectMode(moved) == Mode::Kraken);
+    auto parsed = [](std::vector<std::string> lines) {
+        TransactionParser parser(lines);
+        parser.parseFromCsv(Mode::Kraken);
+        CHECK(parser.getFailedLines() == 0);
+        return parser.getTransactions();
+    };
+    const auto a = parsed(fixed), b = parsed(moved);
+    CHECK(a.size() == 2 && b.size() == 2);
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        CHECK(a[i].getCurrencyType() == b[i].getCurrencyType());
+        CHECK(a[i].getTransactionTypeString() == b[i].getTransactionTypeString());
+        CHECK_NEAR(a[i].getAmount(), b[i].getAmount(), 1e-15);
+        CHECK_NEAR(a[i].getNativeAmount(), b[i].getNativeAmount(), 1e-12);
+        CHECK_NEAR(a[i].getFeeAmount(), b[i].getFeeAmount(), 1e-12);
+    }
+    // Without the margin column a trade cannot be told from a loaned position.
+    CHECK(TransactionParser::detectMode({R"raw("txid","pair","time","type","cost","fee","vol")raw"}) != Mode::Kraken);
+}
+
 void testKrakenCashReinvested() {
     SECTION("kraken: a buy pays from the cash its sales left, the rest is new money");
     auto lines = loadFixture("kraken_trades.csv");
