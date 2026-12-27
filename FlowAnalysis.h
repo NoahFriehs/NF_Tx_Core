@@ -99,6 +99,8 @@ struct Input {
     //! The user's accounts the imported files name: an IBAN or the digits it
     //! ends with -> the depot. An entry in ownAccounts wins.
     std::map<std::string, std::string> foundAccounts;
+    //! The user's depot names (Depot::Names).
+    std::map<std::string, std::string> depotNames;
     //! The user's merchant categories and merges (the card spend's categories).
     std::map<std::string, SpendCategory> categoryOverrides;
     std::map<std::string, std::string> aliases;

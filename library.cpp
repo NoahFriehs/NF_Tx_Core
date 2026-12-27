@@ -403,11 +403,12 @@ std::vector<std::string> getWalletsAsStrings() {
 
 std::vector<std::string> getTransactionsAsStrings() {
     const auto &transactions = DataHolder::getInstance().getTransactionManager()->getTransactions();
+    const auto names = DataHolder::getInstance().depotNames();
     std::vector<std::string> vec;
     vec.reserve(transactions.size());
     for (const auto &tx: transactions) {
         TransactionData data = tx.getTransactionData();
-        data.depot = Depot::keyOf(data);
+        data.depot = Depot::named(Depot::keyOf(data), names);
         vec.emplace_back(data.serializeToXml());
     }
     FileLog::i("library", "Returning " + std::to_string(vec.size()) + " transactions");

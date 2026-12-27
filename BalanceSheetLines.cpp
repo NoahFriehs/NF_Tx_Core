@@ -499,6 +499,20 @@ std::string BalanceSheet::ownAccountLine(const OwnAccount &a) {
            (a.use.empty() ? "" : ";" + a.use);
 }
 
+bool BalanceSheet::parseDepotNameLine(const std::string &line, std::string &outId, DepotName &out) {
+    const std::vector<std::string> f = SheetSerde::splitLine(line);
+    if (f.size() != 4 || f[0] != "DP") return false;
+    outId = f[1];
+    if (!IdUtil::isValidId(outId) || !validLabel(f[2]) || !validLabel(f[3]) || f[2] == f[3]) return false;
+    if (f[3].find_first_not_of(' ') == std::string::npos) return false;
+    out = {outId, f[2], f[3]};
+    return true;
+}
+
+std::string BalanceSheet::depotNameLine(const DepotName &n) {
+    return "DP;" + n.id + ";" + SheetSerde::escapeField(n.depot) + ";" + SheetSerde::escapeField(n.name);
+}
+
 bool BalanceSheet::parseReceivedLine(const std::string &line, std::string &outId, ReceivedMark &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
     if (f.size() != 8 || f[0] != "GI") return false;

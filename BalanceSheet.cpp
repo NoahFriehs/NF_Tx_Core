@@ -92,6 +92,12 @@ std::string BalanceSheet::raiseLatch(const std::string &creditor, const std::str
     return it == raiseLatches_.end() ? std::string() : it->second;
 }
 
+std::map<std::string, std::string> BalanceSheet::depotNameMap() const {
+    std::map<std::string, std::string> out;
+    for (const auto &n: depotNames_) out[n.depot] = n.name;
+    return out;
+}
+
 bool BalanceSheet::addFoundAccount(const std::string &account, const std::string &depot) {
     // An IBAN has 15 characters or more; fewer than 11 digits could end a stranger's.
     const bool plain = std::all_of(account.begin(), account.end(), [](unsigned char c) { return std::isalnum(c); });
@@ -274,6 +280,20 @@ bool BalanceSheet::setLine(const std::string &line) {
         upsertById(flowMarks_, id, std::move(m));
         return true;
     }
+    if (kind == "DP") {
+        std::string id;
+        DepotName n;
+        if (!parseDepotNameLine(line, id, n)) {
+            FileLog::w("BalanceSheet", "setLine rejected a depot name line");
+            return false;
+        }
+        // One name per depot, whatever its id.
+        depotNames_.erase(std::remove_if(depotNames_.begin(), depotNames_.end(),
+                                         [&](const DepotName &x) { return x.id != id && x.depot == n.depot; }),
+                          depotNames_.end());
+        upsertById(depotNames_, id, std::move(n));
+        return true;
+    }
     if (kind == "OA") return upsertLine(line, ownAccounts_, &parseOwnAccountLine, "setLine rejected an own account line");
     if (kind == "QW") return upsertLine(line, foreignTax_, &parseForeignTaxLine, "setLine rejected a foreign tax line");
     if (kind == "TO") return upsertLine(line, taxOptions_, &parseTaxOptionLine, "setLine rejected a tax option line");
@@ -362,6 +382,13 @@ bool BalanceSheet::deleteEntry(const std::string &kindId) {
                                [&](const BankBalance &x) { return x.id == bid; });
         if (it == bankBalances_.end()) return false;
         bankBalances_.erase(it);
+        return true;
+    }
+    if (kindId.size() > 2 && kindId.compare(0, 2, "DP") == 0) {
+        const std::string did = kindId.substr(2);
+        auto it = std::find_if(depotNames_.begin(), depotNames_.end(), [&](const DepotName &x) { return x.id == did; });
+        if (it == depotNames_.end()) return false;
+        depotNames_.erase(it);
         return true;
     }
     // No single-char kind starts with 'O'.
@@ -537,6 +564,8 @@ std::vector<std::string> BalanceSheet::listLines(const std::string &kind, const 
         for (const auto &b: bankBalances_) lines.push_back(bankBalanceLine(b));
     } else if (kind == "FL") {
         for (const auto &m: flowMarks_) lines.push_back(flowMarkLine(m));
+    } else if (kind == "DP") {
+        for (const auto &n: depotNames_) lines.push_back(depotNameLine(n));
     } else if (kind == "OA") {
         for (const auto &o: ownAccounts_) lines.push_back(ownAccountLine(o));
     } else if (kind == "GI") {
@@ -618,6 +647,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
     for (const auto &m: flowMarks_) {
         if (!text.empty()) text += '\n';
         text += flowMarkLine(m);
+    }
+    for (const auto &n: depotNames_) {
+        if (!text.empty()) text += '\n';
+        text += depotNameLine(n);
     }
     for (const auto &o: ownAccounts_) {
         if (!text.empty()) text += '\n';
@@ -756,6 +789,7 @@ bool BalanceSheet::loadLine(const std::string &line) {
     if (kind == "TP") return appendLine(line, taxPrices_, &parseTaxPriceLine);
     if (kind == "BK") return appendLine(line, bankBalances_, &parseBankBalanceLine);
     if (kind == "FL") return appendLine(line, flowMarks_, &parseFlowMarkLine);
+    if (kind == "DP") return appendLine(line, depotNames_, &parseDepotNameLine);
     if (kind == "OA") return appendLine(line, ownAccounts_, &parseOwnAccountLine);
     if (kind == "TO") return appendLine(line, taxOptions_, &parseTaxOptionLine);
     if (kind == "AK") return appendLine(line, taxAssetKinds_, &parseTaxAssetKindLine);

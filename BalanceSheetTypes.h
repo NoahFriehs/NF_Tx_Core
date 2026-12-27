@@ -187,6 +187,14 @@ struct OwnAccount {
     std::string use;
 };
 
+//! The user's name for a depot (kind "DP"): [depot] = its key (Depot::keyOf).
+//! Two depots with one name are one; a name that is another depot's key joins that one.
+struct DepotName {
+    std::string id;
+    std::string depot;
+    std::string name;
+};
+
 //! The user's ruling on one bank row's cash flow (kind "FL", see
 //! FlowAnalysis.h): [kind] a Flow::Kind token or "NONE" (the derived link
 //! rejected); [otherKey] the linked row's key, empty for a re-tag. One per

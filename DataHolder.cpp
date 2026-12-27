@@ -150,6 +150,11 @@ void DataHolder::recordSheetValue() {
     if (!transactionManager->getSaveDir().empty()) sheetAutoSave();
 }
 
+std::map<std::string, std::string> DataHolder::depotNames() {
+    std::lock_guard<std::mutex> lock(mutexData);
+    return sheet_.depotNameMap();
+}
+
 void DataHolder::noteAccounts(const std::string &depot, const std::vector<std::string> &accounts) {
     std::lock_guard<std::mutex> lock(mutexData);
     for (const auto &account: accounts) sheet_.addFoundAccount(account, depot);
@@ -333,6 +338,7 @@ Flow::Input DataHolder::flowInputLocked(const std::string &ownIbans) const {
         in.ownAccounts[a.iban] = {use, a.label};
     }
     in.foundAccounts = sheet_.getFoundAccounts();
+    in.depotNames = sheet_.depotNameMap();
     in.categoryOverrides = sheet_.overrideMap();
     in.aliases = sheet_.aliasMap();
     for (const auto &iban: TextUtil::splitRaw(ownIbans, '|'))
@@ -491,13 +497,16 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         return lines;
     }
     // "DEPOTS": what each place holds, per coin.
-    if (head == "DEPOTS") return Depot::lines(transactionManager->getWallets());
+    if (head == "DEPOTS") return Depot::lines(transactionManager->getWallets(), sheet_.depotNameMap());
+    // "DEPOTNAMES": every depot with the name it shows under.
+    if (head == "DEPOTNAMES") return Depot::nameLines(transactionManager->getWallets(), sheet_.depotNameMap());
     // "FLOWBUYS;<YYYY-MM>;<YYYY-MM>;<depot>": what the period bought at a depot.
     if (head == "FLOWBUYS") {
         const auto f = SheetSerde::splitLine(arg);
         int y1 = 0, m1 = 0, y2 = 0, m2 = 0;
         if (f.size() != 3 || !Spending::parseMonth(f[0], y1, m1) || !Spending::parseMonth(f[1], y2, m2)) return {};
-        return Depot::buys(transactionManager->getTransactions(), f[2], y1 * 12 + m1 - 1, y2 * 12 + m2 - 1);
+        return Depot::buys(transactionManager->getTransactions(), f[2], y1 * 12 + m1 - 1, y2 * 12 + m2 - 1,
+                           sheet_.depotNameMap());
     }
     if (head == "SPLITCHECK") return transactionManager->getUnclearSplits();
     if (head == "SWAPIN") return transactionManager->getSwappedIn();

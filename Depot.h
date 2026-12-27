@@ -30,11 +30,21 @@ std::string ofIntegration(const std::string &name);
 //! "bitpanda"); "" = a name only the user can place.
 std::string exchangeOf(const std::string &depot);
 
+//! Depot key -> the user's name for it (the sheet's "DP" lines).
+using Names = std::map<std::string, std::string>;
+
+//! The name [key] shows under. A name that is another depot's key follows
+//! that one's name, so a joined depot renamed later takes its members along.
+std::string named(const std::string &key, const Names &names);
+
+//! "DN;<key>;<shown>" for every depot [wallets] name, also the unnamed ones.
+std::vector<std::string> nameLines(const std::map<std::string, Wallet> &wallets, const Names &names);
+
 //! "DEP;<depot>;<coin>;<balance>;<rows>;<first day>;<last day>" per place and
 //! coin, a balance of 0 too (the place was left). The balances of a coin sum
 //! to its wallet; a wallet whose rows carry no deltas is one line with the
 //! place "-" (unknown).
-std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets);
+std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets, const Names &names = {});
 
 //! What the money at [depot] bought in the months [fromMonth]..[toMonth]
 //! (year * 12 + month - 1): "FB;<coin>;<eur bought>;<eur sold>;<buys>;<sales>",
@@ -42,7 +52,7 @@ std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets);
 //! a reward or a transfer moves none. "FB;-;<n>" last = trades left out, in
 //! another currency without a EUR rate.
 std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const std::string &depot,
-                              int fromMonth, int toMonth);
+                              int fromMonth, int toMonth, const Names &names = {});
 
 } // namespace Depot
 

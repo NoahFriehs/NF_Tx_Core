@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <map>
 
+#include "../BalanceSheet.h"
 #include "../Depot.h"
 
 namespace {
@@ -171,7 +172,47 @@ static void testDepotBuys() {
     clearAll();
 }
 
+static void testDepotNamesOfTheUser() {
+    SECTION("depots: the user renames and joins them");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData(blockPit(), Mode::BlockPit, "tests.log", 0));
+    const auto before = coreQuery("DEPOTS");
+    const auto tax = coreQuery("TAX;");
+    CHECK(coreQuery("DEPOTNAMES").size() == 5);
+    CHECK(sheetSet("DP;dp-1;Bitcoin Cold;Safe"));
+    const auto has = [](const std::vector<std::string> &lines, const std::string &line) {
+        return std::find(lines.begin(), lines.end(), line) != lines.end();
+    };
+    CHECK(has(coreQuery("DEPOTS"), "DEP;Safe;BTC;0.004;1;2025-01-03;2025-01-03"));
+    CHECK(has(coreQuery("DEPOTNAMES"), "DN;Bitcoin Cold;Safe"));
+    // Joined with a place the app knows: one line, both balances.
+    CHECK(sheetSet("DP;dp-1;Bitcoin Cold;kraken"));
+    CHECK(has(coreQuery("DEPOTS"), "DEP;kraken;BTC;0.009;3;2025-01-02;2025-01-03"));
+    CHECK(coreQuery("DEPOTS").size() == before.size() - 1);
+    // Kraken renamed later takes the joined one along, also in the rows and in what was bought.
+    CHECK(sheetSet("DP;dp-2;kraken;My exchange"));
+    CHECK(has(coreQuery("DEPOTS"), "DEP;My exchange;BTC;0.009;3;2025-01-02;2025-01-03"));
+    CHECK(getTransactionsAsStrings().front().find("<depot>My exchange</depot>") != std::string::npos);
+    CHECK((coreQuery("FLOWBUYS;2025-01;2025-01;My exchange") == std::vector<std::string>{"FB;BTC;400;0;1;0"}));
+    // One name per depot; two named after each other end somewhere.
+    CHECK(sheetSet("DP;dp-3;kraken;Bitcoin Cold"));
+    CHECK(sheetList("DP").size() == 2);
+    CHECK(coreQuery("DEPOTS").size() <= before.size());
+    // A name is no tax rule: the pools stay per place.
+    CHECK(coreQuery("TAX;") == tax);
+    CHECK(!sheetSet("DP;dp-4;kraken;kraken") && !sheetSet("DP;dp-4;kraken; ") && !sheetSet("DP;dp-4;;X") && !sheetSet("DP;dp-4;kraken"));
+    // Kept with the save, gone when taken back.
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("DP;dp-1;Bitcoin Cold;Safe"));
+    BalanceSheet loaded;
+    CHECK(loaded.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0 && loaded.depotNameMap() == sheet.depotNameMap());
+    CHECK(sheetDelete("DPdp-1") && sheetDelete("DPdp-3"));
+    CHECK(coreQuery("DEPOTS") == before);
+    DataHolder::getInstance().resetForTests();
+}
+
 void testDepots() {
+    testDepotNamesOfTheUser();
     testDepotBuys();
     testDepotTradeBetweenPlaces();
     testDepotNames();

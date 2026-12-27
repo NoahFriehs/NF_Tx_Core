@@ -170,6 +170,9 @@ public:
     //! from the manual rows alone (a manual-only user).
     void syncManual();
 
+    //! The user's depot names (BalanceSheet::depotNameMap).
+    std::map<std::string, std::string> depotNames();
+
     //! Remembers the user's accounts at [depot] a file named (BalanceSheet::getFoundAccounts).
     void noteAccounts(const std::string &depot, const std::vector<std::string> &accounts);
 

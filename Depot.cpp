@@ -86,7 +86,33 @@ std::string payerOf(const TransactionData &d) {
     return from.empty() ? keyOf(d) : ofIntegration(from);
 }
 
-std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets) {
+std::string named(const std::string &key, const Names &names) {
+    std::string at = key;
+    std::set<std::string> seen;   // two depots named after each other
+    while (seen.insert(at).second) {
+        const auto it = names.find(at);
+        if (it == names.end()) break;
+        at = it->second;
+    }
+    return at;
+}
+
+std::vector<std::string> nameLines(const std::map<std::string, Wallet> &wallets, const Names &names) {
+    std::set<std::string> keys;
+    for (const auto &[coin, wallet]: wallets) {
+        for (const auto &tx: wallet.transactionsView()) {
+            const TransactionData d = tx.getTransactionData();
+            keys.insert(keyOf(d));
+            keys.insert(payerOf(d));
+        }
+    }
+    std::vector<std::string> out;
+    for (const auto &key: keys)
+        out.push_back("DN;" + SheetSerde::escapeField(key) + ";" + SheetSerde::escapeField(named(key, names)));
+    return out;
+}
+
+std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets, const Names &names) {
     struct Held {
         long double balance = 0;
         size_t rows = 0;
@@ -100,7 +126,7 @@ std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets) {
         for (size_t i = 0; i < rows.size(); ++i) {
             const TransactionData d = rows[i].getTransactionData();
             const long long day = DateUtil::epochDay(d.transactionDate);
-            Held &h = places[!split ? "-" : wallet.deltaAt(i).balance < 0 ? payerOf(d) : keyOf(d)];
+            Held &h = places[!split ? "-" : named(wallet.deltaAt(i).balance < 0 ? payerOf(d) : keyOf(d), names)];
             if (split) h.balance += wallet.deltaAt(i).balance;
             h.first = h.rows == 0 ? day : std::min(h.first, day);
             h.last = h.rows == 0 ? day : std::max(h.last, day);
@@ -118,7 +144,7 @@ std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets) {
 }
 
 std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const std::string &depot,
-                              int fromMonth, int toMonth) {
+                              int fromMonth, int toMonth, const Names &names) {
     struct Traded {
         long long bought = 0, sold = 0;
         size_t buys = 0, sales = 0;
@@ -138,7 +164,7 @@ std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const 
         // The sources sign a sale's EUR differently; the coins that left tell.
         const bool sale = !fromCash && d.amount < 0;
         // The place of the money: it paid for a buy, a sale's arrived there.
-        if ((sale ? keyOf(d) : payerOf(d)) != depot) continue;
+        if (named(sale ? keyOf(d) : payerOf(d), names) != depot) continue;
         const std::string code = leadingNotesCurrency(d.notes);
         if (!code.empty() && code != "EUR") {
             ++unrated;

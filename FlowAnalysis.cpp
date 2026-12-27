@@ -197,7 +197,7 @@ bool staysAtBroker(const BaseTransaction &tx, const std::string &source) {
 
 //! The broker / exchange rows: deposits and payouts of EUR cash that are no
 //! trade's cash leg, and buys no cash leg of the same source paid for.
-std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
+std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger, const Depot::Names &names) {
     std::set<std::string> tradeStamps, cashStamps;
     // A mapped row names its kind. A file with days only gives every row of a
     // day one stamp: there a deposit must not pass for a trade's cash leg.
@@ -220,7 +220,7 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
         o.order = order;
         o.source = sourceOf(tx, false);
         const bool blockPit = o.source == RowSourceTag::kBlockPit;
-        o.depot = Depot::keyOf(d);
+        o.depot = Depot::named(Depot::keyOf(d), names);
         o.text = d.description;
         o.day = dayOf(d.transactionDate);
         const std::string stamp = stampOf(d.transactionDate, o.source);
@@ -248,7 +248,7 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
             const std::string native = leadingNotesCurrency(d.notes);
             if (!native.empty() && native != "EUR") continue;
             o.role = Role::Buy;
-            o.depot = Depot::payerOf(d);   // the money's place, not the coin's
+            o.depot = Depot::named(Depot::payerOf(d), names);   // the money's place, not the coin's
             o.cents = centsOf(d.nativeAmount);
         } else {
             continue;
@@ -730,8 +730,10 @@ Analysis analyze(const Input &in) {
     for (const auto &[iban, account]: in.ownAccounts) a.accounts[normalizeIban(iban)] = account;
     // The statement's own IBAN needs no answer, whatever the user entered.
     for (const auto &iban: imported) a.accounts[iban] = {};
-    addNamedAccounts(a, in.foundAccounts);
-    a.others = othersOf(ledger);
+    std::map<std::string, std::string> named;
+    for (const auto &[account, depot]: in.foundAccounts) named[account] = Depot::named(depot, in.depotNames);
+    addNamedAccounts(a, named);
+    a.others = othersOf(ledger, in.depotNames);
     a.cards = cardPaysOf(card);
     std::vector<BaseTransaction> cardOnly;
     for (const auto &tx: card)
