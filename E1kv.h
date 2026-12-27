@@ -43,6 +43,8 @@ constexpr double kCreditableWhtRate = 0.15;
 //!       without an entered withholding tax), WHT_CAPPED (the entry was
 //!       capped at 15 % of the foreign dividends, <arg> = the entry),
 //!       WHT_LOSS (the same, because losses used up a part of the dividends),
+//!       WHT_GROSS (<arg> = the part of the entry on dividends shown gross at
+//!       a provider that withholds: in no Kennzahl),
 //!       CRYPTO_INCOME (rewards at 0 cost: taxed on sale, KZ 172 needs
 //!       lending interest only), FREIGRENZE (all capital income is at most
 //!       22 EUR, known in full, and no loss could bring tax back: nothing

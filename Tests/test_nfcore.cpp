@@ -121,6 +121,29 @@ void testNfcore() {
     CHECK(decoded(call("GET_TX")) == getTransactionsAsStrings());
     CHECK(getTransactionsAsStrings().size() == 4);
     CHECK(decoded(call("GET_WALLETS")) == getWalletsAsStrings());
+    // The figures themselves: both sides above come from the same function.
+    std::map<std::string, WalletData> read;
+    for (const auto &xml: decoded(call("GET_WALLETS"))) {
+        WalletData w;
+        WalletData::deserializeFromXml(xml, w);
+        if (!w.isOutsideWallet) read[w.currencyType] = w;
+    }
+    std::set<int> ids;
+    for (const auto &[currency, w]: read) {
+        double amount = 0, spent = 0;
+        for (const auto &xml: getTransactionsAsStrings()) {
+            TransactionData t;
+            t.deserializeFromXml(xml);
+            if (t.currencyType != currency) continue;
+            amount += static_cast<double>(t.amount);
+            spent += static_cast<double>(t.nativeAmount);
+        }
+        CHECK(std::fabs(amount) > 1e-9);
+        CHECK_NEAR(static_cast<double>(w.balance), amount, 1e-9);
+        CHECK_NEAR(static_cast<double>(w.moneySpent), spent, 1e-9);
+        CHECK(ids.insert(w.walletId).second);
+    }
+    CHECK(!read.empty());
     CHECK(decoded(call("GET_CARD_TX")) == getCardTransactionsAsStrings());
     CHECK(decoded(call("GET_CARD_WALLETS")) == getCardWalletsAsStrings());
     CHECK(decoded(call("GET_CURRENCIES")) == getCurrencies());

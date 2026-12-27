@@ -32,6 +32,8 @@ struct Trade {
     //! The other separator's reading of a quantity both readings fit
     //! ("1.000", "1,000"); 0 when the text is unambiguous.
     double altQuantity = 0;
+    //! The export's asset class ("FUND", "STOCK"; "" = a statement trade).
+    std::string assetClass;
 };
 
 struct Row {

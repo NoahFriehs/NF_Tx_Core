@@ -775,6 +775,13 @@ void testXmlSerialization() {
     CHECK(walletXml.find("ETH") != std::string::npos);
 }
 
+void testHarnessNear() {
+    SECTION("harness: a figure that is no number passes no check");
+    CHECK(isNear(1.0, 1.0, 1e-9) && !isNear(1.0, 1.1, 1e-9));
+    CHECK(!isNear(std::numeric_limits<double>::quiet_NaN(), 100.0, 1e-9));
+    CHECK(!isNear(100.0, std::numeric_limits<double>::quiet_NaN(), 1e-9));
+}
+
 void testFileLogLevels() {
     SECTION("FileLog::setMaxLogLevel (regression: setter was a no-op)");
     FileLog::setMaxLogLevel(3);     // was inverted-bounds / self-assign
@@ -782,7 +789,13 @@ void testFileLogLevels() {
     FileLog::v("t", "v message must not crash");
     FileLog::d("t", "d message");
     FileLog::i("t", "i message");
-    CHECK(true);
+    const int before = FileLog::getMaxLogLevel();
+    FileLog::setMaxLogLevel(FileLog::kWarn);
+    CHECK(FileLog::getMaxLogLevel() == FileLog::kWarn);
+    FileLog::setMaxLogLevel(FileLog::kError + 1);
+    CHECK(FileLog::getMaxLogLevel() == FileLog::kWarn);
+    FileLog::setMaxLogLevel(before);
+    CHECK(FileLog::getMaxLogLevel() == before);
 }
 
 void testReferencedQuietWalletKept() {

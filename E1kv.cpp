@@ -185,6 +185,8 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
         const double inKest = d.dividends > 0 ? entryHeld * d.netDividends / d.dividends : 0.0;
         const double creditHeld = std::min(inKest, d.netDividends * kCreditableWhtRate);
         kz(984, creditHeld, "-");
+        // A gross dividend does not say whether its tax column holds the foreign tax as well: the entry has no place then.
+        if (entryHeld - inKest > 0.005) kn("WHT_GROSS", cents(entryHeld - inKest));
         kz(899, d.withheld + y.cryptoWithheld - creditHeld, "TAXPAID:" + y4);
         const double onInterest = std::min(d.withheld, d.interest * 0.25);
         if (d.any || y.cryptoHeld) kn("WITHHELD", onInterest > 0.005 ? cents(onInterest) : "-");

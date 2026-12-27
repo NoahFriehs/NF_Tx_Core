@@ -64,6 +64,20 @@ std::map<std::string, SpendCategory> BalanceSheet::overrideMap() const {
     return map;
 }
 
+std::vector<std::string> BalanceSheet::overrideIdsOf(const std::string &merchant) const {
+    const auto aliases = aliasMap();
+    const auto groupOf = [&](const std::string &name) {
+        const std::string key = Spending::merchantKey(name);
+        const auto group = aliases.find(key);
+        return group == aliases.end() ? key : group->second;
+    };
+    const std::string wanted = groupOf(merchant);
+    std::vector<std::string> ids;
+    for (const auto &o: overrides_)
+        if (groupOf(o.merchant) == wanted) ids.push_back(o.id);
+    return ids;
+}
+
 int BalanceSheet::budgetLatch(const std::string &budgetId, const std::string &month) const {
     const auto it = budgetLatches_.find(budgetId + ";" + month);
     return it == budgetLatches_.end() ? 0 : it->second;

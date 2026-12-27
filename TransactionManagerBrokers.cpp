@@ -399,6 +399,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
             s.notes = withNotesFee(s.notes, row.fee);
             tx.fromTransactionStruct(s);
         }
+        if (crypto.empty()) tx.setNotes(withNotesAssetClass(tx.getNotes(), trade.assetClass));
         getOrCreateWallet(wallets, asset).addTransaction(tx);
         transactions.push_back(tx);
         if (std::find(currencies.begin(), currencies.end(), asset) == currencies.end()) currencies.push_back(asset);

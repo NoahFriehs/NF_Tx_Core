@@ -481,6 +481,14 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     // "FLOWS[;<iban|iban>]": the cash flows (the IBANs join the own accounts);
     // "FLOWCAND;<bankKey>": the rows that bank row may link to.
     if (head == "FLOWS") return Flow::lines(flowInputLocked(arg));
+    // "OVERRIDES;<merchant>": the category entries of the merchant's group, "OVR;<id>".
+    if (head == "OVERRIDES") {
+        const auto merchant = SheetSerde::splitLine(arg);
+        std::vector<std::string> out;
+        if (merchant.empty() || merchant.front().empty()) return out;
+        for (const auto &id: sheet_.overrideIdsOf(merchant.front())) out.push_back("OVR;" + id);
+        return out;
+    }
     if (head == "FLOWCAND") {
         const auto key = SheetSerde::splitLine(arg);
         return key.empty() ? std::vector<std::string>{} : Flow::candidates(flowInputLocked(""), key.front());

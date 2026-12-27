@@ -1939,7 +1939,7 @@ void testTradeRepublicExport() {
         size_t feeRows = 0;
         for (const auto &tx: tm.getTransactions()) {
             if (tx.getCurrencyType() != "IE00B4L5Y983" || tx.getAmount() <= 0) continue;
-            CHECK(tx.getNotes() == "EUR | Fee: 1");
+            CHECK(notesFee(tx.getNotes()) == 1.0 && leadingNotesCurrency(tx.getNotes()) == "EUR" && notesAssetClass(tx.getNotes()) == "FUND");
             ++feeRows;
         }
         CHECK(feeRows == 1);

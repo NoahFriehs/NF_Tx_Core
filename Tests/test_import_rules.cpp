@@ -363,6 +363,39 @@ std::string trDeposit(const char *day, const char *time, const char *eur, const 
            "\",\"\",\"\",\"EUR\",\"\",\"\",\"\",\"in\",\"" + id + "\",\"\",\"\",\"\",\"\"";
 }
 
+std::string trTrade(const char *type, const char *cls, const char *name, const char *isin, const char *shares, const char *price,
+                    const char *amount, const char *id, const char *day = "2025-06-10") {
+    return std::string("\"") + day + "T09:00:00.000Z\",\"" + day + "\",\"DEFAULT\",\"TRADING\",\"" + type + "\",\"" + cls + "\",\"" + name +
+           "\",\"" + isin + "\",\"" + shares + "\",\"" + price + "\",\"" + amount +
+           "\",\"\",\"\",\"EUR\",\"\",\"\",\"\",\"" + name + "\",\"" + id + "\",\"\",\"\",\"\",\"\"";
+}
+
+void testTrAssetClass() {
+    SECTION("trade republic: the export's asset class decides what an ISIN is, the user's word still beats it");
+    const auto csv = trExport({trTrade("BUY", "STOCK", "Linde", "IE000S9YS762", "1", "300", "-300.00", "a"),
+                               trTrade("BUY", "FUND", "Core DAX", "DE0005933931", "1", "100", "-100.00", "b"),
+                               trTrade("BUY", "PRIVATE_FUND", "Private Equity", "LU3170240538", "1", "100", "-100.00", "c"),
+                               trTrade("BUY", "SOMETHING_NEW", "Linde", "IE00BZ12WP82", "1", "300", "-300.00", "d")});
+    TransactionManager tm;
+    tm.importTradeRepublic(csv);
+    const auto check = [](const std::vector<BaseTransaction> &rows) {
+        const auto kinds = Tax::assetKinds(rows);
+        CHECK(kinds.at("IE000S9YS762") == Tax::AssetKind::Share);
+        CHECK(kinds.at("DE0005933931") == Tax::AssetKind::Fund);
+        CHECK(kinds.at("LU3170240538") == Tax::AssetKind::Fund);
+        // A class this build does not know: the ISIN and the name decide as before.
+        CHECK(kinds.at("IE00BZ12WP82") == Tax::AssetKind::Fund);
+        CHECK(Tax::assetKinds(rows, {{"IE000S9YS762", Tax::AssetKind::Fund}}).at("IE000S9YS762") == Tax::AssetKind::Fund);
+    };
+    check(tm.getTransactions());
+    // It is part of the row: the app's own export carries it to a new install.
+    BalanceSheet sheet;
+    TransactionManager back;
+    std::string section;
+    CHECK(back.restoreOwnExport(TextUtil::splitRaw(CsvExport::buildCsvFile(tm, sheet, SheetSerde::todayWallClock()), '\n'), section) > 0);
+    check(back.getTransactions());
+}
+
 void testTrLastExportDay() {
     SECTION("trade republic: a booking made after the export, on its last day, is not lost");
     const std::vector<std::string> statement{
@@ -701,6 +734,7 @@ void testAmountTextSurvivesLoad() {
 } // namespace
 
 void testImportRules() {
+    testTrAssetClass();
     testTrLastExportDay();
     testBlankLines();
     testKrakenFiatBase();

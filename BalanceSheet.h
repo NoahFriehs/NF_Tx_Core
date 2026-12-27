@@ -47,6 +47,8 @@ public:
     //! spending views take (a later entry for the same key - or the same
     //! merged group, under its group key - wins).
     std::map<std::string, SpendCategory> overrideMap() const;
+    //! The ids of the category entries that file [merchant]'s group (any of its names).
+    std::vector<std::string> overrideIdsOf(const std::string &merchant) const;
 
     //! The merchant merges (active; input order) and as the merchant key ->
     //! group key map (every merged key except the group key itself; the

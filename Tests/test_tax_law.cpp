@@ -119,6 +119,67 @@ void testForeignCredit() {
     CHECK(has(E1kv::compute({"TK;2024;F;0;0;0;0;0;100;0"}, {{2024, 3.0}}), "KZ;2024;998;3.00;-"));
 }
 
+void testLimitCountsEveryIncome() {
+    SECTION("e1kv law: each kind of income counts toward the 22 EUR, just below and just above");
+    const auto free = [](const std::string &line) { return any(E1kv::compute({line}), "KN;2024;FREIGRENZE"); };
+    // TK;<year>;F;gains;losses;dividends;funds;interest;deemed;withheld
+    for (const std::string fields: {"X;0;0;0;0;0", "0;0;X;0;0;0", "0;0;0;X;0;0", "0;0;0;0;X;0", "0;0;0;0;0;X"}) {
+        const auto with = [&](const std::string &eur) {
+            std::string line = "TK;2024;F;" + fields + ";0";
+            return line.replace(line.find('X'), 1, eur);
+        };
+        CHECK(free(with("21.90")));
+        CHECK(!free(with("22.10")));
+    }
+    CHECK(free("TY;2024;21.9;0;0;21.9;6.02;1;0"));
+    CHECK(!free("TY;2024;22.1;0;0;22.1;6.08;1;0"));
+
+    SECTION("e1kv law: the credit inside withheld dividends stops at 15 % of them");
+    const auto capped = E1kv::compute({"TK;2025;D;0;0;100;0;0;0;27.5;0;0;100"}, {{2025, 40.0}});
+    CHECK(has(capped, "KZ;2025;984;15.00;-"));
+    CHECK(has(capped, "KZ;2025;899;12.50;TAXPAID:2025"));
+}
+
+void testLotsAcrossOwnWallets() {
+    SECTION("tax law: a coin moved to an own wallet takes its cost along");
+    // Each integration is its own wallet; neither withholds.
+    const auto row = [](const char *ts, const char *where, const char *label, const char *out, const char *outQty, const char *in,
+                        const char *inQty) {
+        return bpLine(ts, where, label, out, outQty, in, inQty, "", "", "", "", "API", where);
+    };
+    const auto compute = [](const Lines &rows) {
+        Lines data{blockPitHeader()};
+        data.insert(data.end(), rows.begin(), rows.end());
+        return Tax::compute(buildTmFromBlockPitLines(data)->getTaxRows(), "");
+    };
+    const Lines moved{
+            row("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "2"),
+            row("02.06.2023 10:00:00", "Kraken", "Withdrawal", "ETH", "1", "", ""),
+            row("02.06.2023 10:05:00", "Ledger", "Deposit", "", "", "ETH", "1"),
+            row("01.06.2024 10:00:00", "Ledger", "Trade", "ETH", "1", "EUR", "80"),
+            row("02.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "120")};
+    const auto lines = compute(moved);
+    CHECK(has(lines, "TD;2024-06-01;ETH;1;80;50;30;NEU"));
+    CHECK(has(lines, "TD;2024-06-02;ETH;1;120;50;70;NEU"));
+    CHECK(!any(lines, "TW;UNCOVERED"));
+
+    SECTION("tax law: a partly moved old coin splits its cost, both halves stay tax-free");
+    const auto old = compute({
+            row("01.06.2020 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "2"),
+            row("02.06.2023 10:00:00", "Kraken", "Withdrawal", "ETH", "0.5", "", ""),
+            row("02.06.2023 10:05:00", "Ledger", "Deposit", "", "", "ETH", "0.5"),
+            row("01.06.2024 10:00:00", "Ledger", "Trade", "ETH", "0.5", "EUR", "80"),
+            row("02.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1.5", "EUR", "120")});
+    CHECK(has(old, "TD;2024-06-01;ETH;0.5;80;25;55;ALT"));
+    CHECK(has(old, "TD;2024-06-02;ETH;1.5;120;75;45;ALT"));
+
+    SECTION("tax law: a speculation sale of another quantity than one keeps the whole gain");
+    const auto spec = compute({
+            row("01.03.2021 10:00:00", "Kraken", "Trade", "EUR", "300", "ETH", "3"),
+            row("01.06.2021 10:00:00", "Kraken", "Trade", "ETH", "2", "EUR", "500")});
+    CHECK_NEAR(fieldOf(spec, "TY;2021;", 9), 300.0, 1e-6);
+}
+
 void testAssetKinds() {
     SECTION("tax law: an Irish share is no fund, a German fund is one, a certificate is a derivative");
     const auto share = Tax::compute(depotRows({"2023-01-10;Buy;IE000S9YS762;1;300.00;Linde plc"}), "", {}, {}, {}, 2025);
@@ -133,11 +194,28 @@ void testAssetKinds() {
     CHECK(has(warrant, "KZ;2024;896;10.00;SSELL:2024"));
     CHECK(!any(warrant, "KZ;2024;994") && !any(warrant, "KZ;2024;892"));
 
+    SECTION("tax law: an ETF named by its Irish umbrella company is a fund, the company itself a share");
+    const auto kindOf = [](const std::string &isin, const std::string &name) {
+        return Tax::assetKinds(depotRows({"2023-01-10;Buy;" + isin + ";1;100.00;" + name})).at(isin);
+    };
+    CHECK(kindOf("IE00B4L5Y983", "iShares III PLC - Core MSCI World") == Tax::AssetKind::Fund);
+    CHECK(kindOf("IE00B4L5Y983", "Vanguard Funds PLC - FTSE All-World") == Tax::AssetKind::Fund);
+    CHECK(kindOf("IE00B4L5Y983", "Xtrackers S&P 500 A") == Tax::AssetKind::Fund);
+    CHECK(kindOf("IE00B4L5Y983", "Index S&P 500 Class A") == Tax::AssetKind::Fund);
+    CHECK(kindOf("IE000S9YS762", "Linde plc") == Tax::AssetKind::Share);
+    CHECK(kindOf("LU0088087324", "SES S.A.") == Tax::AssetKind::Share);
+    CHECK(kindOf("LU0088087324", "SES S. A.") == Tax::AssetKind::Share);
+    // A share whose company carries a fund house's name.
+    CHECK(kindOf("FR0004125920", "Amundi SA") == Tax::AssetKind::Share);
+
     SECTION("tax law: shares bought before 2011 are sold first and tax-free");
     const auto old = Tax::compute(depotRows({"2009-01-10;Buy;US0378331005;10;100.00;Apple", "2020-01-10;Buy;US0378331005;10;500.00;Apple",
                                              "2024-01-10;Sell;US0378331005;15;1500.00;Apple"}), "");
     // 10 old ones free; of the 5 new ones 500 of proceeds against 250.
     CHECK_NEAR(fieldOf(old, "TS;2024;", 2), 250.0, 1e-9);
+    CHECK(has(old, "TSD;2024-01-10;US0378331005;10;1000;100;900;ALT"));
+    CHECK(has(old, "TSD;2024-01-10;US0378331005;5;500;250;250"));
+    CHECK(!any(old, "TW;UNCOVERED"));
 }
 
 void testCryptoFees() {
@@ -258,6 +336,12 @@ void testForeignTaxOnNetDividends() {
     CHECK(has(form, "KZ;2024;998;15.00;-"));
     CHECK(has(E1kv::compute(owed({})), "KN;2024;FOREIGN_WHT;-"));
 
+    SECTION("tax law: an entry that a gross withheld dividend cannot place is named, not dropped");
+    const auto gross = E1kv::compute({"TK;2025;D;0;0;100;0;0;0;12.5;0;0;0"}, {{2025, 15.0}});
+    CHECK(has(gross, "KZ;2025;862;100.00;DIV:2025"));
+    CHECK(has(gross, "KN;2025;WHT_GROSS;15.00"));
+    CHECK(!any(E1kv::compute({"TK;2025;D;0;0;100;0;0;0;12.5;0;0;0"}), "KN;2025;WHT_GROSS"));
+
     SECTION("tax law: foreign tax inside a withheld dividend is no KESt");
     const auto paid = Tax::compute({trRow(1, "2025-06-03 10:00:00", "EUR", 72.5, 0, "Trade Republic Ertrag", "trs:", "US0378331005 Apple")},
                                    "", {}, {}, {}, 0, {}, {}, {{2025, 15.0}});
@@ -265,6 +349,7 @@ void testForeignTaxOnNetDividends() {
     CHECK(has(held, "KZ;2025;862;100.00;DIV:2025"));
     CHECK(has(held, "KZ;2025;984;15.00;-"));
     CHECK(has(held, "KZ;2025;899;12.50;TAXPAID:2025"));
+    CHECK(!any(held, "KN;2025;WHT_GROSS"));
     CHECK(!any(held, "KN;2025;WHT_CAPPED"));
 }
 
@@ -296,6 +381,8 @@ void testTaxLaw() {
     testBrokerSwitchDay();
     testNothingToDeclare();
     testForeignCredit();
+    testLimitCountsEveryIncome();
+    testLotsAcrossOwnWallets();
     testAssetKinds();
     testCryptoFees();
     testPlatformRewards();

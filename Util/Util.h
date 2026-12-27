@@ -79,6 +79,11 @@ double notesFee(const std::string &notes);
 //! [notes] with the order fee [fee] appended (unchanged when fee <= 0).
 std::string withNotesFee(const std::string &notes, double fee);
 
+//! The broker's own class of a security in a row's notes ("" = none).
+std::string notesAssetClass(const std::string &notes);
+//! [notes] with the class; unchanged without one.
+std::string withNotesAssetClass(const std::string &notes, const std::string &cls);
+
 //! The KESt an export names on its row ("EUR | KESt: 22"), in the row's
 //! fiat; negative = paid back. 0 = none kept.
 double notesWithheld(const std::string &notes);

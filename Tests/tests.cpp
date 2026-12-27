@@ -56,6 +56,7 @@ void testTaxPriceLines();
 void testPriceCache();
 void testPriceHierarchyReorder();
 void testXmlSerialization();
+void testHarnessNear();
 void testFileLogLevels();
 void testMoneySpentSeries();
 void testDailySeries();
@@ -196,6 +197,7 @@ int main() {
     testPriceCache();
     testPriceHierarchyReorder();
     testXmlSerialization();
+    testHarnessNear();
     testFileLogLevels();
     testMoneySpentSeries();
     testDailySeries();

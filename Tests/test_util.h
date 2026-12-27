@@ -57,11 +57,14 @@ extern int g_failures;
         }                                                                           \
     } while (0)
 
+//! NaN is near nothing.
+inline bool isNear(double a, double b, double eps) { return a + eps >= b && a - eps <= b; }
+
 #define CHECK_NEAR(a, b, eps)                                                       \
     do {                                                                            \
         ++g_checks;                                                                 \
         double _a = (a), _b = (b);                                                  \
-        if (_a + (eps) < _b || _a - (eps) > _b) {                                   \
+        if (!isNear(_a, _b, (eps))) {                                               \
             ++g_failures;                                                           \
             std::printf("FAIL %s:%d: %s (%f) !~ %s (%f)\n", __FILE__, __LINE__,     \
                         #a, _a, #b, _b);                                            \

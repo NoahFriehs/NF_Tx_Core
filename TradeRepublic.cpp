@@ -168,6 +168,7 @@ Statement parseCsv(const std::vector<std::string> &lines) {
             trade.buy = type == "BUY";
             trade.isin = isin;
             trade.name = col("name");
+            trade.assetClass = col("asset_class");
             trade.quantity = std::fabs(shares);
             const bool positionOnly = col("amount").empty();
             Row *r = push("Handel", positionOnly ? 0.0 : amount + fee, base.description);

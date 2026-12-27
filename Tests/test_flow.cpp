@@ -733,6 +733,17 @@ static void testFlowSpendInSpending() {
     CHECK((coreQuery("SPEND;2025-01") == std::vector<std::string>{
             "CAT;GROCERIES;45;1", "CAT;DINING;42.5;1", "CAT;SHOPPING;1000;1", "CAT;SUBSCRIPTIONS;9.99;1",
             "CAT;CASH;100;1"}));
+    // The way back to "automatic": the entry is found by the group, whatever text the newest payment shows.
+    CHECK(coreQuery("OVERRIDES;Me Savings") == std::vector<std::string>{"OVR;o1"});
+    CHECK(coreQuery("OVERRIDES;ME SAVINGS") == std::vector<std::string>{"OVR;o1"});
+    CHECK(coreQuery("OVERRIDES;Nobody").empty());
+    CHECK(coreQuery("OVERRIDES").empty());
+    CHECK(sheetSet("CM;o2;Amazon.de;GROCERIES"));
+    CHECK(coreQuery("OVERRIDES;Amazon.com") == std::vector<std::string>{"OVR;o2"});
+    CHECK(sheetSet("MA;m1;Amazon.de;Corner Shop"));
+    CHECK(sheetSet("CM;o3;Corner Shop;DINING"));
+    CHECK((coreQuery("OVERRIDES;Corner Shop") == std::vector<std::string>{"OVR;o2", "OVR;o3"}));
+    for (const char *id: {"CMo2", "CMo3", "MAm1"}) CHECK(sheetDelete(id));
     CHECK(sheetSet("OA;oa-1;AT000000000000000055;Savings"));
     for (const auto &l: coreQuery("SPEND;2025-01")) CHECK(field(l, 1) != "SHOPPING");
     clearAll();

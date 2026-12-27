@@ -9,6 +9,7 @@
 #include <set>
 
 #include "Util/Ids.h"
+#include "Util/Util.h"
 
 namespace Tax {
 
@@ -30,6 +31,12 @@ std::set<std::string> wordsOf(const std::string &text) {
     return out;
 }
 
+//! A company form written with dots ("S.A.", "S. A."): its letters are no words of their own.
+bool isDottedSa(const std::string &text) {
+    static const std::regex form(R"((^|[^A-Za-z0-9&])[Ss]\. ?[Aa](\.|[^A-Za-z0-9]|$))");
+    return std::regex_search(text, form);
+}
+
 bool hasAny(const std::set<std::string> &words, std::initializer_list<const char *> of) {
     return std::any_of(of.begin(), of.end(), [&](const char *w) { return words.count(w) > 0; });
 }
@@ -38,9 +45,20 @@ AssetKind guess(const std::string &isin, const std::set<std::string> &words) {
     if (hasAny(words, {"UCITS", "ETF", "ELTIF", "SICAV", "FONDS", "FUND"})) return AssetKind::Fund;
     if (hasAny(words, {"OPTIONSSCHEIN", "WARRANT", "TURBO", "KNOCKOUT", "ZERTIFIKAT", "CERTIFICATE", "FAKTOR"}))
         return AssetKind::Derivative;
+    if (!IdUtil::isFundIsin(isin)) return AssetKind::Share;
+    // An ETF can carry only its umbrella company ("iShares III PLC").
+    if (hasAny(words, {"FUNDS", "ISHARES", "VANGUARD", "XTRACKERS", "AMUNDI", "SPDR", "INVESCO", "LYXOR"})) return AssetKind::Fund;
     // A company named in Ireland or Luxembourg; the rest there are the ETF shelves.
-    if (hasAny(words, {"PLC", "SA"}) || (words.count("S") > 0 && words.count("A") > 0)) return AssetKind::Share;
-    return IdUtil::isFundIsin(isin) ? AssetKind::Fund : AssetKind::Share;
+    return hasAny(words, {"PLC", "SA"}) ? AssetKind::Share : AssetKind::Fund;
+}
+
+//! The kind behind a broker's own class ("FUND", "PRIVATE_FUND", "STOCK"); false = a class not known here.
+bool kindOfClass(const std::string &cls, AssetKind &out) {
+    if (cls == "FUND" || cls == "PRIVATE_FUND" || cls == "ETF") out = AssetKind::Fund;
+    else if (cls == "STOCK") out = AssetKind::Share;
+    else if (cls == "DERIVATIVE" || cls == "WARRANT") out = AssetKind::Derivative;
+    else return false;
+    return true;
 }
 
 } // namespace
@@ -61,6 +79,7 @@ bool assetKindOf(const std::string &name, AssetKind &out) {
 AssetKinds assetKinds(const std::vector<BaseTransaction> &rows, const AssetKinds &entered) {
     static const std::regex isinIn("[A-Z]{2}[A-Z0-9]{9}[0-9]");
     std::map<std::string, std::set<std::string>> words;
+    AssetKinds byBroker;
     for (const auto &tx: rows) {
         const TransactionData d = tx.getTransactionData();
         std::string isin = d.currencyType;
@@ -70,10 +89,15 @@ AssetKinds assetKinds(const std::vector<BaseTransaction> &rows, const AssetKinds
             if (!BaseTransaction::isFiatCurrency(isin) || !std::regex_search(d.description, m, isinIn)) continue;
             isin = m.str();
         }
-        words[isin].merge(wordsOf(d.description));
+        auto &known = words[isin];
+        known.merge(wordsOf(d.description));
+        if (isDottedSa(d.description)) known.insert("SA");
+        AssetKind stated;
+        if (IdUtil::isIsin(d.currencyType) && kindOfClass(notesAssetClass(d.notes), stated)) byBroker[isin] = stated;
     }
     AssetKinds out;
     for (const auto &[isin, w]: words) out[isin] = guess(isin, w);
+    for (const auto &[isin, kind]: byBroker) out[isin] = kind;
     for (const auto &[isin, kind]: entered) out[isin] = kind;
     return out;
 }
