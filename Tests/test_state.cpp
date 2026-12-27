@@ -1809,6 +1809,11 @@ void testTradeRepublicStatement() {
         }
         CHECK(tm.importTradeRepublic(lines) == 0);
         CHECK_NEAR(static_cast<double>(tm.getWallets().at("LU3176111881").getBalance()), 0.0, 1e-12);
+        // The buy is in the row list too, or the tax sees a sale without a purchase.
+        const auto tax = Tax::compute(tm.getTaxRows(), "");
+        CHECK(std::find(tax.begin(), tax.end(), "TSD;2025-03-05;LU3176111881;1.01;103.29;102;1.29") != tax.end());
+        for (const auto &l: tax) CHECK(l.rfind("TW;UNCOVERED", 0) != 0);
+        checkLedgersSurviveLoad(tm, "tr_private_markets");
     }
 
     SECTION("trade republic: a private-market order of an earlier statement is the buy of a later sale");

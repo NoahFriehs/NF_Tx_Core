@@ -448,6 +448,15 @@ void testOnchainProfile() {
     tm.setTransactions(all, Mode::Kraken);
     tm.processTransactions();
     const double spentBefore = tm.getWallets().at("BTC").getMoneySpent();
+    {
+        // A deposit fee is kept back: less arrives than was sent.
+        const std::vector<std::string> fee{ledgerLines[0],
+                                           R"("L90","D9","2024-04-01 09:00:00","deposit","","currency","XXBT","spot / main",1,0.1,0.9)"};
+        TransactionParser fp(fee);
+        fp.parseFromCsv(Mode::Kraken);
+        CHECK(fp.getTransactions().size() == 1);
+        if (!fp.getTransactions().empty()) CHECK_NEAR(static_cast<double>(fp.getTransactions()[0].getAmount()), 0.9, 1e-12);
+    }
     // The own wallet: 0.0002 arrive (the withdrawal), 0.00005 leave later.
     CHECK(tm.importMapped(lines, *p) == 2);
     const auto &w = tm.getWallets();

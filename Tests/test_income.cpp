@@ -210,6 +210,14 @@ static void testIncomeSameDayAndReversal() {
     out = Income::compute(taken, today);
     CHECK(countPrefix(out, "IX;") == 1);
     CHECK(has(out, "IX;2026-10-04;US0378331005;9"));
+    // Taken back over more than one payment: the newest go first, the rest of the older one stays expected.
+    Tax::IncomeData more;
+    more.held["US0378331005"] = 10;
+    more.rows = {pay(1, 2025, 9, 1, "US0378331005", 10, 10), pay(2, 2025, 10, 1, "US0378331005", 4, 10),
+                 pay(3, 2025, 10, 3, "US0378331005", -7, 10)};
+    const auto rest = Income::compute(more, today);
+    CHECK(countPrefix(rest, "IX;") == 1);
+    CHECK(has(rest, "IX;2026-09-01;US0378331005;7"));
     CHECK(std::any_of(out.begin(), out.end(), [](const std::string &l) { return l.rfind("IS;US0378331005;9;9;2;", 0) == 0 && l.substr(l.rfind(';')) == ";9"; }));
 }
 

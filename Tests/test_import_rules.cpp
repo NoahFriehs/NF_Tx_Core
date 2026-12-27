@@ -464,6 +464,26 @@ void testKrakenFiatBase() {
     CHECK_NEAR(held(*sold, "USDT"), 0.0, 1e-9);
     CHECK_NEAR(sold->getTotalMoneySpent(), -1000.0, 1e-9);
     checkLedgersSurviveLoad(*sold, "kraken_fiat_base");
+
+    SECTION("kraken: the fee of a coin sold through a fiat base is paid in the coin, on top");
+    const std::string fee = R"("T3","O3","EURUSDT","2024-03-05 10:00:00","buy","limit",1.1111,1000.0,2.0,900.0,0.0,"x","L3")";
+    const auto paid = book({head, in, fee});
+    CHECK_NEAR(held(*paid, "USDT"), 97.0, 1e-9);
+    const auto &row = paid->getTransactions().back();
+    CHECK_NEAR(static_cast<double>(row.getAmount()), -1002.0, 1e-9);
+    CHECK(row.getToCurrencyType() == "EUR");
+    CHECK_NEAR(static_cast<double>(row.getToAmount()), 900.0, 1e-9);
+    // 1002 USDT at 0.9: the fee is no deduction from the proceeds.
+    bool sale = false;
+    for (const auto &l: Tax::compute(paid->getTaxRows(), "")) {
+        if (l.rfind("TD;2024-03-05;USDT;", 0) != 0) continue;
+        const auto f = TextUtil::splitRaw(l, ';');
+        CHECK_NEAR(std::strtod(f[3].c_str(), nullptr), 1002.0, 1e-6);
+        CHECK_NEAR(std::strtod(f[4].c_str(), nullptr), 901.8, 0.01);
+        CHECK_NEAR(std::strtod(f[5].c_str(), nullptr), 1000.0 * 1002.0 / 1099.0, 0.01);
+        sale = true;
+    }
+    CHECK(sale);
 }
 
 void testMappedCardCurrency() {

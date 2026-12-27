@@ -46,6 +46,11 @@ static void testLookThroughSlices() {
     CHECK(has(country, "LF;LU1681043599;500;MANUAL"));
     CHECK(has(country, "LF;US0378331005;200;DIRECT"));
     CHECK(country.front().rfind("LT;US;800;", 0) == 0);   // the largest first
+    double percent = 0;
+    for (const auto &l: country)
+        if (l.rfind("LT;", 0) == 0) percent += std::strtod(l.substr(l.rfind(';') + 1).c_str(), nullptr);
+    CHECK_NEAR(percent, 100.0, 1e-3);
+    CHECK_NEAR(std::strtod(country.front().substr(country.front().rfind(';') + 1).c_str(), nullptr), 800.0 / 2100.0 * 100.0, 1e-3);
 
     // REGION from the COUNTRY weights.
     const auto region = LookThrough::compute("REGION", values, fetched, manual);
