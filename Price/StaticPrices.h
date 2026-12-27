@@ -23,8 +23,8 @@ public:
     // (its curated id, else the first exact CoinGecko search hit), as of
     // 2026-12-20: a row that matched no coin made the namesake guard reject
     // the right live price, or valued a holding 100x off until a live price
-    // landed. AIAGENT, CAM, EYWA, GODL, GPT, KIMA, LAI, LUNR, STEEL and SUIAI carry
-    // Bitpanda's price (2026-12-27): CoinGecko has no such coin, or only a
+    // landed. AIAGENT, CAM, EYWA, GODL, GPT, KIMA, LAI, LUNR, NEIRO, STEEL and
+    // SUIAI carry Bitpanda's price (2026-12-27): CoinGecko has no such coin, or only a
     // namesake. Bitpanda's price of a coin it no longer trades stands still, so
     // where CoinGecko has the coin, CoinGecko's counts. DEVVE,
     // REACH and SERSH keep an older price: no list has them (the row is the only
@@ -114,7 +114,7 @@ public:
         prices["MPC"] = 0.00643564;
         prices["MRSOON"] = 1.14e-06;
         prices["MYRO"] = 0.00091963;
-        prices["NEIRO"] = 0.00026811;
+        prices["NEIRO"] = 0.0002722;   // Neiro Ethereum
         prices["NFT"] = 1.48309e-07;
         prices["NIGHT"] = 0.03729008;
         prices["NOS"] = 0.274061;
