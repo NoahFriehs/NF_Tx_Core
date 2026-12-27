@@ -240,6 +240,9 @@ struct WatchItem {
     std::string symbol;
     //! The day it was added (YYYY-MM-DD) - the "since added" reference.
     std::string added;
+    //! "COIN" / "STOCK" and the name it was picked by; "" = typed, the app guesses.
+    std::string kind;
+    std::string name;
 };
 
 //! A monthly spending limit for one category (the budget collection).

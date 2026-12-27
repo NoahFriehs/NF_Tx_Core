@@ -343,7 +343,8 @@ bool BalanceSheet::resolveAliases(const std::vector<MerchantAlias> &aliases,
 
 bool BalanceSheet::parseWatchLine(const std::string &line, std::string &outId, WatchItem &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
-    if (f.size() != 4 || f[0] != "W") return false;
+    if ((f.size() != 4 && f.size() != 6) || f[0] != "W") return false;
+    if (f.size() == 6 && f[4] != "COIN" && f[4] != "STOCK") return false;
     outId = f[1];
     if (!IdUtil::isValidId(outId)) return false;
     if (!validTicker(f[2])) return false;
@@ -353,6 +354,10 @@ bool BalanceSheet::parseWatchLine(const std::string &line, std::string &outId, W
     out.id = outId;
     out.symbol = f[2];
     out.added = f[3];
+    if (f.size() == 6) {
+        out.kind = f[4];
+        out.name = f[5];
+    }
     return true;
 }
 
@@ -613,7 +618,8 @@ bool BalanceSheet::parseTaxAssetKindLine(const std::string &line, std::string &o
 std::string BalanceSheet::taxAssetKindLine(const TaxAssetKind &k) { return "AK;" + k.id + ";" + k.isin + ";" + k.kind; }
 
 std::string BalanceSheet::watchLine(const WatchItem &w) {
-    return "W;" + w.id + ";" + w.symbol + ";" + w.added;
+    return "W;" + w.id + ";" + w.symbol + ";" + w.added +
+           (w.kind.empty() ? "" : ";" + w.kind + ";" + SheetSerde::escapeField(w.name));
 }
 
 std::string BalanceSheet::budgetLine(const Budget &b) {

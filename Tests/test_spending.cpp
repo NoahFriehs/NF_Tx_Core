@@ -1034,6 +1034,12 @@ void testWatchlist() {
     CHECK(sheet.setLine("W;w1;ETH;2026-03-01"));          // upsert by id
     const std::tm now = SheetSerde::todayWallClock();
     CHECK((sheet.listLines("W", now) == std::vector<std::string>{"W;w1;ETH;2026-03-01", "W;w2;EUNL.DE;2026-02-01"}));
+    // Picked by name: its kind and name are kept, with a ';' in the name.
+    CHECK(sheet.setLine("W;w3;SUI;2026-02-02;COIN;Sui;; the coin"));
+    CHECK(sheet.listLines("W", now).back() == "W;w3;SUI;2026-02-02;COIN;Sui;; the coin");
+    CHECK(!sheet.setLine("W;w3;SUI;2026-02-02;BOND;Sui"));
+    CHECK(!sheet.setLine("W;w3;SUI;2026-02-02;COIN"));
+    CHECK(sheet.deleteEntry("Ww3"));
     BalanceSheet copy;
     CHECK(copy.parse(sheet.serialize(now)) == 0);
     CHECK(copy.getWatchlist().size() == 2 && copy.getWatchlist()[1].symbol == "EUNL.DE");
