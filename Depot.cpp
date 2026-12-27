@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <set>
 
 #include "RowSource.h"
@@ -45,6 +46,43 @@ std::string addressLabel(const std::string &description) {
     for (const std::string end: {" receive", " send incl. fee"})
         if (endsWith(description, end)) return trimmed(description.substr(0, description.size() - end.size()));
     return {};
+}
+
+//! A trade of a coin against money.
+struct Trade {
+    std::string coin;
+    long long cents = 0;
+    bool sale = false;
+    bool rated = true;   //!< false = in another currency without a EUR rate
+};
+
+std::optional<Trade> tradeOf(const BaseTransaction &tx, const TransactionData &d) {
+    const TransactionType type = tx.getTransactionType();
+    if (type != crypto_purchase && type != crypto_viban_exchange && type != viban_purchase) return std::nullopt;
+    if (tx.isExcludedFromTotals()) return std::nullopt;
+    // A buy out of the cash wallet stands under the cash, its coin on the to-side.
+    const bool fromCash = BaseTransaction::isFiatCurrency(d.currencyType);
+    Trade t;
+    t.coin = fromCash ? d.toCurrencyType : d.currencyType;
+    if (t.coin.empty() || BaseTransaction::isFiatCurrency(t.coin)) return std::nullopt;
+    // The sources sign a sale's EUR differently; the coins that left tell.
+    t.sale = !fromCash && d.amount < 0;
+    const std::string code = leadingNotesCurrency(d.notes);
+    t.rated = code.empty() || code == "EUR";
+    t.cents = std::llround(std::fabs(static_cast<double>(d.nativeAmount)) * 100.0);
+    return t;
+}
+
+std::string eurOf(long long cents) { return SheetSerde::formatCents(static_cast<double>(cents) / 100.0); }
+
+//! The place a wallet's row moved its coin at: what leaves, leaves the place that paid.
+std::string placeOf(const TransactionData &d, long double delta, const Names &names) {
+    return named(delta < 0 ? payerOf(d) : keyOf(d), names);
+}
+
+std::string balanceText(long double balance) {
+    const double v = static_cast<double>(balance);
+    return SheetSerde::formatDecimalSigned(std::fabs(v) < kResidue ? 0.0 : v);
 }
 
 } // namespace
@@ -126,7 +164,7 @@ std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets, con
         for (size_t i = 0; i < rows.size(); ++i) {
             const TransactionData d = rows[i].getTransactionData();
             const long long day = DateUtil::epochDay(d.transactionDate);
-            Held &h = places[!split ? "-" : named(wallet.deltaAt(i).balance < 0 ? payerOf(d) : keyOf(d), names)];
+            Held &h = places[!split ? "-" : placeOf(d, wallet.deltaAt(i).balance, names)];
             if (split) h.balance += wallet.deltaAt(i).balance;
             h.first = h.rows == 0 ? day : std::min(h.first, day);
             h.last = h.rows == 0 ? day : std::max(h.last, day);
@@ -134,12 +172,37 @@ std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets, con
         }
         if (!split && !rows.empty()) places["-"].balance = wallet.getBalance();
         for (const auto &[place, h]: places) {
-            const double balance = static_cast<double>(h.balance);
             out.push_back("DEP;" + SheetSerde::escapeField(place) + ";" + SheetSerde::escapeField(coin) + ";" +
-                          SheetSerde::formatDecimalSigned(std::fabs(balance) < kResidue ? 0.0 : balance) + ";" +
+                          balanceText(h.balance) + ";" +
                           std::to_string(h.rows) + ";" + DateUtil::isoDay(h.first) + ";" + DateUtil::isoDay(h.last));
         }
     }
+    return out;
+}
+
+std::vector<std::string> rowsAt(const std::map<std::string, Wallet> &wallets, const std::string &coin,
+                                const std::string &depot, const Names &names) {
+    const auto it = wallets.find(coin);
+    if (it == wallets.end()) return {};
+    const Wallet &wallet = it->second;
+    const auto &rows = wallet.transactionsView();
+    const bool split = wallet.hasLedger();
+    long double balance = split ? 0 : wallet.getBalance();
+    long long bought = 0, sold = 0;
+    bool moved = false;
+    std::vector<std::string> out{""};
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const TransactionData d = rows[i].getTransactionData();
+        const long double delta = split ? wallet.deltaAt(i).balance : 0;
+        if ((split ? placeOf(d, delta, names) : "-") != depot) continue;
+        balance += delta;
+        out.push_back("DR;" + std::to_string(rows[i].getTransactionId()));
+        const auto trade = tradeOf(rows[i], d);
+        if (trade && trade->coin == coin && trade->rated && trade->cents != 0) (trade->sale ? sold : bought) += trade->cents;
+        else moved = moved || !split || delta != 0;
+    }
+    if (out.size() == 1) return {};
+    out.front() = "DS;" + balanceText(balance) + ";" + eurOf(bought) + ";" + eurOf(sold) + ";" + (moved ? "1" : "0");
     return out;
 }
 
@@ -152,38 +215,29 @@ std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const 
     std::map<std::string, Traded> coins;
     size_t unrated = 0;
     for (const auto &tx: ledger) {
-        const TransactionType type = tx.getTransactionType();
-        if (type != crypto_purchase && type != crypto_viban_exchange && type != viban_purchase) continue;
         const TransactionData d = tx.getTransactionData();
+        const auto trade = tradeOf(tx, d);
+        if (!trade) continue;
         const int month = (d.transactionDate.tm_year + 1900) * 12 + d.transactionDate.tm_mon;
-        if (month < fromMonth || month > toMonth || tx.isExcludedFromTotals()) continue;
-        // A buy out of the cash wallet stands under the cash, its coin on the to-side.
-        const bool fromCash = BaseTransaction::isFiatCurrency(d.currencyType);
-        const std::string &coin = fromCash ? d.toCurrencyType : d.currencyType;
-        if (coin.empty() || BaseTransaction::isFiatCurrency(coin)) continue;
-        // The sources sign a sale's EUR differently; the coins that left tell.
-        const bool sale = !fromCash && d.amount < 0;
+        if (month < fromMonth || month > toMonth) continue;
         // The place of the money: it paid for a buy, a sale's arrived there.
-        if (named(sale ? keyOf(d) : payerOf(d), names) != depot) continue;
-        const std::string code = leadingNotesCurrency(d.notes);
-        if (!code.empty() && code != "EUR") {
+        if (named(trade->sale ? keyOf(d) : payerOf(d), names) != depot) continue;
+        if (!trade->rated) {
             ++unrated;
             continue;
         }
-        const long long cents = std::llround(std::fabs(static_cast<double>(d.nativeAmount)) * 100.0);
-        if (cents == 0) continue;
-        Traded &t = coins[coin];
-        (sale ? t.sold : t.bought) += cents;
-        ++(sale ? t.sales : t.buys);
+        if (trade->cents == 0) continue;
+        Traded &t = coins[trade->coin];
+        (trade->sale ? t.sold : t.bought) += trade->cents;
+        ++(trade->sale ? t.sales : t.buys);
     }
     std::vector<std::pair<std::string, Traded>> sorted(coins.begin(), coins.end());
     std::stable_sort(sorted.begin(), sorted.end(), [](const auto &x, const auto &y) {
         return x.second.bought - x.second.sold > y.second.bought - y.second.sold;
     });
     std::vector<std::string> out;
-    const auto eur = [](long long cents) { return SheetSerde::formatCents(static_cast<double>(cents) / 100.0); };
     for (const auto &[coin, t]: sorted)
-        out.push_back("FB;" + SheetSerde::escapeField(coin) + ";" + eur(t.bought) + ";" + eur(t.sold) + ";" +
+        out.push_back("FB;" + SheetSerde::escapeField(coin) + ";" + eurOf(t.bought) + ";" + eurOf(t.sold) + ";" +
                       std::to_string(t.buys) + ";" + std::to_string(t.sales));
     if (unrated > 0) out.push_back("FB;-;" + std::to_string(unrated));
     return out;

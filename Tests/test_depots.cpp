@@ -172,6 +172,60 @@ static void testDepotBuys() {
     clearAll();
 }
 
+//! The rows and the money behind one coin at one place.
+static void testDepotRows() {
+    SECTION("depots: the rows of one coin at one place add up to what lies there");
+    CHECK(initWithData(blockPit(), Mode::BlockPit, "tests.log", 0));
+    std::map<std::string, std::string> byHash;
+    for (const auto &tx: DataHolder::getInstance().getTransactionManager()->getTransactions())
+        byHash[tx.getTransactionData().transactionHash] = std::to_string(tx.getTransactionId());
+    const auto idOf = [&byHash](const std::string &end) {
+        for (const auto &[hash, id]: byHash)
+            if (hash.size() >= end.size() && hash.compare(hash.size() - end.size(), end.size(), end) == 0) return "DR;" + id;
+        return std::string("none ") + end;
+    };
+    // Bought for 400, then a part sent away: the profit there is not known.
+    CHECK((coreQuery("DEPOTROWS;BTC;kraken") == std::vector<std::string>{"DS;0.005;400;0;1", idOf("a2"), idOf("a3")}));
+    CHECK((coreQuery("DEPOTROWS;BTC;Bitcoin Cold") == std::vector<std::string>{"DS;0.004;0;0;1", idOf("a4")}));
+    // A place that was left keeps its rows.
+    CHECK(coreQuery("DEPOTROWS;FUN;Binance").size() == 3);
+    CHECK(coreQuery("DEPOTROWS;BTC;Binance").empty() && coreQuery("DEPOTROWS;NOPE;kraken").empty() && coreQuery("DEPOTROWS;BTC").empty());
+    // Every line of DEPOTS has its rows and its balance here.
+    for (const auto &line: coreQuery("DEPOTS")) {
+        const auto f = SheetSerde::splitLine(line);
+        const auto part = coreQuery("DEPOTROWS;" + SheetSerde::escapeField(f[2]) + ";" + SheetSerde::escapeField(f[1]));
+        CHECK(std::to_string(part.size() - 1) == f[4]);
+        CHECK(!part.empty() && part.front().rfind("DS;" + f[3] + ";", 0) == 0);
+    }
+    // A joined depot is one place.
+    CHECK(sheetSet("DP;dp-1;Bitcoin Cold;kraken"));
+    CHECK(coreQuery("DEPOTROWS;BTC;kraken").front() == "DS;0.009;400;0;1");
+    DataHolder::getInstance().resetForTests();
+
+    SECTION("depots: only buys and sales there: the money is the whole story");
+    CHECK(initWithData({kBlockPitHeader,
+                        bpLine("01.01.2025 08:00:00", "Kraken _", "Trade", "EUR", "300", "BTC", "0.01", "", "", "", "d1"),
+                        bpLine("02.01.2025 08:00:00", "Kraken _", "Trade", "BTC", "0.004", "EUR", "150", "", "", "", "d2"),
+                        bpLine("03.01.2025 08:00:00", "Binance Depot", "Trade", "EUR", "99", "BTC", "0.003", "", "", "", "d3"),
+                        bpLine("04.01.2025 08:00:00", "Binance Depot", "Staking", "", "", "BTC", "0.001", "", "", "", "d4")},
+                       Mode::BlockPit, "tests.log", 0));
+    CHECK(coreQuery("DEPOTROWS;BTC;kraken").front() == "DS;0.006;300;150;0");
+    CHECK(coreQuery("DEPOTROWS;BTC;Binance").front() == "DS;0.004;99;0;1");
+    // Cash is no trade.
+    CHECK(coreQuery("DEPOTROWS;EUR;kraken").front() == "DS;-150;0;0;1");
+    clearAll();
+
+    SECTION("depots: a trade between two places stands where its coin or its money left");
+    CHECK(initWithData({kBlockPitHeader,
+                        bpLine("23.09.2023 22:00:00", "Bar", "Non-Taxable In", "", "", "EUR", "1120", "", "", "", "c1"),
+                        bpLine("24.09.2023 14:18:57", "Cold", "Deposit", "", "", "BTC", "0.045", "", "", "", "c2"),
+                        bpLine("24.09.2023 14:18:57", "Bar", "Withdrawal", "EUR", "1120", "", "", "", "", "", "c3")},
+                       Mode::BlockPit, "tests.log", 0));
+    CHECK(coreQuery("DEPOTROWS;EUR;Bar").size() == 3 && coreQuery("DEPOTROWS;EUR;Bar").front() == "DS;0;0;0;1");
+    CHECK(coreQuery("DEPOTROWS;BTC;Cold").front() == "DS;0.045;1120;0;0");
+    DataHolder::getInstance().resetForTests();
+}
+
 static void testDepotNamesOfTheUser() {
     SECTION("depots: the user renames and joins them");
     DataHolder::getInstance().resetForTests();
@@ -213,6 +267,7 @@ static void testDepotNamesOfTheUser() {
 
 void testDepots() {
     testDepotNamesOfTheUser();
+    testDepotRows();
     testDepotBuys();
     testDepotTradeBetweenPlaces();
     testDepotNames();

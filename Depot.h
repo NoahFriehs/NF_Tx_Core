@@ -46,6 +46,14 @@ std::vector<std::string> nameLines(const std::map<std::string, Wallet> &wallets,
 //! place "-" (unknown).
 std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets, const Names &names = {});
 
+//! One coin at one place: "DS;<balance>;<eur bought>;<eur sold>;<moved 0|1>",
+//! then "DR;<transactionId>" per row, by the rule of [lines]: the balance is
+//! its "DEP" line's. moved = something else than a trade against EUR changed
+//! the balance (a transfer, a reward, a swap, a trade without a EUR rate):
+//! the money is not the whole cost of what lies there. Empty = no such rows.
+std::vector<std::string> rowsAt(const std::map<std::string, Wallet> &wallets, const std::string &coin,
+                                const std::string &depot, const Names &names = {});
+
 //! What the money at [depot] bought in the months [fromMonth]..[toMonth]
 //! (year * 12 + month - 1): "FB;<coin>;<eur bought>;<eur sold>;<buys>;<sales>",
 //! the largest net buy first. Only trades against money: a swap of two coins,

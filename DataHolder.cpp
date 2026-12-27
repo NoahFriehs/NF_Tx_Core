@@ -498,6 +498,12 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     }
     // "DEPOTS": what each place holds, per coin.
     if (head == "DEPOTS") return Depot::lines(transactionManager->getWallets(), sheet_.depotNameMap());
+    // "DEPOTROWS;<coin>;<depot>": the rows of a coin at one place, with their balance and money.
+    if (head == "DEPOTROWS") {
+        const auto f = SheetSerde::splitLine(arg);
+        if (f.size() != 2) return {};
+        return Depot::rowsAt(transactionManager->getWallets(), f[0], f[1], sheet_.depotNameMap());
+    }
     // "DEPOTNAMES": every depot with the name it shows under.
     if (head == "DEPOTNAMES") return Depot::nameLines(transactionManager->getWallets(), sheet_.depotNameMap());
     // "FLOWBUYS;<YYYY-MM>;<YYYY-MM>;<depot>": what the period bought at a depot.
