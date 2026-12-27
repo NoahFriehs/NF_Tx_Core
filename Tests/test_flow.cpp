@@ -1266,6 +1266,34 @@ static void testFlowSuggestedAccounts() {
     DataHolder::getInstance().resetForTests();
 }
 
+//! A payment routed through Curve names the shop, in Spending and in Flows.
+static void testFlowThroughCurve() {
+    SECTION("flows: a payment through Curve goes to the shop, not to Curve");
+    DataHolder::getInstance().resetForTests();
+    const std::string curve = "LT000000000000000091";
+    CHECK(initWithData({kStmkHeader,
+                        bankRow("05.01.2025", "Curve", curve, "-10,00", "Kartenzahlung CRV*Zotter Laden 05.01.", "V1"),
+                        bankRow("06.01.2025", "Curve UK Ltd", curve, "-20,00", "Curve*Kernoel Hof", "V2"),
+                        bankRow("07.01.2025", "CRV*Bistro Eins", "", "-30,00", "POS 07.01. CRV*Bistro Eins", "V3"),
+                        bankRow("08.01.2025", "Curve UK Ltd", curve, "-9,99", "Curve Metal Abo", "V4")},
+                       Mode::Custom, "tests.log", 0));
+    const auto merchants = coreQuery("MERCHANTS;ALL");
+    const auto named = [&](const std::string &name, const std::string &eur) {
+        return std::any_of(merchants.begin(), merchants.end(), [&](const std::string &l) {
+            return l.rfind("MER;" + name + ";", 0) == 0 && l.find(";" + eur + ";") != std::string::npos;
+        });
+    };
+    CHECK(named("Zotter Laden", "10"));
+    CHECK(named("Kernoel Hof", "20"));
+    CHECK(named("Bistro Eins", "30"));
+    CHECK(named("Curve UK Ltd", "9.99"));
+    CHECK(merchants.size() == 4);
+    for (const auto &line: coreQuery("FLOWS"))
+        if (line.rfind("FG;", 0) == 0) CHECK(line.find("CRV*") == std::string::npos && line.find("Curve*") == std::string::npos);
+    CHECK(withPrefix(coreQuery("FLOWS"), "FG;").size() == 3);   // a bistro has its category
+    DataHolder::getInstance().resetForTests();
+}
+
 //! Accounts nobody has to enter: a file names them, or the links prove them.
 static void testFlowFoundAccounts() {
     SECTION("flows: the files name the user's accounts at a broker");
@@ -1396,6 +1424,7 @@ void testFlows() {
     testFlowUnexplainedRecipients();
     testFlowAccountPurpose();
     testFlowSuggestedAccounts();
+    testFlowThroughCurve();
     testFlowFoundAccounts();
     testFlowOwnAccountAtABroker();
     testFlowCashMachines();

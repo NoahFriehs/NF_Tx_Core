@@ -104,6 +104,7 @@ struct BankRow {
     std::string purpose;      // the row's text
     std::string partnerKey;   // the IBAN, else the merchant key of the partner
     std::string iban, mandate, creditor;
+    bool viaCurve = false;  // Curve routed it to [partner]
     bool unrated = false;   // in another currency, no EUR rate for its day
     Kind kind = Kind::Unknown;
     std::string how;
@@ -325,11 +326,14 @@ std::vector<BankRow> bankRowsOf(const std::vector<BaseTransaction> &card, std::s
         r.cents = eur ? centsOf(*eur) : 0;
         r.purpose = d.description;
         const std::string name = MappedCsv::partyValue(d.party, "name");
-        r.partner = name.empty() ? d.description : name;
+        const std::string partner = name.empty() ? d.description : name;
+        r.partner = Spending::behindCurve(partner, d.description);
+        r.viaCurve = r.partner != partner;
         r.iban = normalizeIban(MappedCsv::partyValue(d.party, "iban"));
         r.mandate = MappedCsv::partyValue(d.party, "mandate");
         r.creditor = MappedCsv::partyValue(d.party, "creditor");
-        r.partnerKey = r.iban.empty() ? Spending::merchantKey(r.partner) : r.iban;
+        // Behind Curve's one IBAN stand many shops.
+        r.partnerKey = r.iban.empty() || r.viaCurve ? Spending::merchantKey(r.partner) : r.iban;
         const std::string account = normalizeIban(MappedCsv::partyValue(d.party, "account"));
         if (!account.empty()) own.insert(account);
         if (!eur) {
@@ -507,7 +511,7 @@ void linkCards(Analysis &a) {
     for (auto &r: a.bank) {
         if (!linkable(r) || r.own || r.cents >= 0) continue;
         const std::string text = TextUtil::lower(r.purpose + " " + r.partner);
-        const bool viaCurve = text.find("curve") != std::string::npos || text.find("crv") != std::string::npos;
+        const bool viaCurve = r.viaCurve || text.find("curve") != std::string::npos || text.find("crv") != std::string::npos;
         const std::string merchant = Spending::merchantKey(r.purpose);
         for (auto &p: a.cards) {
             if (p.used || p.topUp || p.cents != -r.cents) continue;

@@ -3,6 +3,7 @@
 #include "Spending.h"
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <iterator>
 #include <string_view>
 #include "Util/Text.h"
@@ -202,9 +203,32 @@ namespace Spending {
 
 namespace {
 
-//! Lower-case text prefixes that are not part of the merchant: refunds,
-//! Curve's "Crv*", and payment processors (Shopify "SP ", Square "SQ *").
-const char *const kMerchantPrefixes[] = {"refund reversal: ", "refund: ", "crv*", "sp *", "sp*", "sp ", "sq *", "sq*"};
+//! Lower-case text prefixes that are not part of the merchant: refunds and
+//! payment processors (Shopify "SP ", Square "SQ *"); Curve: curvePrefix.
+const char *const kMerchantPrefixes[] = {"refund reversal: ", "refund: ", "sp *", "sp*", "sp ", "sq *", "sq*"};
+
+//! What follows Curve's name in a payment to Curve itself: its companies,
+//! its cards and plans.
+const char *const kCurveOwnWords[] = {"uk", "os", "ltd", "ltd.", "limited", "europe", "uab", "gmbh", "inc", "inc.", "plc",
+                                      "subscription", "plan", "abo", "abonnement", "premium", "standard", "metal", "black", "blue",
+                                      "white", "red", "x", "pro", "pay", "cash", "card", "karte", "fee", "fees", "gebühr", "top",
+                                      "topup", "top-up", "flex", "customer", "refund"};
+
+//! The length of Curve's name at the start of the lower-case [low] when it
+//! only routed the payment ("crv*shop", "curve shop"); 0 = no Curve, or a
+//! payment to Curve itself.
+size_t curvePrefix(const std::string &low) {
+    size_t at = low.rfind("curve", 0) == 0 ? 5 : low.rfind("crv", 0) == 0 ? 3 : 0;
+    if (at == 0) return 0;
+    const size_t name = at;
+    bool star = false;
+    while (at < low.size() && std::strchr(" *-:/", low[at]) != nullptr) star = low[at++] == '*' || star;
+    if (at == name || at == low.size()) return 0;   // "curves", or nothing behind it
+    if (star) return at;
+    const std::string word = low.substr(at, low.find(' ', at) - at);
+    const bool own = std::any_of(std::begin(kCurveOwnWords), std::end(kCurveOwnWords), [&](const char *w) { return word == w; });
+    return own ? 0 : at;
+}
 
 //! [text] without the prefixes at its start, however many follow each other;
 //! a text of nothing else stays.
@@ -212,6 +236,11 @@ std::string withoutPrefixes(std::string text) {
     for (bool found = true; found;) {
         found = false;
         const std::string low = TextUtil::lower(text);
+        if (const size_t curve = curvePrefix(low); curve > 0) {
+            text = text.substr(curve);
+            found = true;
+            continue;
+        }
         for (const char *prefix: kMerchantPrefixes) {
             const std::string p(prefix);
             if (low.size() <= p.size() || low.compare(0, p.size(), p) != 0) continue;
@@ -282,6 +311,24 @@ std::string withoutReferences(const std::string &text) {
 }
 
 } // namespace
+
+std::string behindCurve(const std::string &partner, const std::string &text) {
+    const std::string low = TextUtil::lower(partner);
+    if (const size_t at = curvePrefix(low); at > 0) return partner.substr(at);
+    const bool curve = low == "curve" || low.rfind("curve ", 0) == 0 || low == "crv";
+    if (!curve) return partner;
+    // The statement names Curve as the partner and the shop in its text.
+    const std::string lowText = TextUtil::lower(text);
+    for (const char *mark: {"crv", "curve"}) {
+        for (size_t at = lowText.find(mark); at != std::string::npos; at = lowText.find(mark, at + 1)) {
+            if (at > 0 && std::isalnum(static_cast<unsigned char>(lowText[at - 1]))) continue;
+            const size_t shop = curvePrefix(lowText.substr(at));
+            // Only the starred form is sure inside a longer text.
+            if (shop > 0 && lowText.substr(at, shop).find('*') != std::string::npos) return text.substr(at + shop);
+        }
+    }
+    return partner;
+}
 
 std::string displayMerchant(const std::string &merchant) {
     // Again after the references: the shown name must lead back to its key.

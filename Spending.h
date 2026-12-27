@@ -62,7 +62,7 @@ struct SpendRow {
 namespace Spending {
 
 //! The grouping key of one vendor: lower-case, trimmed, inner whitespace
-//! collapsed, the "Crv*" and refund prefixes and the per-payment references
+//! collapsed, Curve's name before a shop ("Crv*", "Curve ") and the refund prefixes and the per-payment references
 //! removed, then the vendor normalized - a web suffix off each word
 //! ("yfood.eu" -> "yfood", at least 3 characters stay) and trailing legal
 //! forms / sales-channel words off the end while another word stays
@@ -70,6 +70,11 @@ namespace Spending {
 //! table matches the form before that normalization ("apple.com" stays a
 //! subscription).
 std::string merchantKey(const std::string &merchant);
+
+//! Who a bank payment went to when Curve only routed it: [partner] without
+//! Curve's prefix, or the shop [text] names behind it when the partner is
+//! Curve itself; else [partner].
+std::string behindCurve(const std::string &partner, const std::string &text);
 
 //! [merchant] for display: the per-payment references and the card /
 //! refund prefixes removed, case kept ("PAYPAL *SPOTIFY 1111" -> "PAYPAL SPOTIFY").

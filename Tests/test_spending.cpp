@@ -661,6 +661,16 @@ void testSpending() {
     DataHolder::getInstance().resetForTests();
     SECTION("spending: merchant keys and the category table");
     CHECK(Spending::merchantKey("  Crv*SPOTIFY   AB ") == "spotify");
+    // Curve only routes a payment: the shop behind it is the merchant, however Curve is spelled.
+    for (const char *raw: {"Curve*Spotify AB", "CURVE *Spotify", "CRV* Spotify", "CRV *Spotify", "Crv Spotify", "Curve Spotify",
+                           "Curve - Spotify", "Curve: Spotify", "CURVE/Spotify", "Curve*CRV*Spotify", "Refund: Curve*Spotify"}) {
+        CHECK(Spending::merchantKey(raw) == "spotify");
+        CHECK(Spending::displayMerchant(raw).rfind("Spotify", 0) == 0);
+    }
+    // A payment to Curve itself stays Curve; a word that only starts like it is another shop.
+    for (const char *raw: {"Curve", "CURVE UK LIMITED", "Curve Europe UAB", "Curve Subscription", "Curve Metal", "Curve Top Up"})
+        CHECK(Spending::merchantKey(raw).rfind("curve", 0) == 0);
+    CHECK(Spending::merchantKey("Curves Fitness") == "curves fitness");
     // One vendor, one key: web suffixes and trailing legal forms / channel words go.
     CHECK(Spending::merchantKey("yfood labs gmbh") == "yfood");
     CHECK(Spending::merchantKey("YFOOD.EU") == "yfood");
