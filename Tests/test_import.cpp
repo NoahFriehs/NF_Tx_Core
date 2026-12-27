@@ -754,6 +754,88 @@ void testBlockPitNextToExchange() {
     }
 }
 
+//! What survives when [other] is imported next to the BlockPit rows, in both orders.
+static std::vector<std::vector<std::string>> survivorsNextToBlockPit(const std::vector<std::string> &blockPit,
+                                                                     const std::vector<std::string> &other, Mode mode) {
+    std::vector<std::vector<std::string>> out;
+    for (const bool blockPitFirst: {true, false}) {
+        CHECK(initWithData(blockPitFirst ? blockPit : other, blockPitFirst ? Mode::BlockPit : mode, "tests.log", 0));
+        CHECK(appendWithData(blockPitFirst ? other : blockPit, blockPitFirst ? mode : Mode::BlockPit, "tests.log", 0));
+        std::vector<std::string> kept;
+        for (const auto &tx: DataHolder::getInstance().getTransactionManager()->getTransactions())
+            if (tx.getSource() != RowSourceTag::kBlockPit) kept.push_back(tx.getTransactionTypeString() + " " + tx.getCurrencyType());
+        std::sort(kept.begin(), kept.end());
+        out.push_back(kept);
+        clearAll();
+    }
+    return out;
+}
+
+void testBlockPitByDepot() {
+    const std::string header = "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;"
+                               "Incoming Amount;Fee Asset (optional);Fee Amount (optional);Comment (optional);"
+                               "Trx. ID (optional);Source Type;Source Name";
+    using Kept = std::vector<std::vector<std::string>>;
+    SECTION("blockpit by depot: an equal trade at another exchange is another trade");
+    const std::vector<std::string> cdc = {CDC_HEADER, cdcLine("2024-03-01 10:00:00", "BTC", "0.002", "100", "crypto_purchase", "buy1")};
+    const auto at = [&](const char *integration) {
+        return std::vector<std::string>{header, std::string("01.03.2024 10:00:30;") + integration + ";Trade;EUR;100;BTC;0.002;;;;b1;API;x"};
+    };
+    const auto kept = survivorsNextToBlockPit(at("Binance Depot"), cdc, Mode::CDC);
+    CHECK(kept.size() == 2 && kept[0].size() == 1 && kept[1].size() == 1);
+    CHECK(survivorsNextToBlockPit(at("Crypto.com App Depot"), cdc, Mode::CDC) == (Kept{{}, {}}));
+    // A place under a name of the user's own may be this exchange.
+    CHECK(survivorsNextToBlockPit(at("My coins"), cdc, Mode::CDC) == (Kept{{}, {}}));
+
+    SECTION("blockpit by depot: the row of the same exchange is taken before one nobody can place");
+    const std::vector<std::string> both = {header,
+            "01.03.2024 10:00:10;My coins;Trade;EUR;100;BTC;0.002;;;;b1;API;x",
+            "01.03.2024 10:00:30;Crypto.com App Depot;Trade;EUR;100;BTC;0.002;;;;b2;API;x"};
+    CHECK(survivorsNextToBlockPit(both, cdc, Mode::CDC) == (Kept{{}, {}}));
+
+    SECTION("blockpit by depot: an amount that differs by exactly the fee is the same row");
+    const auto fee = [&](const char *integration, const char *in, const char *feeAmount) {
+        return std::vector<std::string>{header, std::string("01.03.2024 10:00:30;") + integration + ";Trade;EUR;100;BTC;" + in +
+                                                ";BTC;" + feeAmount + ";;b1;API;x"};
+    };
+    CHECK(survivorsNextToBlockPit(fee("Crypto.com App Depot", "0.002", "0.0001"), cdc, Mode::CDC) == (Kept{{}, {}}));
+    // Not by some other amount, and not at a place nobody can name.
+    CHECK(survivorsNextToBlockPit(fee("Crypto.com App Depot", "0.0021", "0.0002"), cdc, Mode::CDC)[0].size() == 1);
+    CHECK(survivorsNextToBlockPit(fee("My coins", "0.002", "0.0001"), cdc, Mode::CDC)[0].size() == 1);
+
+    SECTION("blockpit by depot: one exchange out of two files is one tax pool");
+    // 1 ETH in the exchange's own file (its USD cost has no rate here: 0), 1 at 300 in BlockPit's, sold for 250:
+    // one pool costs 150 each, a pool of its own 300.
+    for (const auto &[integration, result]: {std::pair<const char *, const char *>{"Crypto.com App Depot", "100;0;0;100;"}, {"Binance Depot", "0;50;0;-50;"}}) {
+        CHECK(initWithData({CDC_HEADER, cdcLine("2024-03-01 10:00:00", "ETH", "1", "100", "crypto_purchase", "p1")}, Mode::CDC, "tests.log", 0));
+        CHECK(appendWithData({header, std::string("02.03.2024 10:00:00;") + integration + ";Trade;EUR;300;ETH;1;;;;t1;API;x",
+                              std::string("03.03.2024 10:00:00;") + integration + ";Trade;ETH;1;EUR;250;;;;t2;API;x"},
+                             Mode::BlockPit, "tests.log", 0));
+        const auto tax = coreQuery("TAX;");
+        CHECK(std::any_of(tax.begin(), tax.end(), [&, r = std::string(result)](const std::string &l) {
+            return l.rfind("TY;2024;" + r, 0) == 0;
+        }));
+        clearAll();
+    }
+
+    SECTION("blockpit by depot: a synced address's row by its chain transaction, hours apart, one end of the transfer");
+    // The fixture: aa11 in 0.0002 at 09:00, bb22 out 0.00005 at 12:30 the day after.
+    const auto chain = loadFixture("onchain_btc.csv");
+    const auto alone = [&] {
+        CHECK(initWithData(chain, Mode::Custom, "tests.log", 0));
+        const size_t n = DataHolder::getInstance().getTransactionManager()->getTransactions().size();
+        clearAll();
+        return n;
+    }();
+    const auto next = survivorsNextToBlockPit({header, "07.03.2024 05:00:00;Kraken _;Withdrawal;BTC;0.0002;;;;;;aa11;API;x",
+                                               "07.03.2024 05:10:00;My coins;Deposit;;;BTC;0.0002;;;;aa11;API;x"}, chain, Mode::Custom);
+    CHECK(next[0].size() == alone - 1 && next[1].size() == alone - 1);
+    // Only the other end is known: the coins still arrived here.
+    const auto other = survivorsNextToBlockPit({header, "07.03.2024 05:00:00;Kraken _;Withdrawal;BTC;0.0002;;;;;;aa11;API;x"},
+                                               chain, Mode::Custom);
+    CHECK(other[0].size() == alone && other[1].size() == alone);
+}
+
 void testBlockPitSwapCarriesCost() {
     SECTION("blockpit: a coin-to-coin swap moves the swapped coins' cost to the new coin");
     const std::vector<std::string> lines{

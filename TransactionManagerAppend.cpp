@@ -7,6 +7,7 @@
 #include <functional>
 #include <ctime>
 #include "TransactionManager.h"
+#include "Depot.h"
 #include "RowSource.h"
 #include "TradeRepublic.h"
 #include "Transaction/Bitpanda.h"
@@ -225,6 +226,16 @@ bool sameAmount(long double a, long double b) {
     return std::fabs(a - b) <= std::max(1e-8L, std::fabs(a) * 1e-6L);
 }
 
+// The amounts differ by exactly [fee]: one file counts it in, the other does not.
+bool apartBy(long double a, long double b, long double fee) {
+    return fee > 0.0L && sameAmount(std::fabs(a - b), fee);
+}
+
+// The fee [tx] paid in [coin]; 0 = none, or none known any more after a load.
+long double feeIn(const BaseTransaction &tx, const std::string &coin) {
+    return tx.getFeeAsset() == coin ? tx.getFeeAmount() : 0.0L;
+}
+
 bool sameLeg(const Leg &a, const Leg &b) {
     return a.coin == b.coin && std::llabs(a.time - b.time) <= 60 && sameAmount(a.amount, b.amount);
 }
@@ -241,9 +252,10 @@ class BlockPitLegs {
 public:
     void add(const BaseTransaction &tx) {
         const std::string &id = tx.getTransactionHash();
+        const std::string place = Depot::exchangeOf(Depot::keyOf(tx.getTransactionData()));
         for (const auto &leg: legsOf(tx)) {
             if (!id.empty()) byId[id].push_back(legs.size());
-            legs.push_back({leg, sharedExchange(tx), tx.getTransactionType()});
+            legs.push_back({leg, sharedExchange(tx), place, feeIn(tx, leg.coin), tx.getTransactionType()});
         }
     }
 
@@ -266,12 +278,44 @@ public:
         return true;
     }
 
-    //! Every leg of the row has one here; a row only partly matched takes none.
-    bool takeByLegs(const BaseTransaction &tx) {
+    //! A synced address's row under its chain transaction id. BlockPit gives
+    //! both ends of a transfer that id: the side with this row's sign, and an
+    //! amount that differs by no more than the network fee.
+    bool takeByChainId(const BaseTransaction &tx) {
+        const std::string id = RowHash::chainReference(tx.getTransactionHash());
+        const auto hit = id.empty() ? byId.end() : byId.find(id);
+        if (hit == byId.end()) return false;
+        for (const auto &leg: legsOf(tx)) {
+            for (size_t i: hit->second) {
+                Held &held = legs[i];
+                if (held.used || held.leg.coin != leg.coin || (held.leg.amount < 0) != (leg.amount < 0)) continue;
+                if (!sameAmount(leg.amount, held.leg.amount) && !apartBy(leg.amount, held.leg.amount, held.fee)) continue;
+                return held.used = true;
+            }
+        }
+        return false;
+    }
+
+    //! How sure a match by legs is, the surest first.
+    enum class Match { SameExchange, UnnamedPlace, FeeApart };
+
+    //! Every leg of the row has one here; a row only partly matched takes
+    //! none. An equal row at another exchange is another row.
+    bool takeByLegs(const BaseTransaction &tx, Match match) {
+        const std::string place = Depot::exchangeOf(Depot::keyOf(tx.getTransactionData()));
+        const auto fits = [&](const Leg &leg, const Held &held) {
+            const bool same = !place.empty() && place == held.place;
+            if (match == Match::UnnamedPlace) return (place.empty() || held.place.empty()) && sameLeg(leg, held.leg);
+            if (!same) return false;
+            if (match == Match::SameExchange) return sameLeg(leg, held.leg);
+            return leg.coin == held.leg.coin && std::llabs(leg.time - held.leg.time) <= 60 &&
+                   (sameAmount(leg.amount, held.leg.amount) || apartBy(leg.amount, held.leg.amount, held.fee) ||
+                    apartBy(leg.amount, held.leg.amount, feeIn(tx, leg.coin)));
+        };
         std::vector<size_t> taken;
         for (const auto &leg: legsOf(tx)) {
             size_t hit = 0;
-            while (hit < legs.size() && (legs[hit].used || !sameLeg(leg, legs[hit].leg) ||
+            while (hit < legs.size() && (legs[hit].used || !fits(leg, legs[hit]) ||
                                          std::find(taken.begin(), taken.end(), hit) != taken.end()))
                 ++hit;
             if (hit == legs.size()) return false;
@@ -364,6 +408,8 @@ private:
     struct Held {
         Leg leg;
         std::string exchange;
+        std::string place;      // Depot::exchangeOf; "" = only the user could name it
+        long double fee = 0;    // in the leg's own coin
         TransactionType type = NONE;
         bool used = false;
     };
@@ -377,9 +423,13 @@ private:
 std::set<int> heldByBlockPit(BlockPitLegs &blockPit, const std::vector<const BaseTransaction *> &rows) {
     // The ids first: a match by amount must not take a leg an id names.
     std::vector<bool> gone(rows.size(), false);
-    for (size_t i = 0; i < rows.size(); ++i) gone[i] = blockPit.takeById(*rows[i]);
+    for (size_t i = 0; i < rows.size(); ++i) gone[i] = blockPit.takeById(*rows[i]) || blockPit.takeByChainId(*rows[i]);
+    // The surest matches of all rows before the next kind: a guess must not take a leg another row fits better.
+    for (const auto match: {BlockPitLegs::Match::SameExchange, BlockPitLegs::Match::UnnamedPlace, BlockPitLegs::Match::FeeApart})
+        for (size_t i = 0; i < rows.size(); ++i)
+            if (!gone[i]) gone[i] = blockPit.takeByLegs(*rows[i], match);
     for (size_t i = 0; i < rows.size(); ++i)
-        if (!gone[i]) gone[i] = blockPit.takeByLegs(*rows[i]) || blockPit.takeSplit(*rows[i]);
+        if (!gone[i]) gone[i] = blockPit.takeSplit(*rows[i]);
     blockPit.takeRenames(rows, gone);
     blockPit.takeCollected(rows, gone);
     std::set<int> ids;

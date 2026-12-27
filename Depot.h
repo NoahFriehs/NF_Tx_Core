@@ -22,6 +22,10 @@ std::string keyOf(const TransactionData &d);
 //! The place an integration name of a BlockPit export stands for ("" = "blockpit").
 std::string ofIntegration(const std::string &name);
 
+//! The exchange or broker a depot belongs to ("Bitpanda Staking" ->
+//! "bitpanda"); "" = a name only the user can place.
+std::string exchangeOf(const std::string &depot);
+
 //! "DEP;<depot>;<coin>;<balance>;<rows>;<first day>;<last day>" per place and
 //! coin, a balance of 0 too (the place was left). The balances of a coin sum
 //! to its wallet; a wallet whose rows carry no deltas is one line with the

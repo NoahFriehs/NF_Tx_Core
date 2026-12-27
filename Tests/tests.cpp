@@ -99,6 +99,7 @@ void testKrakenCashIsKrakensOwn();
 void testKrakenCashFileOrder();
 void testOutsideWalletDirection();
 void testBlockPitNextToExchange();
+void testBlockPitByDepot();
 void testKrakenLedgerFixture();
 void testKrakenLedgerEarnMoves();
 void testDailySeriesFiatScope();
@@ -243,6 +244,7 @@ int main() {
     testKrakenCashFileOrder();
     testOutsideWalletDirection();
     testBlockPitNextToExchange();
+    testBlockPitByDepot();
     testKrakenLedgerFixture();
     testKrakenLedgerEarnMoves();
     testDailySeriesFiatScope();

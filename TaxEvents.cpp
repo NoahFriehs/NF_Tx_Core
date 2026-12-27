@@ -1,5 +1,6 @@
 // Tax: the tax events of a row and the pairing of moves between own wallets.
 
+#include "Depot.h"
 #include "TaxDetail.h"
 #include "Tax.h"
 
@@ -55,18 +56,6 @@ std::string brokerKindOf(const TransactionData &d, const std::string &typeString
     return typeString.substr(prefix.size());
 }
 
-//! The wallet or depot a row belongs to: its source, a BlockPit row's
-//! integration (its description), a mapped row's profile.
-std::string walletOf(const TransactionData &d) {
-    if (d.source == RowSourceTag::kBlockPit) return d.source + ":" + d.description;
-    if (RowHash::isMapped(d.transactionHash)) {
-        const size_t a = d.transactionHash.find(':');
-        const size_t b = d.transactionHash.find(':', a + 1);
-        return std::string(RowSourceTag::kMapped) + ":" + d.transactionHash.substr(a + 1, b - a - 1);
-    }
-    return d.source;
-}
-
 //! Coins whose chain pays nobody for holding them: a platform's "staking"
 //! reward on one is the price for lending it out.
 bool cannotBeStaked(const std::string &coin) {
@@ -105,7 +94,7 @@ std::tm taxTime(const TransactionData &d) {
 std::vector<Event> eventsOf(const BaseTransaction &tx) {
     const TransactionData d = tx.getTransactionData();
     Event e;
-    e.wallet = walletOf(d);
+    e.wallet = Depot::keyOf(d);
     // flatex.at is an Austrian bank: it withholds the KESt.
     e.domestic = RowHash::isMappedDomestic(d.transactionHash) || FlatexNote::isFlatexHash(d.transactionHash);
     e.broker = TrStatement::isTradeRepublicHash(d.transactionHash);

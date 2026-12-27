@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 #include "RowSource.h"
 #include "SheetSerde.h"
@@ -57,6 +58,16 @@ std::string ofIntegration(const std::string &name) {
     if (const size_t at = place.find(kAccount); at != std::string::npos) place.replace(at, kAccount.size(), " ");
     const auto own = ownPlaces().find(place);
     return own == ownPlaces().end() ? place : own->second;
+}
+
+std::string exchangeOf(const std::string &depot) {
+    for (const auto &[name, key]: ownPlaces())
+        if (depot == key) return key;
+    if (depot == "Bitpanda Staking") return RowSourceTag::kBitpanda;
+    static const std::set<std::string> others = {"Binance", "Bitpanda Pro", "FTX", "Coinbase", "Coinbase Pro", "Bybit", "KuCoin",
+                                                 "OKX", "Bitstamp", "Bitfinex", "Gate.io", "Huobi", "Gemini", "Bitvavo",
+                                                 "Crypto.com Exchange"};
+    return others.count(depot) > 0 ? depot : std::string{};
 }
 
 std::string keyOf(const TransactionData &d) {

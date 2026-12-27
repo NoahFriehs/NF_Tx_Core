@@ -73,10 +73,9 @@ struct Other {
     long long day = 0;
     long long cents = 0;   // signed: a deposit / buy > 0, a payout < 0
     std::string source;
-    //! The account the row sits in: the source, a BlockPit row's integration
-    //! apart (one export holds several exchanges).
-    std::string pool;
-    std::string depot;   // the place shown (Depot.h)
+    //! The account the row sits in (Depot.h): one export holds several
+    //! exchanges, and one exchange can stand in two exports.
+    std::string depot;
     std::string text;
     Role role = Role::Deposit;
     size_t order = 0;
@@ -220,7 +219,6 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
         o.order = order;
         o.source = sourceOf(tx, false);
         const bool blockPit = o.source == RowSourceTag::kBlockPit;
-        o.pool = blockPit ? o.source + ":" + d.description : o.source;
         o.depot = Depot::keyOf(d);
         o.text = d.description;
         o.day = dayOf(d.transactionDate);
@@ -261,9 +259,9 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
     // the deposits' money, not more of it.
     std::set<std::string> funded;
     for (const auto &o: out)
-        if (o.role == Role::Deposit) funded.insert(o.pool);
+        if (o.role == Role::Deposit) funded.insert(o.depot);
     out.erase(std::remove_if(out.begin(), out.end(),
-                             [&](const Other &o) { return o.role == Role::Buy && funded.count(o.pool) > 0; }),
+                             [&](const Other &o) { return o.role == Role::Buy && funded.count(o.depot) > 0; }),
               out.end());
     // BlockPit EUR hops: a withdrawal and an equal deposit within days.
     std::vector<bool> hop(out.size(), false);
@@ -560,7 +558,7 @@ void linkCover(Analysis &a, bool own) {
         std::map<std::string, std::vector<Other *>> bySource;
         for (auto &o: a.others) {
             if (o.used || o.role == Role::Payout || std::llabs(o.day - r.day) > kMatchDays) continue;
-            bySource[o.pool].push_back(&o);
+            bySource[o.depot].push_back(&o);
         }
         long long bestSum = 0;
         std::vector<Other *> best;
@@ -764,13 +762,13 @@ Analysis analyze(const Input &in) {
         if (r.kind != Kind::Invest || r.others.empty() || r.partnerKey.empty()) continue;
         PartnerLinks &p = investPartners[r.partnerKey];
         if (p.links++ == 0) p.destination = r.destination;
-        for (const auto *o: r.others) p.pools.insert(o->pool);
+        for (const auto *o: r.others) p.pools.insert(o->depot);
         if (r.how != "COVER") p.sure = true;
     }
     std::map<std::string, std::pair<long long, long long>> poolSpan;
     for (const auto &o: a.others) {
-        auto it = poolSpan.find(o.pool);
-        if (it == poolSpan.end()) poolSpan.emplace(o.pool, std::make_pair(o.day, o.day));
+        auto it = poolSpan.find(o.depot);
+        if (it == poolSpan.end()) poolSpan.emplace(o.depot, std::make_pair(o.day, o.day));
         else it->second = {std::min(it->second.first, o.day), std::max(it->second.second, o.day)};
     }
     for (auto &[key, p]: investPartners) {
