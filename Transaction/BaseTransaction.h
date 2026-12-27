@@ -169,6 +169,10 @@ public:
 
     void setParty(const std::string &party_) { party = party_; }
 
+    //! What this copy of the row stands for in its wallet.
+    CopyRole getCopyRole() const { return copyRole; }
+    void setCopyRole(CopyRole role) { copyRole = role; }
+
     //! The same coin and amounts: a wallet's copy that is the row as parsed.
     bool hasSameAmounts(const BaseTransaction &other) const {
         return currencyType == other.currencyType && amount == other.amount && toAmount == other.toAmount &&
@@ -219,6 +223,7 @@ private:
     std::string notes = {};
     std::string source = {};
     std::string party = {};
+    CopyRole copyRole = CopyRole::Row;
 
 public:
     //! Check if a currency string represents a fiat currency

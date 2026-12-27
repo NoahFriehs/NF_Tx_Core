@@ -36,6 +36,8 @@ struct TransactionData {
     std::string notes = {};
     std::string source = {};
     std::string party = {};
+    //! Not in the XML: guessed there (TransactionManager::guessCopyRoles).
+    CopyRole copyRole = CopyRole::Row;
 
     [[nodiscard]] TransactionStruct getTransactionStruct() const {
         TransactionStruct transactionStruct;
@@ -59,6 +61,7 @@ struct TransactionData {
         transactionStruct.notes = notes;
         transactionStruct.source = source;
         transactionStruct.party = party;
+        transactionStruct.copyRole = copyRole;
         return transactionStruct;
     }
 

@@ -148,6 +148,7 @@ bool TransactionManager::loadData(const std::string &dirPath) {
 
     setTransactionManagerState(state);
     restoredBase_ = state.restoredBase;
+    if (walletVersion < BinaryUtil::kVersionV9) guessCopyRoles(walletStructVector);
 
     if (hasTxData) {
         // One row can sit in two wallets (a transfer in the inner and the
@@ -174,7 +175,7 @@ bool TransactionManager::loadData(const std::string &dirPath) {
                 // A third-token fee copy is in its token's wallet with the
                 // token as currency, yet never the row as parsed.
                 const bool ownWallet = tx.getCurrencyType() == walletStruct.currencyType &&
-                                       !isThirdTokenFeeCopy(tx);
+                                       tx.getCopyRole() != CopyRole::Fee;
                 const int score = (ownWallet ? 2 : 0) + (tx.getToAmount() > 0.0L ? 1 : 0);
                 auto [it, fresh] = indexById.emplace(tx.getTransactionId(), transactions.size());
                 int &held = scoreById[tx.getTransactionId()];

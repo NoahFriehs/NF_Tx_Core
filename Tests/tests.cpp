@@ -103,6 +103,7 @@ void testKrakenLedgerFixture();
 void testKrakenLedgerEarnMoves();
 void testDailySeriesFiatScope();
 void testThirdTokenFeeSurvivesLoad();
+void testCopyRoles();
 void testCardWalletWordMatch();
 void testSafety();
 void testCutParse();
@@ -245,6 +246,7 @@ int main() {
     testKrakenLedgerEarnMoves();
     testDailySeriesFiatScope();
     testThirdTokenFeeSurvivesLoad();
+    testCopyRoles();
     testCardWalletWordMatch();
     testOnchainProfile();
     testOnchainRowsOfTwoAddresses();

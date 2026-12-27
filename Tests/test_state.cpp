@@ -2488,7 +2488,7 @@ void testRowSource() {
 }
 
 void testRowParty() {
-    SECTION("row party: kept by the XML and the v8 save; a v7 record reads without it");
+    SECTION("row party: kept by the XML and the save; a v7 record reads without it");
     TransactionData d;
     d.party = "iban=AT099999900077979860|account=AT989999900000004711";
     TransactionData back;
@@ -2509,12 +2509,14 @@ void testRowParty() {
         BinaryUtil::Writer w(f);
         BinaryUtil::writeTransaction(w, row);
     }
+    // A v8 record is the v9 one without the copy role.
+    std::filesystem::resize_file(dir + "v8", std::filesystem::file_size(dir + "v8") - 1);
     BinaryUtil::Reader r8;
     CHECK(r8.open(dir + "v8"));
     TransactionData read8;
     CHECK(BinaryUtil::readTransaction(r8, read8, BinaryUtil::TxRecordLayout::V8));
     CHECK(read8.party == row.party && read8.source == "mapped" && r8.remaining() == 0);
-    CHECK(BinaryUtil::txLayoutOf(BinaryUtil::kVersionCurrent) == BinaryUtil::TxRecordLayout::V8);
+    CHECK(BinaryUtil::txLayoutOf(8) == BinaryUtil::TxRecordLayout::V8);
     CHECK(BinaryUtil::txLayoutOf(7) == BinaryUtil::TxRecordLayout::V7);
 
     // A v7 record is the v8 one without the trailing party string.
@@ -2524,7 +2526,7 @@ void testRowParty() {
         BinaryUtil::Writer w(f);
         BinaryUtil::writeTransaction(w, row);
     }
-    std::filesystem::resize_file(dir + "v7", std::filesystem::file_size(dir + "v7") - 4);
+    std::filesystem::resize_file(dir + "v7", std::filesystem::file_size(dir + "v7") - 5);
     BinaryUtil::Reader r7;
     CHECK(r7.open(dir + "v7"));
     TransactionData read7;
@@ -2551,6 +2553,140 @@ void testRowParty() {
         if (!loaded.getCardTransactions()[i].getParty().empty()) ++filled;
     }
     CHECK(same == 1004 && filled == 1004);
+}
+
+//! Wallet, id, sign and role of every copy that is not the row itself.
+static std::multiset<std::string> copyRoles(TransactionManager &tm) {
+    std::multiset<std::string> out;
+    for (const auto &[key, wallet]: tm.getWallets())
+        for (const auto &tx: wallet.getTransactions())
+            if (tx.getCopyRole() != CopyRole::Row)
+                out.insert(key + ";" + std::to_string(tx.getTransactionId()) + ";" + (tx.getAmount() < 0 ? "-" : "+") + ";" +
+                           std::to_string(static_cast<int>(tx.getCopyRole())));
+    return out;
+}
+
+void testCopyRoles() {
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_copy_roles").string() + "/";
+    const auto fresh = [&] {
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+    };
+
+    SECTION("copy role: a role the build does not know makes the record unreadable");
+    fresh();
+    TransactionData row;
+    row.transactionDate.tm_year = 124;
+    row.transactionDate.tm_mday = 2;
+    row.copyRole = CopyRole::Fee;
+    for (const int role: {-1, 4}) {
+        {
+            std::ofstream f(dir + "row", std::ios::binary);
+            BinaryUtil::Writer w(f);
+            BinaryUtil::writeTransaction(w, row);
+        }
+        if (role >= 0) {
+            std::fstream f(dir + "row", std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(-1, std::ios::end);
+            f.put(static_cast<char>(role));
+        }
+        BinaryUtil::Reader r;
+        CHECK(r.open(dir + "row"));
+        TransactionData read;
+        CHECK(BinaryUtil::readTransaction(r, read, BinaryUtil::txLayoutOf(BinaryUtil::kVersionCurrent)) == (role < 0));
+        if (role < 0) CHECK(read.copyRole == CopyRole::Fee && r.remaining() == 0);
+    }
+    CHECK(BinaryUtil::minTransactionSize(BinaryUtil::TxRecordLayout::V9) ==
+          BinaryUtil::minTransactionSize(BinaryUtil::TxRecordLayout::V8) + 1);
+
+    // A restore numbers the rows anew.
+    const auto unnumbered = [](const std::multiset<std::string> &roles) {
+        std::multiset<std::string> out;
+        for (const auto &r: roles) {
+            const size_t a = r.find(';'), b = r.find(';', a + 1);
+            out.insert(r.substr(0, a) + r.substr(b));
+        }
+        return out;
+    };
+
+    SECTION("copy role: the import names each copy, the guess for older data agrees on every fixture");
+    const std::vector<std::string> kfee{
+            blockPitHeader(),
+            bpLine("01.01.2024 10:00:00", "Kraken", "Gift Received", "", "", "KFEE", "1000"),
+            bpLine("02.01.2024 10:00:00", "Kraken", "Deposit", "", "", "ADA", "100", "KFEE", "5"),
+            bpLine("03.01.2024 10:00:00", "Kraken", "Staking", "", "", "ADA", "1", "KFEE", "2"),
+            bpLine("04.01.2024 10:00:00", "Kraken", "Trade", "EUR", "100", "BTC", "0.01", "KFEE", "3"),
+            bpLine("05.01.2024 10:00:00", "Kraken", "Trade", "BTC", "0.004", "ETH", "0.05", "KFEE", "1"),
+            bpLine("06.01.2024 10:00:00", "Kraken", "Trade", "ETH", "0.02", "EUR", "45")};
+    std::set<CopyRole> seen;
+    const auto check = [&](TransactionManager &tm, const char *name) {
+        const auto live = copyRoles(tm);
+        for (const auto &[key, wallet]: tm.getWallets())
+            for (const auto &tx: wallet.getTransactions()) seen.insert(tx.getCopyRole());
+        const auto taxRows = tm.getTaxRows().size();
+        const auto legs = tm.getUncostedLegs();
+        fresh();
+        CHECK(tm.saveData(dir));
+        TransactionManager loaded;
+        CHECK(loaded.loadData(dir));
+        CHECK(copyRoles(loaded) == live);
+        CHECK(loaded.getTaxRows().size() == taxRows);
+        CHECK(loaded.getUncostedLegs() == legs);
+        // An own export does not say what a copy is: the restore guesses.
+        BalanceSheet empty;
+        std::tm now{};
+        now.tm_year = 126;
+        now.tm_mday = 1;
+        TransactionManager restored;
+        std::string section;
+        restored.restoreOwnExport(fileLines(CsvExport::buildCsvFile(tm, empty, now)), section);
+        const auto named = unnumbered(live), guessed = unnumbered(copyRoles(restored));
+        CHECK(named == guessed);
+        if (named != guessed) printf("  %s: %zu copies named, %zu guessed\n", name, named.size(), guessed.size());
+    };
+    check(*buildTmFromBlockPitLines(kfee), "kfee");
+    const struct { const char *name; Mode mode; } files[] = {
+            {"cdc_crypto.csv", Mode::CDC}, {"blockpit_export.csv", Mode::BlockPit}, {"blockpit_10k.csv", Mode::CDC},
+            {"bitpanda_export.csv", Mode::BitpandaCsv}, {"kraken_trades.csv", Mode::Kraken}, {"kraken_ledger.csv", Mode::Kraken}};
+    for (const auto &f: files) {
+        DataHolder::getInstance().resetForTests();
+        CHECK(initWithData(loadFixture(f.name), static_cast<int>(f.mode), "tests.log", 0));
+        TransactionManager &tm = *DataHolder::getInstance().getTransactionManager();
+        check(tm, f.name);
+        clearAll();
+    }
+    for (const char *name: {"tr_transactions.csv", "tr_linked.csv", "tr_statement.txt"}) {
+        TransactionManager tm;
+        CHECK(tm.importTradeRepublic(loadFixture(name)) > 0);
+        check(tm, name);
+    }
+    for (const char *name: {"mapped_exchange.csv", "onchain_btc.csv"}) {
+        const auto lines = loadFixture(name);
+        const auto *profile = MappedCsv::matchBuiltin(lines);
+        if (profile == nullptr) continue;
+        TransactionManager tm;
+        CHECK(tm.importMapped(lines, *profile) > 0);
+        check(tm, name);
+    }
+    CHECK(seen.size() == 4);   // every role occurs
+
+    SECTION("copy role: a save a v8 build wrote loads with the roles and is kept as v9");
+    auto live = buildTmFromBlockPitLines(kfee);
+    fresh();
+    for (const char *name: {"wallets", "cardWallets", "state"})
+        std::filesystem::copy_file(std::filesystem::path(NF_TX_CORE_TEST_DATA_DIR) / "save_v8" / name, dir + name);
+    TransactionManager old;
+    CHECK(old.loadData(dir));
+    CHECK(unnumbered(copyRoles(old)) == unnumbered(copyRoles(*live)));
+    CHECK(old.getTaxRows().size() == live->getTaxRows().size());
+    for (const auto &[key, wallet]: live->getWallets()) {
+        CHECK_NEAR(static_cast<double>(old.getWallets().at(key).getBalance()), static_cast<double>(wallet.getBalance()), 1e-12);
+        CHECK_NEAR(static_cast<double>(old.getWallets().at(key).getMoneySpent()), static_cast<double>(wallet.getMoneySpent()), 1e-9);
+        CHECK(old.getWallets().at(key).getLedger().size() == wallet.getLedger().size());
+    }
+    CHECK(old.saveData(dir));
+    std::vector<WalletStruct> stored;
+    CHECK(BinaryUtil::readWalletStore(dir + "wallets", stored) == BinaryUtil::kVersionV9);
 }
 
 void testThirdTokenFeeSurvivesLoad() {

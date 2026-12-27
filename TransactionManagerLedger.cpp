@@ -370,6 +370,7 @@ void TransactionManager::drawExchangeCash(const BaseTransaction &tx) {
     // A stored copy on the cash wallet, like a BlockPit trade's fiat side
     // (the ledger rebuild reads it the same way).
     BaseTransaction cashTx = tx;
+    cashTx.setCopyRole(CopyRole::FiatSide);
     cashTx.setAmount(draw);
     cashTx.setNativeAmount(draw);
     cash.withdraw(cashTx);
@@ -417,6 +418,7 @@ void TransactionManager::bookSwap(BaseTransaction &tx) {
     credit.setNativeAmount(cost);
     inWallet->addTransaction(credit);
     BaseTransaction debit = tx;   // stored copy for the outgoing wallet
+    debit.setCopyRole(CopyRole::SwapDebit);
     debit.setCurrencyType(tx.getToCurrencyType());
     debit.setAmount(-tx.getToAmount());
     debit.setToAmount(0);
@@ -451,6 +453,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
                 cryptoWallet->addTransaction(tx);
                 if (!tx.getToCurrencyType().empty() && tx.getToAmount() > 0) {
                     BaseTransaction fiatTx = tx;
+                    fiatTx.setCopyRole(CopyRole::FiatSide);
                     fiatTx.setAmount(tx.getToAmount());
                     fiatTx.setNativeAmount(0.0L);
                     auto &fiatWallet = getOrCreateWallet(wallets, tx.getToCurrencyType());
@@ -580,6 +583,7 @@ void TransactionManager::addBlockPitTransactionsToWallets(size_t begin, size_t c
             tx.getFeeAsset() != tx.getCurrencyType() &&
             tx.getFeeAsset() != tx.getToCurrencyType()) {
             BaseTransaction feeTx = tx;
+            feeTx.setCopyRole(CopyRole::Fee);
             feeTx.setCurrencyType(tx.getFeeAsset());
             feeTx.setToAmount(0.0L);
             feeTx.setNativeAmount(0.0L);
@@ -637,6 +641,8 @@ void TransactionManager::rebuildLedgers() {
 
     auto innerDelta = [&](const BaseTransaction &tx, const std::string &c) -> LedgerDelta {
         const std::string &currency = tx.getCurrencyType();
+        // Keeps the type of the row it was paid for.
+        if (tx.getCopyRole() == CopyRole::Fee) return withdraw(tx);
         switch (tx.getTransactionType()) {
             case viban_purchase:
                 if (currency != c && tx.getToCurrencyType() == c) return addTo(tx);
@@ -655,19 +661,6 @@ void TransactionManager::rebuildLedgers() {
                 break;
             default:
                 break;
-        }
-        // A fee settled in a third token: its copy is booked on that token's
-        // wallet with the token as its currency and no other leg (the save
-        // drops the fee asset, so the copy in another wallet identifies it).
-        // The row it was paid for looks alike (a deposit, a reward) but sits
-        // in its own from-wallet.
-        if (currency == c && isThirdTokenFeeCopy(tx)) {
-            auto it = innerCopies.find(tx.getTransactionId());
-            if (it != innerCopies.end()) {
-                for (const auto &copy: it->second) {
-                    if (copy.walletCurrency != c) return withdraw(tx);
-                }
-            }
         }
         return add(tx);
     };
@@ -759,7 +752,7 @@ void TransactionManager::redrawSwapCosts() {
             const auto credit = type == STRING ? credits.find(id) : credits.end();
             if (tx.isExcludedFromTotals()) {
                 phase = Step::In;
-            } else if (isThirdTokenFeeCopy(tx)) {
+            } else if (tx.getCopyRole() == CopyRole::Fee) {
                 // Keeps the type of the row it was paid for, but is only a fee: it goes out.
             } else if (type == crypto_wallet_swap_debited) {
                 phase = Step::Swap;
@@ -768,7 +761,7 @@ void TransactionManager::redrawSwapCosts() {
             } else if (credit != credits.end() && all[credit->second.first]->hasLedger()) {
                 // The credit is booked with its debit.
                 if (credit->second == std::make_pair(w, i)) continue;
-                if (credit->second.first != w && tx.getAmount() < 0.0L && tx.getToAmount() == 0.0L) phase = Step::Swap;
+                if (credit->second.first != w && tx.getCopyRole() == CopyRole::SwapDebit) phase = Step::Swap;
             }
             std::tm date = tx.getTransactionDate();
             steps.push_back({static_cast<long long>(timegm(&date)), phase, id, w, i});
@@ -835,20 +828,15 @@ void TransactionManager::redrawSwapCosts() {
 
 std::vector<BaseTransaction> TransactionManager::getTaxRows() {
     std::vector<BaseTransaction> rows = transactions;
-    // The save keeps no fee fields: the copy booked on the fee coin's wallet
-    // tells the fee, the row's other copy that it is one (see rebuildLedgers).
-    std::unordered_map<int, std::set<std::string>> walletsOf;
-    for (const auto &[currency, wallet]: wallets)
-        for (const auto &tx: wallet.transactionsView()) walletsOf[tx.getTransactionId()].insert(currency);
+    // The save keeps no fee fields: the copy booked on the fee coin's wallet tells the fee.
     for (const auto &[currency, wallet]: wallets) {
         if (BaseTransaction::isFiatCurrency(wallet.getCurrencyType())) continue;
         for (const auto &tx: wallet.transactionsView()) {
-            if (tx.getCurrencyType() != wallet.getCurrencyType() || !isThirdTokenFeeCopy(tx) ||
-                walletsOf[tx.getTransactionId()].size() < 2)
-                continue;
+            if (tx.getCopyRole() != CopyRole::Fee) continue;
             TransactionStruct data = tx.getTransactionData().getTransactionStruct();
             data.transactionType = STRING;
             data.transactionTypeString = "Fee";
+            data.copyRole = CopyRole::Row;
             data.toCurrencyType.clear();
             data.amount = -tx.getAmount();
             BaseTransaction fee;
@@ -859,9 +847,62 @@ std::vector<BaseTransaction> TransactionManager::getTaxRows() {
     return rows;
 }
 
-bool TransactionManager::isThirdTokenFeeCopy(const BaseTransaction &tx) {
-    return tx.getToAmount() == 0.0L && tx.getNativeAmount() == 0.0L && tx.getAmount() > 0.0L &&
-           tx.getWalletId() != tx.getFromWalletId();
+namespace {
+
+//! One stored copy as the guess below needs it.
+struct CopyShape {
+    std::string wallet;
+    std::string currency;
+    TransactionType type;
+    long double amount, toAmount, native;
+    int walletId, fromWalletId;
+};
+
+//! What [copy] stands for among [copies], all of one row id in the inner wallets.
+CopyRole roleOf(const CopyShape &copy, const std::vector<CopyShape> &copies) {
+    if (copies.size() < 2) return CopyRole::Row;
+    if (copy.type == crypto_purchase && copy.currency != copy.wallet && BaseTransaction::isFiatCurrency(copy.wallet))
+        return CopyRole::FiatSide;
+    if (copy.toAmount != 0.0L) return CopyRole::Row;
+    if (copy.type == STRING && copy.amount < 0.0L &&
+        std::any_of(copies.begin(), copies.end(), [](const CopyShape &c) { return c.toAmount > 0.0L; }))
+        return CopyRole::SwapDebit;
+    // The row a fee was paid for looks alike (a deposit, a reward) but sits in its own from-wallet.
+    if (copy.native == 0.0L && copy.amount > 0.0L && copy.walletId != copy.fromWalletId && copy.currency == copy.wallet &&
+        std::any_of(copies.begin(), copies.end(), [&](const CopyShape &c) { return c.wallet != copy.wallet; }))
+        return CopyRole::Fee;
+    return CopyRole::Row;
+}
+
+} // namespace
+
+void TransactionManager::guessCopyRoles(std::vector<WalletStruct> &stored) {
+    std::unordered_map<int, std::vector<CopyShape>> copies;
+    const auto shapeOf = [](const WalletStruct &w, const TransactionStruct &tx) {
+        return CopyShape{w.currencyType, tx.currencyType, tx.transactionType, tx.amount, tx.toAmount, tx.nativeAmount,
+                         tx.walletId, tx.fromWalletId};
+    };
+    for (const auto &w: stored)
+        if (!w.isOutsideWallet)
+            for (const auto &tx: w.transactions) copies[tx.transactionId].push_back(shapeOf(w, tx));
+    for (auto &w: stored)
+        if (!w.isOutsideWallet)
+            for (auto &tx: w.transactions) tx.copyRole = roleOf(shapeOf(w, tx), copies[tx.transactionId]);
+}
+
+void TransactionManager::guessCopyRoles() {
+    std::unordered_map<int, std::vector<CopyShape>> copies;
+    const auto shapeOf = [](const std::string &wallet, const BaseTransaction &tx) {
+        return CopyShape{wallet, tx.getCurrencyType(), tx.getTransactionType(), tx.getAmount(), tx.getToAmount(),
+                         tx.getNativeAmount(), tx.getWalletId(), tx.getFromWalletId()};
+    };
+    for (const auto &[currency, wallet]: wallets)
+        for (const auto &tx: wallet.transactionsView()) copies[tx.getTransactionId()].push_back(shapeOf(currency, tx));
+    for (auto &[currency, wallet]: wallets) {
+        const auto &rows = wallet.transactionsView();
+        for (size_t i = 0; i < rows.size(); ++i)
+            wallet.setRowRole(i, roleOf(shapeOf(currency, rows[i]), copies[rows[i].getTransactionId()]));
+    }
 }
 
 void TransactionManager::removeEmptyWallets() {

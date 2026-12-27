@@ -513,9 +513,10 @@ private:
     //! The rows [begin, end) by date, oldest first (file order on a tie).
     std::vector<size_t> oldestFirst(size_t begin, size_t end) const;
 
-    //! The stored copy of a fee paid in a third token (Kraken's KFEE): the
-    //! token is its currency, the row's own wallet stays its from-wallet.
-    static bool isThirdTokenFeeCopy(const BaseTransaction &tx);
+    //! Fills in what each copy stands for where the source does not say it: a save up to v8 ([stored]),
+    //! an own export and the cloud rows. The live import sets it where it makes the copy.
+    static void guessCopyRoles(std::vector<WalletStruct> &stored);
+    void guessCopyRoles();
 
     //! Add a vibian purchase to the wallets (Crypto)
     void vibianPurchase(BaseTransaction &transaction);

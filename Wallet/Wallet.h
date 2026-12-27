@@ -98,6 +98,9 @@ public:
     //! reward share; the totals follow. Needs [hasLedger].
     void setRowCost(size_t row, long double native, long double bonus);
 
+    //! What the stored copy [row] stands for (a guess for data that does not say it).
+    void setRowRole(size_t row, CopyRole role) { transactions[row].setCopyRole(role); }
+
     //! Installs a ledger rebuilt for a wallet restored from a save (the save
     //! carries no ledger). Accepted only when it is parallel to the
     //! transactions and its deltas sum back to the restored totals;

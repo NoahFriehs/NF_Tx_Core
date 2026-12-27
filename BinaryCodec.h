@@ -62,6 +62,7 @@ inline void writeTransaction(Writer &w, const TransactionData &t) {
     w.string(t.notes);
     w.string(t.source);
     w.string(t.party);
+    w.u8(static_cast<uint8_t>(t.copyRole));
 }
 
 // [layout] selects the record shape of the FILE (the v3 record has no
@@ -98,9 +99,16 @@ inline bool readTransaction(Reader &r, TransactionData &t, TxRecordLayout layout
     if (!r.string(t.transactionHash)) return false;
     if (!r.string(t.notes)) return false;
     t.party.clear();
+    t.copyRole = CopyRole::Row;
     if (layout == TxRecordLayout::V3 || layout == TxRecordLayout::V4) return true;
     if (!r.string(t.source)) return false;
-    return layout == TxRecordLayout::V7 || r.string(t.party);
+    if (layout == TxRecordLayout::V7) return true;
+    if (!r.string(t.party)) return false;
+    if (layout == TxRecordLayout::V8) return true;
+    uint8_t role = 0;
+    if (!r.u8(role) || role > kLastCopyRole) return false;
+    t.copyRole = static_cast<CopyRole>(role);
+    return true;
 }
 
 inline TransactionData toTransactionData(const TransactionStruct &s) {
@@ -124,6 +132,7 @@ inline TransactionData toTransactionData(const TransactionStruct &s) {
     d.notes = s.notes;
     d.source = s.source;
     d.party = s.party;
+    d.copyRole = s.copyRole;
     return d;
 }
 
@@ -152,8 +161,10 @@ inline constexpr size_t kMinTransactionSizeV4 =
         16 /*i32x4*/ + 9 /*date*/ + 32 /*f64x4*/ + 2 /*flags*/ + 24 /*string lens*/;
 inline constexpr size_t kMinTransactionSizeV7 = kMinTransactionSizeV4 + 4 /*source len*/;
 inline constexpr size_t kMinTransactionSizeV8 = kMinTransactionSizeV7 + 4 /*party len*/;
+inline constexpr size_t kMinTransactionSizeV9 = kMinTransactionSizeV8 + 1 /*copy role*/;
 
 inline size_t minTransactionSize(TxRecordLayout layout) {
+    if (layout == TxRecordLayout::V9) return kMinTransactionSizeV9;
     if (layout == TxRecordLayout::V8) return kMinTransactionSizeV8;
     if (layout == TxRecordLayout::V7) return kMinTransactionSizeV7;
     return layout == TxRecordLayout::V4 ? kMinTransactionSizeV4 : kMinTransactionSizeV3;

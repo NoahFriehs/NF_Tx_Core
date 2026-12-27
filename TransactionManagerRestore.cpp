@@ -278,6 +278,7 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
     currentMode = Mode::OwnExport;
     restoredBase_ = true;
     upgradeLegacyRows();
+    guessCopyRoles();
     registerAppendKeys(false, transactions);
     registerAppendKeys(true, cardTransactions);
     failedLines = failed;
