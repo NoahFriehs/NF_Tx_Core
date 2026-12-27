@@ -1500,6 +1500,14 @@ void testStaticPricesNoPlaceholders() {
         CHECK(table.prices.at(symbol) < eur * 2.0);
         CHECK(table.prices.at(symbol) > eur / 2.0);
     }
+    // Rows that carried a namesake's price (2026-12-27): ADS was Adshares, EMT EarthMeta,
+    // GPT Gold Park, NEIRO the First Neiro, CAM and LAI two unrelated AI coins.
+    const std::map<std::string, double> renamed{{"ADS", 0.000167}, {"BEST", 0.173}, {"CAM", 0.00019}, {"EMT", 0.000202},
+                                                {"GPT", 2.02e-05}, {"LAI", 4.64e-06}, {"NEIRO", 0.000268}, {"STEEL", 1287.0}};
+    for (const auto &[symbol, eur] : renamed) {
+        CHECK(table.prices.at(symbol) < eur * 2.0);
+        CHECK(table.prices.at(symbol) > eur / 2.0);
+    }
 }
 
 void testPriceHierarchyReorder() {
