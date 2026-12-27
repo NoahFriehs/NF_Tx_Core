@@ -219,7 +219,10 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) files.emplace_back(argv[i]);
     if (files.empty()) {
         for (const auto &e: fs::directory_iterator(NF_TX_CORE_TEST_DATA_DIR))
-            if (e.path().filename() != "blockpit_10k.csv") files.push_back(e.path().string());
+            // No imports: the save of an older build (a folder) and the pinned query lines.
+            if (const std::string name = e.path().filename().string();
+                e.is_regular_file() && name != "blockpit_10k.csv" && name.rfind("lines_", 0) != 0)
+                files.push_back(e.path().string());
         std::sort(files.begin(), files.end());
     }
     for (const auto &f: files) runFile(f);
