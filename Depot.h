@@ -28,6 +28,14 @@ std::string ofIntegration(const std::string &name);
 //! place "-" (unknown).
 std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets);
 
+//! What the money at [depot] bought in the months [fromMonth]..[toMonth]
+//! (year * 12 + month - 1): "FB;<coin>;<eur bought>;<eur sold>;<buys>;<sales>",
+//! the largest net buy first. Only trades against money: a swap of two coins,
+//! a reward or a transfer moves none. "FB;-;<n>" last = trades left out, in
+//! another currency without a EUR rate.
+std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const std::string &depot,
+                              int fromMonth, int toMonth);
+
 } // namespace Depot
 
 #endif //NF_TX_CORE_DEPOT_H

@@ -100,4 +100,48 @@ std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets) {
     return out;
 }
 
+std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const std::string &depot,
+                              int fromMonth, int toMonth) {
+    struct Traded {
+        long long bought = 0, sold = 0;
+        size_t buys = 0, sales = 0;
+    };
+    std::map<std::string, Traded> coins;
+    size_t unrated = 0;
+    for (const auto &tx: ledger) {
+        const TransactionType type = tx.getTransactionType();
+        if (type != crypto_purchase && type != crypto_viban_exchange && type != viban_purchase) continue;
+        const TransactionData d = tx.getTransactionData();
+        const int month = (d.transactionDate.tm_year + 1900) * 12 + d.transactionDate.tm_mon;
+        if (month < fromMonth || month > toMonth || tx.isExcludedFromTotals() || keyOf(d) != depot) continue;
+        // A buy out of the cash wallet stands under the cash, its coin on the to-side.
+        const bool fromCash = BaseTransaction::isFiatCurrency(d.currencyType);
+        const std::string &coin = fromCash ? d.toCurrencyType : d.currencyType;
+        if (coin.empty() || BaseTransaction::isFiatCurrency(coin)) continue;
+        const std::string code = leadingNotesCurrency(d.notes);
+        if (!code.empty() && code != "EUR") {
+            ++unrated;
+            continue;
+        }
+        const long long cents = std::llround(std::fabs(static_cast<double>(d.nativeAmount)) * 100.0);
+        if (cents == 0) continue;
+        Traded &t = coins[coin];
+        // The sources sign a sale's EUR differently; the coins that left tell.
+        const bool sale = !fromCash && d.amount < 0;
+        (sale ? t.sold : t.bought) += cents;
+        ++(sale ? t.sales : t.buys);
+    }
+    std::vector<std::pair<std::string, Traded>> sorted(coins.begin(), coins.end());
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto &x, const auto &y) {
+        return x.second.bought - x.second.sold > y.second.bought - y.second.sold;
+    });
+    std::vector<std::string> out;
+    const auto eur = [](long long cents) { return SheetSerde::formatCents(static_cast<double>(cents) / 100.0); };
+    for (const auto &[coin, t]: sorted)
+        out.push_back("FB;" + SheetSerde::escapeField(coin) + ";" + eur(t.bought) + ";" + eur(t.sold) + ";" +
+                      std::to_string(t.buys) + ";" + std::to_string(t.sales));
+    if (unrated > 0) out.push_back("FB;-;" + std::to_string(unrated));
+    return out;
+}
+
 } // namespace Depot

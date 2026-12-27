@@ -99,7 +99,32 @@ static void testDepotBalances() {
     clearAll();
 }
 
+static void testDepotBuys() {
+    SECTION("depots: what a period's money bought at one place");
+    CHECK(initWithData({kBlockPitHeader,
+                        bpLine("01.01.2025 08:00:00", "Kraken _", "Deposit", "", "", "EUR", "500", "", "", "", "b1"),
+                        bpLine("02.01.2025 08:00:00", "Kraken _", "Trade", "EUR", "300", "BTC", "0.01", "", "", "", "b2"),
+                        bpLine("03.01.2025 08:00:00", "Kraken _", "Trade", "EUR", "50", "BTC", "0.002", "", "", "", "b3"),
+                        bpLine("04.01.2025 08:00:00", "Kraken _", "Trade", "EUR", "60", "ETH", "0.02", "", "", "", "b4"),
+                        // A sale is money back, a coin swap moves no money.
+                        bpLine("05.01.2025 08:00:00", "Kraken _", "Trade", "ETH", "0.01", "EUR", "35.5", "", "", "", "b5"),
+                        bpLine("06.01.2025 08:00:00", "Kraken _", "Trade", "ETH", "0.005", "SOL", "1", "", "", "", "b6"),
+                        bpLine("06.01.2025 09:00:00", "Kraken _", "Staking", "", "", "SOL", "0.1", "", "", "", "b7"),
+                        // Another place, another month.
+                        bpLine("07.01.2025 08:00:00", "Binance Depot", "Trade", "EUR", "99", "BTC", "0.003", "", "", "", "b8"),
+                        bpLine("07.02.2025 08:00:00", "Kraken _", "Trade", "EUR", "10", "ADA", "20", "", "", "", "b9")},
+                       Mode::BlockPit, "tests.log", 0));
+    CHECK((coreQuery("FLOWBUYS;2025-01;2025-01;kraken") == std::vector<std::string>{"FB;BTC;350;0;2;0", "FB;ETH;60;35.5;1;1"}));
+    CHECK((coreQuery("FLOWBUYS;2025-01;2025-12;kraken").size() == 3));
+    CHECK((coreQuery("FLOWBUYS;2025-01;2025-01;Binance") == std::vector<std::string>{"FB;BTC;99;0;1;0"}));
+    CHECK(coreQuery("FLOWBUYS;2025-01;2025-01;nowhere").empty());
+    CHECK(coreQuery("FLOWBUYS;2025-13;2025-01;kraken").empty());
+    CHECK(coreQuery("FLOWBUYS;kraken").empty());
+    clearAll();
+}
+
 void testDepots() {
+    testDepotBuys();
     testDepotNames();
     testDepotBalances();
 }

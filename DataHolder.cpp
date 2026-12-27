@@ -492,6 +492,13 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     }
     // "DEPOTS": what each place holds, per coin.
     if (head == "DEPOTS") return Depot::lines(transactionManager->getWallets());
+    // "FLOWBUYS;<YYYY-MM>;<YYYY-MM>;<depot>": what the period bought at a depot.
+    if (head == "FLOWBUYS") {
+        const auto f = SheetSerde::splitLine(arg);
+        int y1 = 0, m1 = 0, y2 = 0, m2 = 0;
+        if (f.size() != 3 || !Spending::parseMonth(f[0], y1, m1) || !Spending::parseMonth(f[1], y2, m2)) return {};
+        return Depot::buys(transactionManager->getTransactions(), f[2], y1 * 12 + m1 - 1, y2 * 12 + m2 - 1);
+    }
     if (head == "SPLITCHECK") return transactionManager->getUnclearSplits();
     if (head == "SWAPIN") return transactionManager->getSwappedIn();
     if (head == "BANKSERIES") return Bank::series(transactionManager->getCardTransactions(), bankAnchorsLocked());
