@@ -1494,7 +1494,7 @@ void testStaticPricesNoPlaceholders() {
     // Coins held from an exchange whose own list prices them (2026-12-27): the
     // rows were up to 2500x off, and the namesake guard then refused the right price.
     const std::map<std::string, double> listed{{"AI", 0.0092}, {"AIAGENT", 1.28e-05}, {"EYWA", 2.97e-05}, {"GODL", 4.5e-05},
-                                               {"KIMA", 0.0036}, {"NIGHT", 0.0373}, {"NPC", 0.0089}, {"SUIAI", 0.00105},
+                                               {"KIMA", 0.0036}, {"LUNR", 0.0457}, {"NIGHT", 0.0373}, {"NPC", 0.0089}, {"SUIAI", 0.00105},
                                                {"TAI", 0.00058}};
     for (const auto &[symbol, eur] : listed) {
         CHECK(table.prices.at(symbol) < eur * 2.0);

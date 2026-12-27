@@ -23,7 +23,7 @@ public:
     // (its curated id, else the first exact CoinGecko search hit), as of
     // 2026-12-20: a row that matched no coin made the namesake guard reject
     // the right live price, or valued a holding 100x off until a live price
-    // landed. AIAGENT, EYWA, GODL, KIMA and SUIAI carry the price Bitpanda lists
+    // landed. AIAGENT, EYWA, GODL, KIMA, LUNR and SUIAI carry Bitpanda's price
     // (2026-12-27): CoinGecko has no such coin, or only a namesake (GODL). DEVVE,
     // REACH and SERSH keep an older price: no list has them (the row is the only
     // price). A ticker without a coin has no row (unpriced). The table is
@@ -100,7 +100,7 @@ public:
         prices["LL"] = 0.00054069;
         prices["LTC"] = 40.13;
         prices["LUNC"] = 3.465e-05;
-        prices["LUNR"] = 9.05;
+        prices["LUNR"] = 0.0457;
         prices["LVLY"] = 0.00100235;
         prices["LYNX"] = 0.00030413;
         prices["LYX"] = 0.25021;
