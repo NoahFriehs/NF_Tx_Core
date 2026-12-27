@@ -1397,6 +1397,73 @@ static void testFlowFoundAccounts() {
     DataHolder::getInstance().resetForTests();
 }
 
+//! flatex.at's note fixture as another order: [eur] on [day] (DD.MM.YYYY), no fees.
+static std::vector<std::string> flatexBuy(const std::string &day, int eur, int order) {
+    auto lines = loadFixture("flatex_buy.txt");
+    const std::string sum = std::to_string(eur) + ",00", nr = std::to_string(900000000 + order) + "/1";
+    for (auto &l: lines) {
+        const auto swap = [&l](const std::string &from, const std::string &to) {
+            for (size_t at = l.find(from); at != std::string::npos; at = l.find(from, at + to.size())) l.replace(at, from.size(), to);
+        };
+        swap("123456789/1", nr);
+        swap("13.03.2026", day);
+        swap("1.010,500000", std::to_string(eur) + ",000000");
+        swap("86.314,8890", sum);
+        swap("86.314,89", sum);
+        swap("86.321,29", sum);
+        swap("85,418000", "1,000000");
+        swap("85,4180", "1,0000");
+        swap("5,90", "0,00");
+        swap("0,50", "0,00");
+    }
+    return lines;
+}
+
+//! What reached a broker is what was sent to its account, not an equal sum paid to somebody else.
+static void testFlowKnownBrokerAccount() {
+    const std::string flatex = "AT000000010000000002", tr = "AT000000000000000000", friendly = "AT000000000000000091";
+    const auto invested = [] { return withPrefix(coreQuery("FLOWS"), "FD;INVEST;"); };
+
+    SECTION("flows: a payment to somebody else takes no buy of a broker whose account is known");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData({kStmkHeader, bankRow("30.04.2026", "Max Beispiel", friendly, "-400,00", "", "K1"),
+                        bankRow("29.05.2026", "Max Beispiel", friendly, "-200,00", "", "K2"),
+                        bankRow("04.05.2026", "Erika Muster", flatex, "-400,00", "", "K3"),
+                        bankRow("03.06.2026", "Erika Muster", flatex, "-400,00", "", "K4")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(flatexBuy("30.04.2026", 400, 1), Mode::Flatex, "tests.log", 0));
+    CHECK(appendWithData(flatexBuy("01.06.2026", 200, 2), Mode::Flatex, "tests.log", 0));   // exact
+    CHECK(appendWithData(flatexBuy("01.06.2026", 200, 3), Mode::Flatex, "tests.log", 0));
+    CHECK((invested() == std::vector<std::string>{"FD;INVEST;flatex;800;2;2026-05-04;2026-06-03"}));
+
+    SECTION("flows: nor do several buys together cover it");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData({kStmkHeader, bankRow("30.04.2026", "Max Beispiel", friendly, "-400,00", "", "K1"),
+                        bankRow("04.05.2026", "Erika Muster", flatex, "-400,00", "", "K2")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(flatexBuy("01.05.2026", 150, 1), Mode::Flatex, "tests.log", 0));
+    CHECK(appendWithData(flatexBuy("01.05.2026", 250, 2), Mode::Flatex, "tests.log", 0));
+    CHECK((invested() == std::vector<std::string>{"FD;INVEST;flatex;400;1;2026-05-04;2026-05-04"}));
+
+    SECTION("flows: a transfer to one known broker takes no row of another");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData({kStmkHeader, bankRow("03.06.2026", "Erika Muster", tr, "-400,00", "", "K1"),
+                        bankRow("05.06.2026", "Erika Muster", flatex, "-400,00", "", "K2")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(loadFixture("tr_statement.txt"), Mode::TradeRepublic, "tests.log", 0));
+    CHECK(appendWithData(flatexBuy("03.06.2026", 400, 1), Mode::Flatex, "tests.log", 0));
+    CHECK((invested() == std::vector<std::string>{"FD;INVEST;flatex;400;1;2026-06-05;2026-06-05",
+                                                  "FD;INVEST;tr;400;1;2026-06-03;2026-06-03"}));
+
+    SECTION("flows: without the broker's account a buy still finds its payment");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData({kStmkHeader, bankRow("30.04.2026", "Broker Drei", friendly, "-400,00", "", "K1")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(flatexBuy("30.04.2026", 400, 1), Mode::Flatex, "tests.log", 0));
+    CHECK((invested() == std::vector<std::string>{"FD;INVEST;flatex;400;1;2026-04-30;2026-04-30"}));
+    DataHolder::getInstance().resetForTests();
+}
+
 //! The outflows nobody explained: per recipient, only without a category.
 static void testFlowUnexplainedRecipients() {
     SECTION("flows: the unexplained outflows by recipient, without what has a category");
@@ -1447,6 +1514,7 @@ void testFlows() {
     testFlowSuggestedAccounts();
     testFlowThroughCurve();
     testFlowFoundAccounts();
+    testFlowKnownBrokerAccount();
     testFlowOwnAccountAtABroker();
     testFlowCashMachines();
     testFlowWords();

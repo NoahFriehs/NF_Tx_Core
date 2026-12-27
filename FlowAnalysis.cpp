@@ -117,6 +117,7 @@ struct BankRow {
     std::string taughtId;
     bool rejected = false;
     const OwnAccountUse *own = nullptr;   // the partner IBAN is another account of the user
+    std::string ownDepot;     // the depot that account belongs to; "" = none known
 };
 
 long long centsOf(long double v) { return std::llround(static_cast<double>(v) * 100.0); }
@@ -414,8 +415,19 @@ struct Analysis {
     std::map<std::string, OwnAccountUse> accounts;
     //! The accounts among them nobody entered -> how they were found.
     std::map<std::string, const char *> found;
+    //! The depots the bank pays into by an account known to be theirs.
+    std::set<std::string> reached;
     size_t unrated = 0;
 };
+
+//! May [r] have paid (or received) [o]? A transfer to a known account of a
+//! depot belongs to that depot. And money for a depot whose account is known
+//! goes to that account: an equal sum paid to somebody else is no buy there.
+//! A booked deposit is proof that money came, by card or from another name too.
+bool mayLink(const Analysis &a, const BankRow &r, const Other &o) {
+    if (!r.ownDepot.empty()) return o.depot == r.ownDepot;
+    return o.role != Role::Buy || a.reached.count(o.depot) == 0;
+}
 
 void applyTaught(Analysis &a, const std::vector<Taught> &taught) {
     std::map<std::string, Other *> otherByKey;
@@ -459,7 +471,7 @@ void linkExact(Analysis &a, bool own) {
         if (!linkable(r) || (r.own != nullptr) != own) continue;
         for (size_t j = 0; j < a.others.size(); ++j) {
             const Other &o = a.others[j];
-            if (o.used || o.cents != -r.cents) continue;
+            if (o.used || o.cents != -r.cents || !mayLink(a, r, o)) continue;
             const long long gap = std::llabs(o.day - r.day);
             if (gap <= kMatchDays) pairs.push_back({gap, i, j});
         }
@@ -562,7 +574,7 @@ void linkCover(Analysis &a, bool own) {
         if (!linkable(r) || (r.own != nullptr) != own || r.cents >= 0) continue;
         std::map<std::string, std::vector<Other *>> bySource;
         for (auto &o: a.others) {
-            if (o.used || o.role == Role::Payout || std::llabs(o.day - r.day) > kMatchDays) continue;
+            if (o.used || o.role == Role::Payout || std::llabs(o.day - r.day) > kMatchDays || !mayLink(a, r, o)) continue;
             bySource[o.depot].push_back(&o);
         }
         long long bestSum = 0;
@@ -660,9 +672,17 @@ bool ownName(const Analysis &a, const std::string &folded, const std::set<std::s
 
 //! The rows to and from the user's other accounts point at them.
 void markOwnRows(Analysis &a) {
+    std::map<std::string, std::string> depotOf;   // folded name -> depot
+    for (const auto &o: a.others) depotOf.emplace(foldedName(o.depot), o.depot);
     for (auto &r: a.bank) {
         const auto it = a.accounts.find(r.iban);
-        if (!r.iban.empty() && it != a.accounts.end() && it->second.use != OwnUse::NotMine) r.own = &it->second;
+        if (r.iban.empty() || it == a.accounts.end() || it->second.use == OwnUse::NotMine) continue;
+        r.own = &it->second;
+        // The user's label may name the depot too ("Flatex").
+        const auto depot = depotOf.find(foldedName(r.own->label));
+        if (r.own->use != OwnUse::Invest || depot == depotOf.end()) continue;
+        r.ownDepot = depot->second;
+        a.reached.insert(r.ownDepot);
     }
 }
 
