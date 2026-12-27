@@ -1138,7 +1138,56 @@ static void testFlowWords() {
     clearAll();
 }
 
+//! Money to an own account that paid for something at a broker is an
+//! investment; what no broker row explains stays an own-account move.
+static void testFlowOwnAccountAtABroker() {
+    SECTION("flows: a transfer to an own IBAN that a broker received is an investment");
+    DataHolder::getInstance().resetForTests();
+    const std::string mine = "AT000000000000000055";
+    CHECK(initWithData({kStmkHeader,
+                        bankRow("05.01.2025", "Me", mine, "-500,00", "", "O01"),
+                        bankRow("05.02.2025", "Me", mine, "-500,00", "", "O02"),
+                        bankRow("20.02.2025", "Me", "AT000000000000000066", "-700,00", "", "O03"),
+                        // the same amount as the last broker deposit, but the transfer to it is another row
+                        bankRow("09.03.2025", "Me", "AT000000000000000066", "-250,00", "", "O04"),
+                        bankRow("12.03.2025", "Trade Republic", kTrIban, "-250,00", "", "O05")},
+                       Mode::Custom, "tests.log", 0));
+    auto lines = trLines();
+    lines.resize(1);
+    lines.push_back(trRow("2025-03-10", "CUSTOMER_INPAYMENT", "250.000000", "o3"));
+    lines.push_back(trRow("2025-02-06", "CUSTOMER_INPAYMENT", "500.000000", "o2"));
+    lines.push_back(trRow("2025-01-07", "CUSTOMER_INPAYMENT", "500.000000", "o1"));
+    CHECK(appendWithData(lines, Mode::TradeRepublic, "tests.log", 0));
+    CHECK(sheetSet("OA;oa-1;" + mine + ";-"));
+    CHECK(sheetSet("OA;oa-2;AT000000000000000066;-"));
+    const auto out = coreQuery("FLOWS");
+    CHECK(field(rowLine(out, "FK;", "2025-01-05", "-500"), 2) == "INVEST");
+    CHECK(field(rowLine(out, "FK;", "2025-02-05", "-500"), 2) == "INVEST");
+    CHECK(field(rowLine(out, "FK;", "2025-03-12", "-250"), 2) == "INVEST");
+    CHECK(rowLine(out, "FK;", "2025-03-09", "-250").empty());
+    CHECK(monthLine(out, "2025-01") == "FM;2025-01;0;0;0;0;500;0;-500;1");
+    CHECK(monthLine(out, "2025-02") == "FM;2025-02;0;0;0;0;500;700;-500;1");
+    CHECK(monthLine(out, "2025-03") == "FM;2025-03;0;0;0;0;250;250;-250;1");
+    DataHolder::getInstance().resetForTests();
+}
+
+//! The Sparkasse's texts for a withdrawal at its own machines.
+static void testFlowCashMachines() {
+    SECTION("flows: a withdrawal at the bank's machine is cash, a vending machine is none");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData({kStmkHeader,
+                        bankRow("07.06.2025", "", "", "-200,00", "SB-Auszahlung K2 S00001 07.06/17:22", "C01"),
+                        bankRow("08.06.2025", "", "", "-50,00", "AUTOMAT 00012345 K2 08.06. 13:14", "C02"),
+                        bankRow("09.06.2025", "", "", "-6,50", "TRAFIK MUSTER - AUTOMAT 12", "C03")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(monthLine(coreQuery("FLOWS"), "2025-06") == "FM;2025-06;0;6.5;0;250;0;0;-256.5;1");
+    CHECK((coreQuery("SPEND;2025-06") == std::vector<std::string>{"CAT;SHOPPING;6.5;1", "CAT;CASH;250;2"}));
+    DataHolder::getInstance().resetForTests();
+}
+
 void testFlows() {
+    testFlowOwnAccountAtABroker();
+    testFlowCashMachines();
     testFlowWords();
     testFlowSpendInSpending();
     testFlowClassification();

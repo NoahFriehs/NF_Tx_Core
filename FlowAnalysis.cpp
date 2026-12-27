@@ -58,7 +58,10 @@ const Word kFeeWords[] = {{"bankgebühr"}, {"kontoführung"}, {"kontofuehrung"},
                           {"jahresgebühr"}};
 const Word kCashWords[] = {{"geldautomat"}, {"bargeld", true}, {"bargeldbehebung"}, {"bargeldabhebung"},
                            {"bargeldauszahlung"}, {"geldbehebung"}, {"behebung", true}, {"bankomat"}, {"atm "},
-                           {"cash withdrawal"}};
+                           {"cash withdrawal"}, {"sb-auszahlung"}};
+//! The Sparkasse's text of a cash machine starts with the word and the
+//! machine's number; elsewhere in a text it is a vending machine.
+const std::string kMachineStart = "automat ";
 
 enum class Role { Deposit, Payout, Buy };
 
@@ -110,6 +113,7 @@ struct BankRow {
     std::string destination;
     std::string taughtId;
     bool rejected = false;
+    bool own = false;       // the partner IBAN is another account of the user
 };
 
 long long centsOf(long double v) { return std::llround(static_cast<double>(v) * 100.0); }
@@ -163,6 +167,11 @@ bool hasWord(const std::string &lowered, const Word (&words)[N]) {
     return std::any_of(std::begin(words), std::end(words), [&](const Word &w) {
         return w.whole ? TextUtil::containsWord(lowered, w.text) : lowered.find(w.text) != std::string::npos;
     });
+}
+
+bool cashMachine(const std::string &lowered) {
+    return lowered.size() > kMachineStart.size() && lowered.rfind(kMachineStart, 0) == 0 &&
+           std::isdigit(static_cast<unsigned char>(lowered[kMachineStart.size()]));
 }
 
 double median(std::vector<double> v) {
@@ -425,8 +434,9 @@ void applyTaught(Analysis &a, const std::vector<Taught> &taught) {
 
 //! Equal amounts within the window, the closest pair first (then the earlier
 //! bank row, then file order): a payment days away must not take the row
-//! that the next day's transfer belongs to.
-void linkExact(Analysis &a) {
+//! that the next day's transfer belongs to. [own] = the rows to the user's
+//! other accounts, which only take what the other rows left.
+void linkExact(Analysis &a, bool own) {
     struct Pair {
         long long gap;
         size_t bank;
@@ -435,7 +445,7 @@ void linkExact(Analysis &a) {
     std::vector<Pair> pairs;
     for (size_t i = 0; i < a.bank.size(); ++i) {
         const BankRow &r = a.bank[i];
-        if (!linkable(r)) continue;
+        if (!linkable(r) || r.own != own) continue;
         for (size_t j = 0; j < a.others.size(); ++j) {
             const Other &o = a.others[j];
             if (o.used || o.cents != -r.cents) continue;
@@ -488,7 +498,7 @@ void linkBatch(Analysis &a, BankRow &r) {
 //! the counted spend.
 void linkCards(Analysis &a) {
     for (auto &r: a.bank) {
-        if (!linkable(r) || r.cents >= 0) continue;
+        if (!linkable(r) || r.own || r.cents >= 0) continue;
         const std::string text = TextUtil::lower(r.purpose + " " + r.partner);
         const bool viaCurve = text.find("curve") != std::string::npos || text.find("crv") != std::string::npos;
         const std::string merchant = Spending::merchantKey(r.purpose);
@@ -513,7 +523,7 @@ void linkCards(Analysis &a) {
     };
     std::vector<Pair> pairs;
     for (auto &r: a.bank) {
-        if (!linkable(r) || r.cents >= 0) continue;
+        if (!linkable(r) || r.own || r.cents >= 0) continue;
         for (auto &p: a.cards) {
             const long long gap = std::llabs(p.day - r.day);
             if (!p.used && p.topUp && p.cents == -r.cents && gap <= kSettleDays) pairs.push_back({gap, &r, &p});
@@ -536,9 +546,9 @@ void linkCards(Analysis &a) {
 
 //! Cover: one broker's deposits / buys within the window that the outflow
 //! paid for (at most its amount, at least kMinCover of it).
-void linkCover(Analysis &a) {
+void linkCover(Analysis &a, bool own) {
     for (auto &r: a.bank) {
-        if (!linkable(r) || r.cents >= 0) continue;
+        if (!linkable(r) || r.own != own || r.cents >= 0) continue;
         std::map<std::string, std::vector<Other *>> bySource;
         for (auto &o: a.others) {
             if (o.used || o.role == Role::Payout || std::llabs(o.day - r.day) > kMatchDays) continue;
@@ -590,17 +600,19 @@ Analysis analyze(const Input &in) {
 
     applyTaught(a, in.taught);
     for (auto &r: a.bank)
-        if (open(r) && !r.iban.empty() && own.count(r.iban) > 0) r.kind = Kind::Internal;
-    linkExact(a);
+        r.own = !r.iban.empty() && own.count(r.iban) > 0;
+    linkExact(a, false);
+    linkExact(a, true);
     linkCards(a);
     // Fees and cash by their words (outflows: a refunded fee is income).
     for (auto &r: a.bank) {
-        if (!open(r) || r.cents >= 0) continue;
+        if (!open(r) || r.own || r.cents >= 0) continue;
         const std::string text = TextUtil::lowerLatin(r.purpose + " " + r.partner + " ");
         if (hasWord(text, kFeeWords)) r.kind = Kind::Fee;
-        else if (hasWord(text, kCashWords)) r.kind = Kind::Cash;
+        else if (hasWord(text, kCashWords) || cashMachine(text)) r.kind = Kind::Cash;
     }
-    linkCover(a);
+    linkCover(a, false);
+    linkCover(a, true);
     // A partner the user invests through: its other rows are investments too.
     struct PartnerLinks {
         std::string destination;
@@ -649,6 +661,9 @@ Analysis analyze(const Input &in) {
         link(r, Kind::Invest, "PARTNER");
         r.destination = it->second.destination;
     }
+    // What no broker row explained moved between the user's own accounts.
+    for (auto &r: a.bank)
+        if (r.own && open(r)) r.kind = Kind::Internal;
     bookTheRest(a.bank);
     // A partner is one destination, named as on its newest row.
     std::map<std::string, std::string> nameOf;
