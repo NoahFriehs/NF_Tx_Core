@@ -152,6 +152,7 @@ void testE1kv();
 void testIncome();
 void testLookThrough();
 void testFlows();
+void testDepots();
 void testNfcore();
 
 int main() {
@@ -290,6 +291,7 @@ int main() {
     testIncome();
     testLookThrough();
     testFlows();
+    testDepots();
     testNfcore();
     testSafety();
     testCutParse();

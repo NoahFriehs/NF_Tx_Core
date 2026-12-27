@@ -1,6 +1,7 @@
 #include "library.h"
 #include "FileLog.h"
 #include "DataHolder.h"
+#include "Depot.h"
 #include "MappedCsv.h"
 #include "ParseBudget.h"
 #include "Price/StaticPrices.h"
@@ -382,7 +383,9 @@ std::vector<std::string> getTransactionsAsStrings() {
     std::vector<std::string> vec;
     vec.reserve(transactions.size());
     for (const auto &tx: transactions) {
-        vec.emplace_back(tx.getTransactionData().serializeToXml());
+        TransactionData data = tx.getTransactionData();
+        data.depot = Depot::keyOf(data);
+        vec.emplace_back(data.serializeToXml());
     }
     FileLog::i("library", "Returning " + std::to_string(vec.size()) + " transactions");
     return vec;

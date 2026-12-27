@@ -120,10 +120,10 @@ struct Input {
 //!       (FM's save); OWN INTERNAL per own account, outside the balance (the
 //!       save holds it). Only months inside the bank span; 0 amounts left out
 //!   "FD;<INVEST|INTERNAL|INCOME>;<destination>;<eur>;<rows>;<firstDay>;<lastDay>"
-//!       per destination, the largest first: a broker's source tag
-//!       ("tr", "kraken", "mapped:<profile>" ...), else the partner
+//!       per destination, the largest first: a broker's depot (Depot::keyOf:
+//!       "tr", "kraken", "Binance", "mapped:<profile>" ...), else the partner
 //!   "FK;<bankKey>;<kind>;<how>;<day>;<eur>;<text>;<otherKey|->;<otherDay|->;
-//!    <otherEur>;<otherSource|->;<taughtId|->"
+//!    <otherEur>;<otherDepot|->;<taughtId|->"
 //!       a bank row with a link or a ruling; how = EXACT (the closest
 //!       pair first), COVER (98 % or more of the amount), PARTNER (2+ of
 //!       the partner's other rows are linked, one exact or taught, and half
@@ -165,7 +165,7 @@ std::vector<std::string> lines(const Input &input);
 //! two exchanges) are neither.
 //! The rows a user may link [bankKey] to: deposits, buys and payouts within
 //! 14 days, the closest amount first, at most 20:
-//! "FO;<otherKey>;<day>;<eur>;<source>;<text>".
+//! "FO;<otherKey>;<day>;<eur>;<depot>;<text>".
 std::vector<std::string> candidates(const Input &input, const std::string &bankKey);
 
 //! The bank rows the spending views count, as spend rows (SpendRow::bank,

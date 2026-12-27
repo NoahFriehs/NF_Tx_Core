@@ -19,6 +19,7 @@ set(NF_TX_CORE_SOURCES
         BalanceSheetLines.cpp
         BinaryStore.cpp
         DataHolder.cpp
+        Depot.cpp
         E1kv.cpp
         ExportCsv.cpp
         FileLog.cpp
@@ -92,6 +93,7 @@ if(NF_TX_CORE_BUILD_TESTS)
             Tests/test_income.cpp
             Tests/test_lookthrough.cpp
             Tests/test_flatex.cpp
+            Tests/test_depots.cpp
             Tests/test_flow.cpp
             Tests/test_nfcore.cpp
             Tests/test_safety.cpp

@@ -36,6 +36,9 @@ struct TransactionData {
     std::string notes = {};
     std::string source = {};
     std::string party = {};
+    //! Where the row's money or asset sits (Depot::keyOf); set for the app's
+    //! row list only, never saved.
+    std::string depot = {};
     //! Not in the XML: guessed there (TransactionManager::guessCopyRoles).
     CopyRole copyRole = CopyRole::Row;
 
@@ -114,6 +117,7 @@ struct TransactionData {
         addNode("notes", transaction.notes);
         addNode("source", transaction.source);
         addNode("party", transaction.party);
+        if (!transaction.depot.empty()) addNode("depot", transaction.depot);
 
         std::string xmlString;
         rapidxml::print(std::back_inserter(xmlString), doc, 0);

@@ -404,7 +404,10 @@ static void testFlowBlockPitPools() {
     // EUR moved between two exchanges is no bank money.
     CHECK(rowLine(out, "FK;", "2025-03-09", "-100").empty());
     CHECK((withPrefix(out, "FD;INVEST;") ==
-           std::vector<std::string>{"FD;INVEST;blockpit;600;3;2025-01-03;2025-02-03"}));
+           std::vector<std::string>{"FD;INVEST;kraken;500;1;2025-01-10;2025-01-10",
+                                    "FD;INVEST;bitpanda;100;2;2025-01-03;2025-02-03"}));
+    // The link names the place too, not the file.
+    CHECK(field(rowLine(out, "FK;", "2025-01-10", "-500"), 10) == "kraken");
     clearAll();
 
     SECTION("flows: Bitpanda's own export links its deposits and payouts, not cash it set aside");

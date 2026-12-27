@@ -13,6 +13,7 @@
 #include "Fire.h"
 #include "FlowAnalysis.h"
 #include "Tax.h"
+#include "Depot.h"
 #include "E1kv.h"
 #include "Income.h"
 #include "LookThrough.h"
@@ -480,6 +481,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         lines.push_back("CARDROWS;" + std::to_string(cardRows));
         return lines;
     }
+    // "DEPOTS": what each place holds, per coin.
+    if (head == "DEPOTS") return Depot::lines(transactionManager->getWallets());
     if (head == "SPLITCHECK") return transactionManager->getUnclearSplits();
     if (head == "SWAPIN") return transactionManager->getSwappedIn();
     if (head == "BANKSERIES") return Bank::series(transactionManager->getCardTransactions(), bankAnchorsLocked());

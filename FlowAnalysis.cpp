@@ -3,6 +3,7 @@
 #include "FlowAnalysis.h"
 
 #include "Bank.h"
+#include "Depot.h"
 
 #include <algorithm>
 #include <cctype>
@@ -75,6 +76,7 @@ struct Other {
     //! The account the row sits in: the source, a BlockPit row's integration
     //! apart (one export holds several exchanges).
     std::string pool;
+    std::string depot;   // the place shown (Depot.h)
     std::string text;
     Role role = Role::Deposit;
     size_t order = 0;
@@ -219,6 +221,7 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
         o.source = sourceOf(tx, false);
         const bool blockPit = o.source == RowSourceTag::kBlockPit;
         o.pool = blockPit ? o.source + ":" + d.description : o.source;
+        o.depot = Depot::keyOf(d);
         o.text = d.description;
         o.day = dayOf(d.transactionDate);
         const std::string stamp = stampOf(d.transactionDate, o.source);
@@ -430,7 +433,7 @@ void applyTaught(Analysis &a, const std::vector<Taught> &taught) {
             o->second->used = true;
             r.others.push_back(o->second);
             r.otherCents = o->second->cents;
-            r.destination = o->second->source;
+            r.destination = o->second->depot;
         }
     }
 }
@@ -469,7 +472,7 @@ void linkExact(Analysis &a, bool own) {
         link(r, Kind::Invest, "EXACT");
         r.others.push_back(&o);
         r.otherCents = o.cents;
-        r.destination = o.source;
+        r.destination = o.depot;
     }
 }
 
@@ -582,7 +585,7 @@ void linkCover(Analysis &a, bool own) {
         }
         link(r, Kind::Invest, "COVER");
         r.otherCents = bestSum;
-        r.destination = best.front()->source;
+        r.destination = best.front()->depot;
     }
 }
 
@@ -964,7 +967,7 @@ void linkLines(const Analysis &a, std::vector<std::string> &out) {
         if (!r.others.empty()) {
             otherKey = esc(r.others.front()->key);
             otherDay = DateUtil::isoDay(r.others.front()->day);
-            otherSource = esc(r.others.front()->source);
+            otherSource = esc(r.others.front()->depot);
         } else if (r.card != nullptr) {
             otherKey = esc(r.card->key);
             otherDay = DateUtil::isoDay(r.card->day);
@@ -1278,7 +1281,7 @@ std::vector<std::string> candidates(const Input &input, const std::string &bankK
     std::vector<std::string> out;
     for (const auto *o: near) {
         out.push_back("FO;" + esc(o->key) + ";" + DateUtil::isoDay(o->day) + ";" + money(o->cents) + ";" +
-                      esc(o->source) + ";" + esc(o->text));
+                      esc(o->depot) + ";" + esc(o->text));
     }
     return out;
 }
