@@ -409,6 +409,8 @@ struct Analysis {
     std::vector<SpendRow> cardSpend;
     //! By normalized IBAN; the bank rows point into it.
     std::map<std::string, OwnAccountUse> accounts;
+    //! The accounts among them nobody entered -> how they were found.
+    std::map<std::string, const char *> found;
     size_t unrated = 0;
 };
 
@@ -624,6 +626,97 @@ void bookOwnAccounts(Analysis &a) {
     }
 }
 
+//! [name] in lower case with single spaces.
+std::string foldedName(const std::string &name) {
+    std::string out;
+    for (const char c: TextUtil::lowerLatin(name)) {
+        const bool space = std::isspace(static_cast<unsigned char>(c)) != 0;
+        if (space && (out.empty() || out.back() == ' ')) continue;
+        out += space ? ' ' : c;
+    }
+    if (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+//! Two words or more and no company form at the end.
+bool personName(const std::string &folded) {
+    return folded.find(' ') != std::string::npos && Spending::merchantKey(folded) == folded;
+}
+
+//! A person's name on several IBANs, or on one the user or a file called
+//! the user's: theirs, unless every answer so far says otherwise.
+bool ownName(const Analysis &a, const std::string &folded, const std::set<std::string> &ibans) {
+    if (!personName(folded)) return false;
+    size_t mine = 0, notMine = 0;
+    for (const auto &iban: ibans) {
+        const auto it = a.accounts.find(iban);
+        if (it != a.accounts.end()) ++(it->second.use == OwnUse::NotMine ? notMine : mine);
+    }
+    return mine > 0 || (notMine == 0 && ibans.size() >= kSuggestIbans);
+}
+
+//! The rows to and from the user's other accounts point at them.
+void markOwnRows(Analysis &a) {
+    for (auto &r: a.bank) {
+        const auto it = a.accounts.find(r.iban);
+        if (!r.iban.empty() && it != a.accounts.end() && it->second.use != OwnUse::NotMine) r.own = &it->second;
+    }
+}
+
+//! The partners whose IBAN an imported file named as the user's.
+void addNamedAccounts(Analysis &a, const std::map<std::string, std::string> &named) {
+    for (const auto &r: a.bank) {
+        if (r.iban.empty() || a.accounts.count(r.iban) > 0) continue;
+        const auto it = std::find_if(named.begin(), named.end(), [&](const auto &n) {
+            const std::string &account = n.first;
+            if (std::isalpha(static_cast<unsigned char>(account[0]))) return r.iban == account;
+            return r.iban.size() > account.size() &&
+                   r.iban.compare(r.iban.size() - account.size(), account.size(), account) == 0;
+        });
+        if (it == named.end()) continue;
+        a.accounts[r.iban] = {OwnUse::Invest, it->second};
+        a.found[r.iban] = "FILE";
+    }
+}
+
+//! The accounts under the user's own name whose exact links all go to one
+//! depot and are at least kPartnerShare of what the account got while that
+//! depot was fed: among many transfers two amounts meet a broker's by chance.
+void addLinkedAccounts(Analysis &a) {
+    std::map<std::string, std::set<std::string>> ibansOf;
+    std::map<std::string, std::string> nameOf;
+    std::map<std::string, std::map<std::string, int>> links;   // IBAN -> depot -> links
+    for (const auto &r: a.bank) {
+        if (r.iban.empty() || r.unrated) continue;
+        const std::string name = foldedName(r.partner);
+        ibansOf[name].insert(r.iban);
+        nameOf[r.iban] = name;
+        if (r.kind == Kind::Invest && !r.others.empty() && r.how == "EXACT") ++links[r.iban][r.others.front()->depot];
+    }
+    std::map<std::string, std::pair<long long, long long>> spans;   // depot -> first and last row
+    for (const auto &o: a.others) {
+        const auto it = spans.emplace(o.depot, std::make_pair(o.day, o.day)).first;
+        it->second = {std::min(it->second.first, o.day), std::max(it->second.second, o.day)};
+    }
+    std::vector<std::pair<std::string, std::string>> add;
+    for (const auto &[iban, depots]: links) {
+        if (depots.size() != 1 || depots.begin()->second < kPartnerLinks || a.accounts.count(iban) > 0) continue;
+        const auto [first, last] = spans.at(depots.begin()->first);
+        int sent = 0, linked = 0;
+        for (const auto &r: a.bank) {
+            if (r.iban != iban || r.unrated || r.cents >= 0 || r.day < first - kMatchDays || r.day > last + kMatchDays) continue;
+            ++sent;
+            if (r.how == "EXACT") ++linked;
+        }
+        if (static_cast<double>(linked) < kPartnerShare * static_cast<double>(sent)) continue;
+        if (ownName(a, nameOf[iban], ibansOf[nameOf[iban]])) add.emplace_back(iban, depots.begin()->first);
+    }
+    for (const auto &[iban, depot]: add) {
+        a.accounts[iban] = {OwnUse::Invest, depot};
+        a.found[iban] = "LINKS";
+    }
+}
+
 Analysis analyze(const Input &in) {
     Analysis a;
     static const std::vector<BaseTransaction> kNone;
@@ -634,6 +727,7 @@ Analysis analyze(const Input &in) {
     for (const auto &[iban, account]: in.ownAccounts) a.accounts[normalizeIban(iban)] = account;
     // The statement's own IBAN needs no answer, whatever the user entered.
     for (const auto &iban: imported) a.accounts[iban] = {};
+    addNamedAccounts(a, in.foundAccounts);
     a.others = othersOf(ledger);
     a.cards = cardPaysOf(card);
     std::vector<BaseTransaction> cardOnly;
@@ -642,12 +736,11 @@ Analysis analyze(const Input &in) {
     a.cardSpend = Spending::rowsFrom(cardOnly);
 
     applyTaught(a, in.taught);
-    for (auto &r: a.bank) {
-        const auto it = a.accounts.find(r.iban);
-        if (!r.iban.empty() && it != a.accounts.end() && it->second.use != OwnUse::NotMine) r.own = &it->second;
-    }
+    markOwnRows(a);
     linkExact(a, false);
     linkExact(a, true);
+    addLinkedAccounts(a);
+    markOwnRows(a);
     linkCards(a);
     // Fees and cash by their words (outflows: a refunded fee is income).
     for (auto &r: a.bank) {
@@ -1035,23 +1128,6 @@ void unmatchedLines(const Analysis &a, const Input &in,
     }
 }
 
-//! [name] in lower case with single spaces.
-std::string foldedName(const std::string &name) {
-    std::string out;
-    for (const char c: TextUtil::lowerLatin(name)) {
-        const bool space = std::isspace(static_cast<unsigned char>(c)) != 0;
-        if (space && (out.empty() || out.back() == ' ')) continue;
-        out += space ? ' ' : c;
-    }
-    if (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
-}
-
-//! Two words or more and no company form at the end.
-bool personName(const std::string &folded) {
-    return folded.find(' ') != std::string::npos && Spending::merchantKey(folded) == folded;
-}
-
 void suggestionLines(const Analysis &a, std::vector<std::string> &out) {
     struct Account {
         size_t rows = 0;
@@ -1072,6 +1148,12 @@ void suggestionLines(const Analysis &a, std::vector<std::string> &out) {
         if (r.cents < 0) x.out -= r.cents;
     }
     for (const auto &[folded, p]: people) {
+        for (const auto &[iban, x]: p.accounts) {
+            const auto how = a.found.find(iban);
+            if (how == a.found.end()) continue;
+            out.push_back("FX;" + esc(p.shown) + ";" + esc(iban) + ";" + esc(a.accounts.at(iban).label) + ";" + how->second + ";" +
+                          std::to_string(x.rows) + ";" + money(x.out) + ";" + DateUtil::isoDay(x.first) + ";" + DateUtil::isoDay(x.last));
+        }
         if (p.accounts.size() < kSuggestIbans || !personName(folded)) continue;
         size_t mine = 0, answered = 0;
         std::vector<std::pair<std::string, Account>> asked;

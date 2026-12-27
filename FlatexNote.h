@@ -42,6 +42,10 @@ bool looksLikeNote(const std::vector<std::string> &lines);
 //! misreads must not book a wrong position.
 std::optional<Note> parse(const std::vector<std::string> &lines, std::string *error = nullptr);
 
+//! The number of the cash account the note settles over ("Ihr Konto Nr.",
+//! 11 digits: the end of its IBAN); "" = the note names none.
+std::string accountOf(const std::vector<std::string> &lines);
+
 } // namespace FlatexNote
 
 #endif //NF_TX_CORE_FLATEXNOTE_H

@@ -2,7 +2,10 @@
 // the taught-link overlay and the monthly series.
 #include "test_util.h"
 
+#include "../BalanceSheet.h"
+#include "../FlatexNote.h"
 #include "../FlowAnalysis.h"
+#include "../TradeRepublic.h"
 #include <algorithm>
 #include "../MappedCsv.h"
 
@@ -1263,6 +1266,88 @@ static void testFlowSuggestedAccounts() {
     DataHolder::getInstance().resetForTests();
 }
 
+//! Accounts nobody has to enter: a file names them, or the links prove them.
+static void testFlowFoundAccounts() {
+    SECTION("flows: the files name the user's accounts at a broker");
+    CHECK(TrStatement::accountsOf(loadFixture("tr_statement.txt")) ==
+          (std::vector<std::string>{"AT000000000000000000", "DE00000000000000000000"}));
+    CHECK(FlatexNote::accountOf(loadFixture("flatex_buy.txt")) == "10000000002");
+    CHECK(TrStatement::accountsOf(trLines()).empty());
+    DataHolder::getInstance().resetForTests();
+    const std::string tr = "AT000000000000000000", flatex = "AT000000010000000002", other = "AT000000000000000061";
+    CHECK(initWithData({kStmkHeader, bankRow("05.01.2030", "Erika Muster", tr, "-111,00", "", "X1"),
+                        bankRow("06.01.2030", "Erika Muster", flatex, "-222,00", "", "X2"),
+                        bankRow("07.01.2030", "Erika Muster", other, "-333,00", "", "X3")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK(withPrefix(coreQuery("FLOWS"), "FX;").empty());
+    CHECK(withPrefix(coreQuery("FLOWS"), "FQ;").size() == 3);
+    CHECK(appendWithData(loadFixture("tr_statement.txt"), Mode::TradeRepublic, "tests.log", 0));
+    CHECK(appendWithData(loadFixture("flatex_buy.txt"), Mode::Flatex, "tests.log", 0));
+    const std::vector<std::string> both = {
+            "FX;Erika Muster;" + tr + ";tr;FILE;1;111;2030-01-05;2030-01-05",
+            "FX;Erika Muster;" + flatex + ";flatex;FILE;1;222;2030-01-06;2030-01-06"};
+    auto out = coreQuery("FLOWS");
+    CHECK(withPrefix(out, "FX;") == both);
+    // Money there is an investment without a matching row; only the third account is asked about.
+    CHECK((withPrefix(out, "FD;INVEST;") == std::vector<std::string>{
+            "FD;INVEST;flatex;222;1;2030-01-06;2030-01-06", "FD;INVEST;tr;111;1;2030-01-05;2030-01-05"}));
+    CHECK((withPrefix(out, "FQ;") == std::vector<std::string>{"FQ;Erika Muster;" + other + ";1;333;2030-01-07;2030-01-07"}));
+    // The user's answer wins, and taking it back brings the found one again.
+    CHECK(sheetSet("OA;oa-1;" + tr + ";-;NONE"));
+    out = coreQuery("FLOWS");
+    CHECK(withPrefix(out, "FX;").size() == 1);
+    CHECK(rowLine(out, "FD;INVEST;tr", "2030-01-05", "111").empty());
+    CHECK(sheetDelete("OAoa-1"));
+    CHECK(withPrefix(coreQuery("FLOWS"), "FX;") == both);
+    // Core-owned: no entry of the user, but kept with the sheet.
+    CHECK(!sheetSet("XA;" + other + ";tr"));
+    BalanceSheet sheet;
+    CHECK(sheet.addFoundAccount(tr, "tr") && !sheet.addFoundAccount(tr, "tr") && !sheet.addFoundAccount("123", "tr"));
+    BalanceSheet loaded;
+    CHECK(loaded.parse(sheet.serialize(SheetSerde::todayWallClock())) == 0);
+    CHECK(loaded.getFoundAccounts() == sheet.getFoundAccounts());
+    DataHolder::getInstance().resetForTests();
+
+    SECTION("flows: two exact links to one broker make the account of the user's own name");
+    const std::string a = "AT000000000000000081", b = "DE000000000000000082", c = "LT000000000000000083", f = "AT000000000000000084";
+    const auto bankWith = [&](bool second) {
+        std::vector<std::string> bank = {
+                kStmkHeader, bankRow("05.01.2025", "Erika Muster", a, "-500,00", "", "Y1"),
+                bankRow("05.02.2025", "Erika Muster", second ? a : b, "-500,00", "", "Y2"),
+                bankRow("20.03.2025", "Erika Muster", a, "-70,00", "", "Y3"),
+                bankRow("21.03.2025", "Erika Muster", b, "-80,00", "", "Y4"),
+                bankRow("22.03.2025", "Erika Muster", c, "-90,00", "", "Y5"),
+                bankRow("23.03.2025", "Max Beispiel", f, "-12,00", "", "Y6")};
+        return bank;
+    };
+    const std::vector<std::string> broker = {trLines().front(), trRow("2025-01-06", "CUSTOMER_INPAYMENT", "500.000000", "y01"),
+                                             trRow("2025-02-06", "CUSTOMER_INPAYMENT", "500.000000", "y02")};
+    CHECK(initWithData(bankWith(true), Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(broker, Mode::TradeRepublic, "tests.log", 0));
+    out = coreQuery("FLOWS");
+    CHECK((withPrefix(out, "FX;") == std::vector<std::string>{"FX;Erika Muster;" + a + ";tr;LINKS;3;1070;2025-01-05;2025-03-20"}));
+    CHECK((withPrefix(out, "FD;INVEST;") == std::vector<std::string>{"FD;INVEST;tr;1070;3;2025-01-05;2025-03-20"}));
+    CHECK(withPrefix(out, "FQ;").size() == 2);
+    clearAll();
+    // Two amounts that meet the broker's by chance among many: a card account, not the broker's.
+    auto many = bankWith(true);
+    for (const char *day: {"08.01.2025", "15.01.2025", "22.01.2025"})
+        many.push_back(bankRow(day, "Erika Muster", a, "-150,00", "", std::string("Z") + day));
+    CHECK(initWithData(many, Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(broker, Mode::TradeRepublic, "tests.log", 0));
+    out = coreQuery("FLOWS");
+    CHECK(withPrefix(out, "FX;").empty());
+    CHECK((withPrefix(out, "FD;INVEST;") == std::vector<std::string>{"FD;INVEST;tr;1000;2;2025-01-05;2025-02-05"}));
+    clearAll();
+    // One link each proves neither.
+    CHECK(initWithData(bankWith(false), Mode::Custom, "tests.log", 0));
+    CHECK(appendWithData(broker, Mode::TradeRepublic, "tests.log", 0));
+    out = coreQuery("FLOWS");
+    CHECK(withPrefix(out, "FX;").empty());
+    CHECK(withPrefix(out, "FQ;").size() == 3);
+    DataHolder::getInstance().resetForTests();
+}
+
 //! The outflows nobody explained: per recipient, only without a category.
 static void testFlowUnexplainedRecipients() {
     SECTION("flows: the unexplained outflows by recipient, without what has a category");
@@ -1311,6 +1396,7 @@ void testFlows() {
     testFlowUnexplainedRecipients();
     testFlowAccountPurpose();
     testFlowSuggestedAccounts();
+    testFlowFoundAccounts();
     testFlowOwnAccountAtABroker();
     testFlowCashMachines();
     testFlowWords();

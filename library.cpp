@@ -1,11 +1,14 @@
 #include "library.h"
 #include "FileLog.h"
+#include "FlatexNote.h"
 #include "DataHolder.h"
 #include "Depot.h"
 #include "MappedCsv.h"
 #include "ParseBudget.h"
 #include "Price/StaticPrices.h"
 #include "ReturnMetrics.h"
+#include "RowSource.h"
+#include "TradeRepublic.h"
 #include "TransactionParser.h"
 #include "TransactionManager.h"
 #include "TimeSpan.h"
@@ -62,6 +65,21 @@ static bool mappedInput(const std::vector<std::string> &data, MappedCsv::Profile
     lines = data;
     return true;
 }
+
+namespace {
+
+//! The user's own accounts the imported file names, for the cash flows.
+void noteAccountsOf(int mode, const std::vector<std::string> &data) {
+    if (mode == Mode::TradeRepublic) {
+        if (!TrStatement::looksLikeCsv(data))
+            DataHolder::getInstance().noteAccounts(RowSourceTag::kTradeRepublic, TrStatement::accountsOf(data));
+    } else if (mode == Mode::Flatex) {
+        if (const std::string account = FlatexNote::accountOf(data); !account.empty())
+            DataHolder::getInstance().noteAccounts(RowSourceTag::kFlatex, {account});
+    }
+}
+
+} // namespace
 
 bool initWithData(const std::vector<std::string> &data, int mode,
                   const std::string &logFilePath, long long parseBudgetMs) {
@@ -121,6 +139,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
             return false;
         }
         dataHolder.setTransactionManager(std::move(noteManager));
+        noteAccountsOf(mode, data);
         dataHolder.syncManual();
         return dataHolder.isInitialized();
     }
@@ -133,6 +152,7 @@ bool initWithData(const std::vector<std::string> &data, int mode,
             return false;
         }
         dataHolder.setTransactionManager(std::move(statementManager));
+        noteAccountsOf(mode, data);
         dataHolder.syncManual();
         return dataHolder.isInitialized();
     }
@@ -226,16 +246,19 @@ bool appendWithData(const std::vector<std::string> &data, int mode,
     if (mode == Mode::Flatex) {
         const size_t booked = transactionManager->importFlatex(data);
         // A note an earlier file already booked is fine.
-        return booked > 0 || transactionManager->getFailedLines() == 0;
+        const bool ok = booked > 0 || transactionManager->getFailedLines() == 0;
+        if (ok) noteAccountsOf(mode, data);
+        return ok;
     }
     if (mode == Mode::TradeRepublic) {
         const size_t skipsBefore = transactionManager->getDuplicateSkips();
         const size_t booked = transactionManager->importTradeRepublic(data);
         // A statement whose rows an earlier file booked, or whose days the
         // export covers, is fine, even with an unreadable line.
-        return booked > 0 || transactionManager->getDuplicateSkips() > skipsBefore ||
-               transactionManager->getCoveredRows() > 0 ||
-               transactionManager->getFailedLines() == 0;
+        const bool ok = booked > 0 || transactionManager->getDuplicateSkips() > skipsBefore ||
+                        transactionManager->getCoveredRows() > 0 || transactionManager->getFailedLines() == 0;
+        if (ok) noteAccountsOf(mode, data);
+        return ok;
     }
 
     FileLog::i("library", "Appending data, with mode " + std::to_string(mode) + "...");

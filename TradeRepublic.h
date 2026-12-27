@@ -82,6 +82,11 @@ Statement parseCsv(const std::vector<std::string> &lines);
 //! balance (the PDF's in/out columns do not survive text extraction).
 Statement parseStatement(const std::vector<std::string> &lines);
 
+//! The IBANs of the user's cash account the statement names: the one in its
+//! head and an earlier one deposits went to ("... auf <IBAN>"). The export
+//! CSV names none.
+std::vector<std::string> accountsOf(const std::vector<std::string> &lines);
+
 //! A buy / savings-plan / sell description with an ISIN and a quantity.
 bool parseTrade(const std::string &description, Trade &out);
 

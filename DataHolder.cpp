@@ -127,7 +127,10 @@ BaseTransaction DataHolder::manualRow(const ManualTx &t) {
 void DataHolder::restoreSheetSection(const std::string &text) {
     std::lock_guard<std::mutex> lock(mutexData);
     if (text.empty() || !transactionManager) return;
-    if (!sheet_.serialize(SheetSerde::todayWallClock(), false).empty()) {
+    // What the files named is no entry of the user.
+    BalanceSheet entries = sheet_;
+    entries.clearFoundAccounts();
+    if (!entries.serialize(SheetSerde::todayWallClock(), false).empty()) {
         FileLog::i("DataHolder", "Export sheet section skipped: the sheet already holds entries");
         return;
     }
@@ -145,6 +148,11 @@ void DataHolder::recordSheetValue() {
     if (!sheet_.recordSheetValue(SheetSerde::todayWallClock())) return;
     // Without a store location the record lives in memory until the app's next save.
     if (!transactionManager->getSaveDir().empty()) sheetAutoSave();
+}
+
+void DataHolder::noteAccounts(const std::string &depot, const std::vector<std::string> &accounts) {
+    std::lock_guard<std::mutex> lock(mutexData);
+    for (const auto &account: accounts) sheet_.addFoundAccount(account, depot);
 }
 
 void DataHolder::syncManual() {
@@ -324,6 +332,7 @@ Flow::Input DataHolder::flowInputLocked(const std::string &ownIbans) const {
                                  : a.use == "NONE" ? Flow::OwnUse::NotMine : Flow::OwnUse::Own;
         in.ownAccounts[a.iban] = {use, a.label};
     }
+    in.foundAccounts = sheet_.getFoundAccounts();
     in.categoryOverrides = sheet_.overrideMap();
     in.aliases = sheet_.aliasMap();
     for (const auto &iban: TextUtil::splitRaw(ownIbans, '|'))

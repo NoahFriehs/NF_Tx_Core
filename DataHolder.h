@@ -170,6 +170,9 @@ public:
     //! from the manual rows alone (a manual-only user).
     void syncManual();
 
+    //! Remembers the user's accounts at [depot] a file named (BalanceSheet::getFoundAccounts).
+    void noteAccounts(const std::string &depot, const std::vector<std::string> &accounts);
+
     //! [syncManual] only when the ledger's manual rows no longer match the
     //! sheet's entries (a restore replaced the ledger). The valuation entry
     //! point runs on every post: an unconditional re-mirror renumbers the

@@ -96,6 +96,9 @@ struct Input {
     std::vector<Taught> taught;
     //! The user's other accounts by IBAN (the imported own IBAN column adds itself).
     std::map<std::string, OwnAccountUse> ownAccounts;
+    //! The user's accounts the imported files name: an IBAN or the digits it
+    //! ends with -> the depot. An entry in ownAccounts wins.
+    std::map<std::string, std::string> foundAccounts;
     //! The user's merchant categories and merges (the card spend's categories).
     std::map<std::string, SpendCategory> categoryOverrides;
     std::map<std::string, std::string> aliases;
@@ -155,6 +158,10 @@ struct Input {
 //!   "FQ;<name>;<iban>;<rows>;<eur out>;<firstDay>;<lastDay>" a question: a
 //!       person's name on 3 or more IBANs, one line per IBAN without an answer
 //!       (an "OA" entry), the most money out first
+//!   "FX;<name>;<iban>;<depot>;<FILE|LINKS>;<rows>;<eur out>;<firstDay>;<lastDay>"
+//!       an account "for investing" nobody had to enter: a file named it, or
+//!       two or more exact links of the user's own name go to this one depot,
+//!       none to another, and they are half or more of its transfers. An "OA" entry for the IBAN replaces it
 //!   "FW;FOREIGN;<n>" bank rows in another currency without an EUR rate (left out);
 //!   "FW;NOBANK" no bank rows at all
 std::vector<std::string> lines(const Input &input);

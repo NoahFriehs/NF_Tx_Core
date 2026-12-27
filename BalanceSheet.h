@@ -92,6 +92,14 @@ public:
     std::string raiseLatch(const std::string &creditor, const std::string &mandate) const;
     void setRaiseLatch(const std::string &creditor, const std::string &mandate, const std::string &day);
 
+    //! The user's accounts the imported files name: an IBAN or the digits it
+    //! ends with -> the depot. Core-owned (setLine rejects "XA"), persisted as
+    //! "XA;<account>;<depot>"; an "OA" entry of the user wins over it.
+    const std::map<std::string, std::string> &getFoundAccounts() const { return foundAccounts_; }
+    //! True when [account] was not known yet.
+    bool addFoundAccount(const std::string &account, const std::string &depot);
+    void clearFoundAccounts() { foundAccounts_.clear(); }
+
     //! The core-owned goal-achieved latches (goal id -> latch). A latch
     //! EXISTS only while its goal is latched as reached (the fired state
     //! is the only non-default state; it re-arms automatically when the
@@ -409,6 +417,7 @@ private:
     void dropBudgetLatches(const std::string &budgetId);
     std::map<std::pair<std::string, std::string>, std::string> raiseLatches_;
     std::map<std::string, double> sheetValues_;
+    std::map<std::string, std::string> foundAccounts_;
 };
 
 #endif //NF_TX_CORE_BALANCESHEET_H

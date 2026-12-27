@@ -198,6 +198,23 @@ Statement parseCsv(const std::vector<std::string> &lines) {
     return st;
 }
 
+std::vector<std::string> accountsOf(const std::vector<std::string> &lines) {
+    std::string text;
+    for (const auto &l: lines) text += l + "\n";
+    text = " " + collapse(TextUtil::plainSpaces(text)) + " ";
+    std::vector<std::string> out;
+    const auto add = [&out](const std::string &iban) {
+        if (std::find(out.begin(), out.end(), iban) == out.end()) out.push_back(iban);
+    };
+    static const std::regex head(" IBAN ([A-Z]{2}[0-9]{2}[0-9A-Z]{11,30}) ");
+    std::smatch m;
+    const std::string front = text.substr(0, text.find("UMSATZÜBERSICHT"));
+    if (std::regex_search(front, m, head)) add(m[1]);
+    static const std::regex deposit(" Einzahlung akzeptiert: [0-9A-Z]+ auf ([A-Z]{2}[0-9]{2}[0-9A-Z]{11,30}) ");
+    for (std::sregex_iterator it(text.begin(), text.end(), deposit), stop; it != stop; ++it) add((*it)[1]);
+    return out;
+}
+
 Statement parseStatement(const std::vector<std::string> &lines) {
     std::string text;
     for (const auto &l: lines) {

@@ -36,6 +36,14 @@ bool looksLikeNote(const std::vector<std::string> &lines) {
     return std::regex_search(text, position);
 }
 
+std::string accountOf(const std::vector<std::string> &lines) {
+    std::string text;
+    for (const auto &l: lines) text += TextUtil::plainSpaces(l) + "\n";
+    static const std::regex account(R"(Ihr\s+Konto\s+Nr\.:\s*([0-9]{11})(?![0-9]))");
+    std::smatch m;
+    return std::regex_search(text, m, account) ? m[1].str() : std::string{};
+}
+
 std::optional<Note> parse(const std::vector<std::string> &lines, std::string *error) {
     auto fail = [error](const std::string &why) -> std::optional<Note> {
         if (error) *error = why;

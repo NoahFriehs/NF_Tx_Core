@@ -92,6 +92,13 @@ std::string BalanceSheet::raiseLatch(const std::string &creditor, const std::str
     return it == raiseLatches_.end() ? std::string() : it->second;
 }
 
+bool BalanceSheet::addFoundAccount(const std::string &account, const std::string &depot) {
+    // An IBAN has 15 characters or more; fewer than 11 digits could end a stranger's.
+    const bool plain = std::all_of(account.begin(), account.end(), [](unsigned char c) { return std::isalnum(c); });
+    if (!plain || account.size() < 11 || account.size() > 34 || depot.empty()) return false;
+    return foundAccounts_.emplace(account, depot).second;
+}
+
 void BalanceSheet::setRaiseLatch(const std::string &creditor, const std::string &mandate, const std::string &day) {
     raiseLatches_[{creditor, mandate}] = day;
 }
@@ -644,6 +651,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
         if (!text.empty()) text += '\n';
         text += "BX;" + key + ";" + std::to_string(level);
     }
+    for (const auto &[account, depot]: foundAccounts_) {
+        if (!text.empty()) text += '\n';
+        text += "XA;" + account + ";" + SheetSerde::escapeField(depot);
+    }
     if (withSheetValues) {
         for (const auto &[key, day]: raiseLatches_) {
             if (!text.empty()) text += '\n';
@@ -723,6 +734,10 @@ bool BalanceSheet::loadLine(const std::string &line) {
         if (f.size() != 4 || f[2].empty() || !SheetSerde::parseDate(f[3], y, m, d)) return false;
         raiseLatches_[{f[1] == "-" ? std::string() : f[1], f[2]}] = f[3];
         return true;
+    }
+    if (kind == "XA") {
+        const std::vector<std::string> f = SheetSerde::splitLine(line);
+        return f.size() == 3 && addFoundAccount(f[1], f[2]);
     }
     if (kind == "SV") {
         const std::vector<std::string> f = SheetSerde::splitLine(line);
