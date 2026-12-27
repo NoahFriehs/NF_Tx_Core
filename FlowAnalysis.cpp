@@ -45,7 +45,6 @@ constexpr double kPartnerShare = 0.5;
 constexpr long long kHopDays = 2;
 //! One person's name on this many IBANs is asked about: the user's own accounts?
 constexpr size_t kSuggestIbans = 3;
-constexpr size_t kMaxUnmatched = 200;
 constexpr size_t kMaxCandidates = 20;
 
 //! A word of a bank text; [whole] = never as a part of another word
@@ -980,19 +979,56 @@ void linkLines(const Analysis &a, std::vector<std::string> &out) {
     }
 }
 
-void unmatchedLines(const Analysis &a, const std::map<std::string, std::vector<const BankRow *>> &outByPartner,
-                    std::vector<std::string> &out) {
+//! The outflows that are plain spend without a link, a ruling or a category,
+//! by recipient (the spending views' merchant, the user's merges included).
+void unmatchedLines(const Analysis &a, const Input &in,
+                    const std::map<std::string, std::vector<const BankRow *>> &outByPartner, std::vector<std::string> &out) {
     std::vector<const BankRow *> plain;
-    for (const auto &r: a.bank)
-        if (r.kind == Kind::Spend && r.how.empty() && r.taughtId.empty() && !r.refund && r.cents < 0 && r.own == nullptr)
-            plain.push_back(&r);
-    std::stable_sort(plain.begin(), plain.end(), [](const BankRow *x, const BankRow *y) { return x->cents < y->cents; });
-    if (plain.size() > kMaxUnmatched) plain.resize(kMaxUnmatched);
-    for (const auto *r: plain) {
-        const auto it = outByPartner.find(r->partnerKey);
-        const bool recurring = it != outByPartner.end() && steady(it->second);
-        out.push_back("FU;" + esc(r->key) + ";" + DateUtil::isoDay(r->day) + ";" + money(r->cents) + ";" +
-                      esc(r->partner) + ";" + esc(r->purpose) + ";" + (recurring ? "1" : "0"));
+    std::vector<SpendRow> spend;
+    for (const auto &r: a.bank) {
+        if (r.kind != Kind::Spend || !r.how.empty() || !r.taughtId.empty() || r.refund || r.cents >= 0 || r.own != nullptr) continue;
+        plain.push_back(&r);
+        spend.push_back(spendRowOf(r));
+    }
+    Spending::applyAliases(spend, in.aliases);
+    struct Recipient {
+        std::string name;
+        std::vector<const BankRow *> rows;
+        long long cents = 0, first = 0, last = 0;
+        bool recurring = false;
+        std::set<std::string> ibans;
+    };
+    std::map<std::string, Recipient> byKey;
+    for (size_t i = 0; i < plain.size(); ++i) {
+        // An answer counts even when it says "other".
+        if (in.categoryOverrides.count(spend[i].key) > 0 ||
+            Spending::categoryOf(spend[i], in.categoryOverrides) != SpendCategory::Other)
+            continue;
+        const BankRow &r = *plain[i];
+        Recipient &x = byKey[spend[i].key];
+        x.name = spend[i].merchant;
+        if (x.rows.empty()) x.first = r.day;   // the rows come by day
+        x.last = r.day;
+        x.cents -= r.cents;
+        const auto partner = outByPartner.find(r.partnerKey);
+        if (partner != outByPartner.end() && steady(partner->second)) x.recurring = true;
+        if (!r.iban.empty()) x.ibans.insert(r.iban);
+        x.rows.push_back(&r);
+    }
+    std::vector<const Recipient *> sorted;
+    for (const auto &[key, x]: byKey) sorted.push_back(&x);
+    std::stable_sort(sorted.begin(), sorted.end(), [](const Recipient *x, const Recipient *y) { return x->cents > y->cents; });
+    for (const auto *x: sorted) {
+        std::string ibans;
+        for (const auto &iban: x->ibans) ibans += (ibans.empty() ? "" : "|") + iban;
+        out.push_back("FG;" + esc(x->name) + ";" + std::to_string(x->rows.size()) + ";" + money(x->cents) + ";" +
+                      DateUtil::isoDay(x->first) + ";" + DateUtil::isoDay(x->last) + ";" + (x->recurring ? "1" : "0") + ";" + esc(ibans));
+        for (const auto *r: x->rows) {
+            const auto partner = outByPartner.find(r->partnerKey);
+            const bool recurring = partner != outByPartner.end() && steady(partner->second);
+            out.push_back("FU;" + esc(r->key) + ";" + DateUtil::isoDay(r->day) + ";" + money(r->cents) + ";" + esc(r->partner) +
+                          ";" + esc(r->purpose) + ";" + (recurring ? "1" : "0") + ";" + esc(x->name));
+        }
     }
 }
 
@@ -1210,7 +1246,7 @@ std::vector<std::string> lines(const Input &input) {
         if (r.unrated || r.partnerKey.empty()) continue;
         (r.cents < 0 ? outByPartner : inByPartner)[r.partnerKey].push_back(&r);
     }
-    unmatchedLines(a, outByPartner, out);
+    unmatchedLines(a, input, outByPartner, out);
     mandateLines(a, out);
     salaryLines(inByPartner, out);
     feeLines(a, out);

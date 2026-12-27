@@ -130,9 +130,12 @@ struct Input {
 //!       or more of its outflows inside the linked accounts' spans), SETTLED
 //!       (a card payment),
 //!       BATCH (a day's card payments), TOPUP (a card top-up), TAUGHT
-//!   "FU;<bankKey>;<day>;<eur>;<partner>;<purpose>;<recurring 0|1>"
-//!       the outflows classified as plain spend (no link, no rule), the
-//!       largest first, at most 200 - the rows a user may want to teach
+//!   "FG;<recipient>;<payments>;<eur>;<firstDay>;<lastDay>;<recurring 0|1>;<iban|iban|->"
+//!       a recipient of plain spend nothing explains: no link, no ruling, no
+//!       category (a user's category answers, OTHER too); the largest first
+//!   "FU;<bankKey>;<day>;<eur>;<partner>;<purpose>;<recurring 0|1>;<recipient>"
+//!       the payments of the FG line before them, by day - the rows a user
+//!       may want to teach one by one
 //!   "FA;<creditor>;<mandate>;<partner>;<payments>;<lastEur>;<prevEur>;
 //!    <firstDay>;<lastDay>;<raised 0|1>"
 //!       a direct-debit mandate (the subscription key), the newest first;

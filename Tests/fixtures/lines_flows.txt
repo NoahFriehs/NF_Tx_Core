@@ -738,206 +738,368 @@ FK;104;INVEST;PARTNER;2026-10-29;-218.41;Quell Wasser;-;-;0;tr;-
 FK;105;INVEST;PARTNER;2026-11-23;-208.95;Quell Wasser;-;-;0;tr;-
 FK;106;INVEST;PARTNER;2026-11-27;-367.03;Quell Wasser;-;-;0;tr;-
 FK;107;INVEST;PARTNER;2026-12-14;-144.03;Quell Wasser;-;-;0;tr;-
-FU;108;2026-01-20;-8919.48;Quell Wasser;Kaffee;1
-FU;109;2023-10-02;-8142.38;Verona Süd;Verona Süd;0
-FU;110;2026-05-07;-7988.56;Quell Wasser;Bäckerei;1
-FU;111;2025-12-09;-6327.79;Quell Wasser;Kaffee;1
-FU;112;2026-08-10;-5324.33;Quell Wasser;Kaffee;1
-FU;113;2025-07-03;-2701.17;Quell Wasser;Kaffee;1
-FU;114;2025-08-26;-2353.17;Verona Süd;Überweisung;0
-FU;115;2025-08-11;-1644.17;Verona Süd;Überweisung;0
-FU;116;2026-09-03;-989.95;Quell Wasser;Tankstelle;1
-FU;117;2024-08-13;-987.85;Versicherung;Versicherung;0
-FU;118;2026-12-03;-986.8;Quell Wasser;Mobilfunk;1
-FU;119;2025-09-04;-980.71;Miete;Miete;0
-FU;120;2025-12-31;-972.56;Rosa Stein;Rosa Stein;0
-FU;121;2026-07-31;-970.18;Rosa Stein;Rosa Stein;0
-FU;122;2023-05-15;-969.53;Gehalt;Gehalt;0
-FU;123;2024-09-26;-968.47;Clara West;Fitness;0
-FU;124;2025-01-31;-966.24;Rosa Stein;Rosa Stein;0
-FU;125;2024-06-04;-964.62;Software;Software;1
-FU;126;2025-06-10;-961.17;Tomas Klair;ÖPNV-Ticket;0
-FU;127;2023-09-25;-960.07;Quell Wasser;Kaffee;1
-FU;128;2023-12-18;-947.15;Handel GmbH;Handel GmbH;0
-FU;129;2026-04-29;-945.1;Handel GmbH;Miete;1
-FU;130;2023-05-03;-942.76;Zeitgeist;Drogerie;0
-FU;131;2026-04-27;-942.56;Quell Wasser;Kaffee;1
-FU;132;2024-03-20;-939.08;Verona Süd;Verona Süd;0
-FU;133;2026-03-31;-936.56;Handel GmbH;Mobilfunk;1
-FU;134;2023-06-07;-932.3;Bäckerei;Bäckerei;0
-FU;135;2025-09-25;-930.86;Alte Used;Alte Used;0
-FU;136;2024-09-11;-916.62;Zeitgeist;Drogerie;0
-FU;137;2024-07-29;-914.31;Kaffee;Kaffee;0
-FU;138;2023-06-22;-905.61;Versicherung;Versicherung;0
-FU;139;2024-05-21;-896.85;Bäckerei;Bäckerei;0
-FU;140;2025-08-29;-889.4;Handel GmbH;Software;1
-FU;141;2025-12-01;-885.48;Rosa Stein;Rosa Stein;0
-FU;142;2026-11-06;-883.03;Miete;Miete;0
-FU;143;2024-10-28;-878.24;Zeitgeist;Drogerie;0
-FU;144;2023-11-20;-878;Gehalt;Gehalt;0
-FU;145;2026-06-05;-868.41;Smart Pay;ÖPNV-Ticket;0
-FU;146;2024-12-03;-865.24;David North;David North;1
-FU;147;2026-04-30;-861.64;Rosa Stein;Rosa Stein;0
-FU;148;2026-01-29;-857.71;Handel GmbH;Freizeit;1
-FU;149;2024-08-22;-843.47;Tankstelle;Tankstelle;0
-FU;150;2025-10-30;-841.48;Handel GmbH;Alte Used;1
-FU;151;2025-06-02;-831.63;Quell Wasser;Kaffee;1
-FU;152;2025-05-19;-829.01;Supermarkt;Supermarkt;1
-FU;153;2026-02-02;-825.79;Garage;Garage;0
-FU;154;2025-05-30;-822.09;Rosa Stein;Rosa Stein;0
-FU;155;2023-12-04;-819.23;Handel GmbH;Handel GmbH;0
-FU;156;2025-01-02;-816.32;Quell Wasser;Kaffee;0
-FU;157;2025-08-11;-814.86;Clara West;Fitness;0
-FU;158;2024-12-27;-810.93;Clara West;Fitness;0
-FU;159;2025-01-10;-807.78;Verona Süd;Überweisung;0
-FU;160;2026-05-29;-805.41;Rosa Stein;Rosa Stein;0
-FU;161;2026-06-26;-805.33;Rosa Stein;Rosa Stein;0
-FU;162;2024-06-04;-789.31;Tankstelle;Tankstelle;0
-FU;163;2024-05-29;-786.54;Gehalt;Gehalt;0
-FU;164;2025-06-10;-782.63;Anna Green;Supermarkt;0
-FU;165;2026-08-05;-781.64;Quell Wasser;Versicherung;1
-FU;166;2025-09-30;-781.4;Rosa Stein;Rosa Stein;0
-FU;167;2026-06-08;-771.33;Online-Shopping;Online-Shopping;0
-FU;168;2024-09-18;-768.16;Clara West;Fitness;0
-FU;169;2024-05-27;-766.85;Zeitgeist;Drogerie;0
-FU;170;2025-11-28;-765.25;Handel GmbH;Miete;1
-FU;171;2025-10-14;-759.63;Handel GmbH;Restaurant;1
-FU;172;2024-07-01;-758.93;Kaffee;Kaffee;0
-FU;173;2023-04-18;-750.3;Zeitgeist;Drogerie;0
-FU;174;2023-02-07;-740.22;Rosa Stein;Kaffee;1
-FU;175;2026-04-20;-739.33;Orange Tree;Test "Zitat" GmbH;0
-FU;176;2024-05-24;-726.62;Karlberg OG;Karlberg OG;0
-FU;177;2024-02-16;-722.08;Test "Zitat" GmbH;Test "Zitat" GmbH;0
-FU;178;2024-07-22;-713.08;Software;Software;1
-FU;179;2025-02-03;-703.32;Verona Süd;Überweisung;0
-FU;180;2026-06-16;-697.87;Handel GmbH;Garage;1
-FU;181;2023-04-07;-696.53;Quell Wasser;Kaffee;1
-FU;182;2025-09-19;-690.94;Drogerie;Drogerie;0
-FU;183;2024-09-05;-690.39;Drogerie;Drogerie;0
-FU;184;2025-08-29;-683.71;Rosa Stein;Rosa Stein;0
-FU;185;2023-12-18;-677.46;Gehalt;Gehalt;0
-FU;186;2026-09-07;-674.64;Test "Zitat" GmbH;Test "Zitat" GmbH;0
-FU;187;2025-04-08;-669.24;Clara West;Fitness;0
-FU;188;2023-08-01;-665.53;Quell Wasser;Kaffee;1
-FU;189;2023-03-08;-655.99;Rosa Stein;Kaffee;1
-FU;190;2026-08-31;-653.72;Rosa Stein;Rosa Stein;0
-FU;191;2024-12-06;-652.47;Clara West;Fitness;0
-FU;192;2026-10-29;-649.72;Handel GmbH;Online-Shopping;1
-FU;193;2024-08-05;-649.62;Kaffee;Kaffee;0
-FU;194;2024-11-05;-632.7;Clara West;Fitness;0
-FU;195;2025-07-31;-630.17;Rosa Stein;Rosa Stein;0
-FU;196;2023-09-11;-629.07;Quell Wasser;Kaffee;1
-FU;197;2023-12-01;-629;Quell Wasser;Kaffee;1
-FU;198;2023-09-05;-622.84;Quell Wasser;Kaffee;1
-FU;199;2025-09-03;-608.48;Rosa Stein;Tankstelle;0
-FU;200;2023-12-27;-607.69;Apotheke;Apotheke;0
-FU;201;2023-08-14;-587.07;Garage;Garage;0
-FU;202;2024-05-07;-585;Versicherung;Versicherung;0
-FU;203;2024-01-15;-544.31;Rosa Stein;Fitness;0
-FU;204;2023-05-08;-539.53;Quell Wasser;Kaffee;1
-FU;205;2024-04-26;-535.54;Versicherung;Versicherung;0
-FU;206;2026-09-30;-535.41;Handel GmbH;Bäckerei;1
-FU;207;2024-11-28;-527.47;Clara West;Fitness;0
-FU;208;2026-06-30;-524.1;Handel GmbH;Bäckerei;1
-FU;209;2023-06-23;-517.3;Verona Süd;Garage;0
-FU;210;2024-03-27;-516.77;Nova Smith;Umlaute äöüß Prüfung;0
-FU;211;2025-04-30;-499.24;Rosa Stein;Rosa Stein;0
-FU;212;2023-06-06;-489.76;Quell Wasser;Kaffee;1
-FU;213;2026-07-30;-469.64;Handel GmbH;Bäckerei;1
-FU;214;2023-04-24;-468.76;Quell Wasser;Kaffee;1
-FU;215;2026-02-02;-459.02;Rosa Stein;Rosa Stein;0
-FU;216;2026-02-02;-448.33;Quell Wasser;Kaffee;0
-FU;217;2026-11-04;-443.18;Quell Wasser;Gehalt;1
-FU;218;2026-07-06;-434.18;David North;David North;0
-FU;219;2026-06-01;-424.64;Eva South;Gehalt;0
-FU;220;2023-07-14;-421.07;Quell Wasser;Kaffee;1
-FU;221;2023-10-09;-420.61;Quell Wasser;Kaffee;1
-FU;222;2026-03-31;-418.25;Rosa Stein;Rosa Stein;0
-FU;223;2025-11-03;-414.4;Supermarkt;Supermarkt;1
-FU;224;2025-01-02;-404.47;Rosa Stein;Tankstelle;0
-FU;225;2026-10-05;-402.72;Quell Wasser;Supermarkt;1
-FU;226;2026-02-26;-389.56;Handel GmbH;Garage;1
-FU;227;2024-05-06;-387.62;Apotheke;Apotheke;0
-FU;228;2025-01-27;-386.01;Verona Süd;Überweisung;0
-FU;229;2026-11-30;-379.72;Handel GmbH;ÖPNV-Ticket;1
-FU;230;2023-07-25;-378.07;ÖPNV-Ticket;ÖPNV-Ticket;0
-FU;231;2024-01-08;-364.69;Quell Wasser;Kaffee;1
-FU;232;2026-05-29;-364.56;Handel GmbH;Bäckerei;1
-FU;233;2024-06-24;-349.62;Möbelhaus;Möbelhaus;1
-FU;234;2023-09-01;-338.61;Verona Süd;Verona Süd;0
-FU;235;2025-07-01;-334.94;Garage;Garage;0
-FU;236;2024-04-16;-333.77;Software;Software;1
-FU;237;2025-12-02;-330.4;Gehalt;Gehalt;0
-FU;238;2025-08-19;-322.94;Willow Ltd;Alte Used;1
-FU;239;2025-08-12;-316.71;Rosa Stein;ÖPNV-Ticket;0
-FU;240;2023-06-12;-313.22;Verona Süd;Verona Süd;0
-FU;241;2025-10-30;-312.63;Rosa Stein;Rosa Stein;0
-FU;242;2023-10-03;-301.92;Umlaute äöüß Prüfung;Umlaute äöüß Prüfung;0
-FU;243;2024-10-23;-296.01;Clara West;Fitness;0
-FU;244;2023-03-27;-295.68;Quell Wasser;Kaffee;1
-FU;245;2025-09-16;-288.4;Quell Wasser;Kaffee;1
-FU;246;2026-06-03;-287.87;Quell Wasser;Software;1
-FU;247;2024-03-04;-275.23;Zeitgeist;Drogerie;0
-FU;248;2026-07-06;-273.33;Quell Wasser;Kaffee;1
-FU;249;2023-09-04;-271.3;Tankstelle;Tankstelle;0
-FU;250;2023-06-26;-269.53;Quell Wasser;Kaffee;1
-FU;251;2025-02-28;-266.47;Rosa Stein;Rosa Stein;0
-FU;252;2023-01-16;-262.6;Rosa Stein;Kaffee;1
-FU;253;2023-11-07;-261.69;Quell Wasser;Kaffee;1
-FU;254;2024-03-25;-260.23;ÖPNV-Ticket;ÖPNV-Ticket;0
-FU;255;2025-03-10;-224.24;Verona Süd;Überweisung;0
-FU;256;2024-10-18;-202.24;Zeitgeist;Drogerie;0
-FU;257;2023-03-31;-196.99;Quell Wasser;Kaffee;1
-FU;258;2024-01-30;-184.69;Kaffee;Kaffee;0
-FU;259;2025-12-15;-180.17;Apotheke;Apotheke;0
-FU;260;2026-02-27;-177.1;Rosa Stein;Rosa Stein;0
-FU;261;2024-09-09;-171.08;Clara West;Fitness;0
-FU;262;2025-06-30;-163.78;Rosa Stein;Rosa Stein;0
-FU;263;2023-08-16;-161.3;Verona Süd;Verona Süd;0
-FU;264;2023-01-23;-158.6;Rosa Stein;Kaffee;1
-FU;265;2026-01-30;-157.94;ÖPNV-Ticket;ÖPNV-Ticket;0
-FU;266;2023-08-04;-155.92;Miete;Miete;0
-FU;267;2025-02-25;-150.09;Verona Süd;Überweisung;0
-FU;268;2025-06-04;-146.55;Tomas Klair;ÖPNV-Ticket;0
-FU;269;2025-12-29;-145.79;Handel GmbH;Miete;1
-FU;270;2025-07-10;-142.55;ÖPNV-Ticket;ÖPNV-Ticket;0
-FU;271;2023-03-29;-140.14;Quell Wasser;Kaffee;1
-FU;272;2024-01-22;-136.69;Zeitgeist;Drogerie;0
-FU;273;2023-11-27;-126;Handel GmbH;Versicherung;0
-FU;274;2025-03-31;-122.86;Rosa Stein;Rosa Stein;0
-FU;275;2024-07-09;-120.54;Tankstelle;Tankstelle;0
-FU;276;2023-06-23;-113.99;Anna Green;Versicherung;0
-FU;277;2025-09-30;-113.25;Handel GmbH;Bäckerei;1
-FU;278;2024-03-21;-101.62;Versicherung;Versicherung;0
-FU;279;2025-08-07;-99.63;Smart Pay;Miete;0
-FU;280;2025-08-20;-99.63;Quell Wasser;Garage;1
-FU;281;2024-10-16;-99.39;Quell Wasser;Software;1
-FU;282;2023-07-03;-99.38;David North;Miete;0
-FU;283;2025-07-21;-98.63;Supermarkt;Supermarkt;1
-FU;284;2023-07-19;-98.53;David North;Apotheke;0
-FU;285;2025-01-07;-98.24;Handel GmbH;Handel GmbH;0
-FU;286;2023-01-11;-98.22;Handel GmbH;Test "Zitat" GmbH;1
-FU;287;2023-04-25;-97.45;Handel GmbH;Gehalt;1
-FU;288;2024-07-09;-97.39;Ultra Violett;Möbelhaus;1
-FU;289;2024-09-26;-97.16;Smart Pay;Test "Zitat" GmbH;0
-FU;290;2023-02-14;-95.37;Handel GmbH;Miete;1
-FU;291;2023-03-13;-95.22;Willow Ltd;Kaffee;1
-FU;292;2024-12-11;-95.16;Quell Wasser;Mobilfunk;1
-FU;293;2023-07-13;-94.38;Familie Berg;Miete;0
-FU;294;2024-11-18;-94.01;Zeitgeist;Drogerie;0
-FU;295;2024-06-21;-93.77;Familie Berg;Mobilfunk;0
-FU;296;2025-11-14;-93.48;David North;David North;1
-FU;297;2023-08-14;-91.84;Quell Wasser;Freizeit;0
-FU;298;2023-01-03;-91.6;Idea Nord;Supermarkt;1
-FU;299;2024-09-23;-91.24;Anna Green;Apotheke;0
-FU;300;2026-10-14;-90.95;Quell Wasser;Software;1
-FU;301;2024-03-18;-90.54;Familie Berg;ÖPNV-Ticket;0
-FU;302;2026-08-31;-90.49;Rosa Stein;Apotheke;0
-FU;303;2026-03-13;-90.25;Peter Silbe;Test "Zitat" GmbH;0
-FU;304;2025-04-28;-89.86;David North;David North;1
-FU;305;2026-11-02;-88.95;Rosa Stein;Supermarkt;0
-FU;306;2024-08-05;-88.93;Zeitgeist;Drogerie;0
-FU;307;2025-06-30;-88.63;Handel GmbH;Drogerie;1
+FG;Quell Wasser;53;37981.82;2023-01-16;2026-12-03;1;AT289999800040481360|AT299999800066170919|AT319999700052467989|AT489999800098875970|AT699999700006020795|AT719999800047716592|AT759999800003597428
+FU;108;2023-01-16;-86.91;Quell Wasser;Kaffee;0;Quell Wasser
+FU;109;2023-03-27;-295.68;Quell Wasser;Kaffee;1;Quell Wasser
+FU;110;2023-03-29;-140.14;Quell Wasser;Kaffee;1;Quell Wasser
+FU;111;2023-03-31;-196.99;Quell Wasser;Kaffee;1;Quell Wasser
+FU;112;2023-04-07;-696.53;Quell Wasser;Kaffee;1;Quell Wasser
+FU;113;2023-04-24;-468.76;Quell Wasser;Kaffee;1;Quell Wasser
+FU;114;2023-05-08;-539.53;Quell Wasser;Kaffee;1;Quell Wasser
+FU;115;2023-06-06;-489.76;Quell Wasser;Kaffee;1;Quell Wasser
+FU;116;2023-06-26;-269.53;Quell Wasser;Kaffee;1;Quell Wasser
+FU;117;2023-07-14;-421.07;Quell Wasser;Kaffee;1;Quell Wasser
+FU;118;2023-08-01;-665.53;Quell Wasser;Kaffee;1;Quell Wasser
+FU;119;2023-08-14;-91.84;Quell Wasser;Freizeit;0;Quell Wasser
+FU;120;2023-09-05;-622.84;Quell Wasser;Kaffee;1;Quell Wasser
+FU;121;2023-09-11;-629.07;Quell Wasser;Kaffee;1;Quell Wasser
+FU;122;2023-09-18;-41.15;Quell Wasser;Garage;0;Quell Wasser
+FU;123;2023-09-25;-960.07;Quell Wasser;Kaffee;1;Quell Wasser
+FU;124;2023-10-09;-420.61;Quell Wasser;Kaffee;1;Quell Wasser
+FU;125;2023-10-27;-41.84;Quell Wasser;Kaffee;1;Quell Wasser
+FU;126;2023-10-31;-24.92;Quell Wasser;Kaffee;1;Quell Wasser
+FU;127;2023-11-07;-261.69;Quell Wasser;Kaffee;1;Quell Wasser
+FU;128;2023-11-16;-22.15;Quell Wasser;Kaffee;1;Quell Wasser
+FU;129;2023-11-20;-50.23;Quell Wasser;Kaffee;1;Quell Wasser
+FU;130;2023-11-28;-59.38;Quell Wasser;Kaffee;1;Quell Wasser
+FU;131;2023-12-01;-629;Quell Wasser;Kaffee;1;Quell Wasser
+FU;132;2024-01-08;-364.69;Quell Wasser;Kaffee;1;Quell Wasser
+FU;133;2024-01-08;-88.23;Quell Wasser;Kaffee;0;Quell Wasser
+FU;134;2024-01-22;-2.31;Quell Wasser;Kaffee;1;Quell Wasser
+FU;135;2024-03-06;-48.77;Quell Wasser;Kaffee;0;Quell Wasser
+FU;136;2024-08-14;-79.7;Quell Wasser;Mobilfunk;1;Quell Wasser
+FU;137;2024-10-16;-99.39;Quell Wasser;Software;1;Quell Wasser
+FU;138;2024-12-02;-21.01;Quell Wasser;Kaffee;0;Quell Wasser
+FU;139;2024-12-11;-95.16;Quell Wasser;Mobilfunk;1;Quell Wasser
+FU;140;2025-01-02;-816.32;Quell Wasser;Kaffee;0;Quell Wasser
+FU;141;2025-04-16;-69.78;Quell Wasser;Überweisung;1;Quell Wasser
+FU;142;2025-06-02;-831.63;Quell Wasser;Kaffee;1;Quell Wasser
+FU;143;2025-07-03;-2701.17;Quell Wasser;Kaffee;1;Quell Wasser
+FU;144;2025-08-20;-99.63;Quell Wasser;Garage;1;Quell Wasser
+FU;145;2025-09-08;-39.48;Quell Wasser;Test "Zitat" GmbH;0;Quell Wasser
+FU;146;2025-09-16;-288.4;Quell Wasser;Kaffee;1;Quell Wasser
+FU;147;2025-10-15;-27.48;Quell Wasser;Garage;1;Quell Wasser
+FU;148;2025-12-09;-6327.79;Quell Wasser;Kaffee;1;Quell Wasser
+FU;149;2025-12-17;-73.71;Quell Wasser;Überweisung;1;Quell Wasser
+FU;150;2026-01-20;-8919.48;Quell Wasser;Kaffee;1;Quell Wasser
+FU;151;2026-02-02;-448.33;Quell Wasser;Kaffee;0;Quell Wasser
+FU;152;2026-04-15;-47.25;Quell Wasser;Überweisung;1;Quell Wasser
+FU;153;2026-04-27;-942.56;Quell Wasser;Kaffee;1;Quell Wasser
+FU;154;2026-06-03;-287.87;Quell Wasser;Software;1;Quell Wasser
+FU;155;2026-07-06;-273.33;Quell Wasser;Kaffee;1;Quell Wasser
+FU;156;2026-08-10;-5324.33;Quell Wasser;Kaffee;1;Quell Wasser
+FU;157;2026-08-12;-17.87;Quell Wasser;Alte Used;1;Quell Wasser
+FU;158;2026-10-14;-90.95;Quell Wasser;Software;1;Quell Wasser
+FU;159;2026-11-04;-443.18;Quell Wasser;Gehalt;1;Quell Wasser
+FU;160;2026-12-03;-986.8;Quell Wasser;Mobilfunk;1;Quell Wasser
+FG;Verona Süd;17;16875.76;2023-06-12;2026-07-06;0;AT369999900033277021|AT529999900004303803|AT899999900080080701
+FU;161;2023-06-12;-313.22;Verona Süd;Verona Süd;0;Verona Süd
+FU;162;2023-06-22;-45.76;Verona Süd;Alte Used;0;Verona Süd
+FU;163;2023-06-23;-517.3;Verona Süd;Garage;0;Verona Süd
+FU;164;2023-08-01;-68.38;Verona Süd;Umlaute äöüß Prüfung;0;Verona Süd
+FU;165;2023-08-16;-161.3;Verona Süd;Verona Süd;0;Verona Süd
+FU;166;2023-09-01;-338.61;Verona Süd;Verona Süd;0;Verona Süd
+FU;167;2023-10-02;-8142.38;Verona Süd;Verona Süd;0;Verona Süd
+FU;168;2023-12-27;-48;Verona Süd;Gehalt;0;Verona Süd
+FU;169;2024-03-20;-939.08;Verona Süd;Verona Süd;0;Verona Süd
+FU;170;2025-01-10;-807.78;Verona Süd;Überweisung;0;Verona Süd
+FU;171;2025-01-27;-386.01;Verona Süd;Überweisung;0;Verona Süd
+FU;172;2025-02-03;-703.32;Verona Süd;Überweisung;0;Verona Süd
+FU;173;2025-02-25;-150.09;Verona Süd;Überweisung;0;Verona Süd
+FU;174;2025-03-10;-224.24;Verona Süd;Überweisung;0;Verona Süd
+FU;175;2025-08-11;-1644.17;Verona Süd;Überweisung;0;Verona Süd
+FU;176;2025-08-26;-2353.17;Verona Süd;Überweisung;0;Verona Süd
+FU;177;2026-07-06;-32.95;Verona Süd;Gehalt;0;Verona Süd
+FG;Rosa Stein;53;14803.22;2023-01-16;2026-10-12;1;AT199999900039895928|AT649999900004906927|AT879999900082978903
+FU;178;2023-01-16;-262.6;Rosa Stein;Kaffee;1;Rosa Stein
+FU;179;2023-01-16;-7.45;Rosa Stein;Mobilfunk;0;Rosa Stein
+FU;180;2023-01-23;-158.6;Rosa Stein;Kaffee;1;Rosa Stein
+FU;181;2023-02-06;-6.99;Rosa Stein;Kaffee;0;Rosa Stein
+FU;182;2023-02-07;-740.22;Rosa Stein;Kaffee;1;Rosa Stein
+FU;183;2023-02-20;-4.91;Rosa Stein;Test "Zitat" GmbH;0;Rosa Stein
+FU;184;2023-03-08;-655.99;Rosa Stein;Kaffee;1;Rosa Stein
+FU;185;2023-05-08;-4.99;Rosa Stein;Freizeit;0;Rosa Stein
+FU;186;2023-06-30;-6.3;Rosa Stein;Alte Used;0;Rosa Stein
+FU;187;2023-07-18;-38.76;Rosa Stein;Mobilfunk;0;Rosa Stein
+FU;188;2023-11-13;-5.23;Rosa Stein;Mobilfunk;0;Rosa Stein
+FU;189;2023-11-14;-1.92;Rosa Stein;Freizeit;0;Rosa Stein
+FU;190;2023-11-15;-0.61;Rosa Stein;Mobilfunk;0;Rosa Stein
+FU;191;2023-11-16;-3.46;Rosa Stein;Alte Used;0;Rosa Stein
+FU;192;2023-11-22;-0.46;Rosa Stein;ÖPNV-Ticket;0;Rosa Stein
+FU;193;2024-03-04;-8.85;Rosa Stein;Test "Zitat" GmbH;0;Rosa Stein
+FU;194;2024-10-14;-71.7;Rosa Stein;Gehalt;0;Rosa Stein
+FU;195;2025-01-14;-2.7;Rosa Stein;Garage;0;Rosa Stein
+FU;196;2025-01-31;-966.24;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;197;2025-02-28;-266.47;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;198;2025-03-31;-122.86;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;199;2025-04-25;-3.01;Rosa Stein;Umlaute äöüß Prüfung;0;Rosa Stein
+FU;200;2025-04-30;-499.24;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;201;2025-05-30;-822.09;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;202;2025-06-27;-4.4;Rosa Stein;ÖPNV-Ticket;0;Rosa Stein
+FU;203;2025-06-30;-163.78;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;204;2025-07-22;-3.17;Rosa Stein;Garage;0;Rosa Stein
+FU;205;2025-07-24;-81.55;Rosa Stein;Software;0;Rosa Stein
+FU;206;2025-07-28;-5.94;Rosa Stein;Umlaute äöüß Prüfung;0;Rosa Stein
+FU;207;2025-07-31;-630.17;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;208;2025-08-12;-316.71;Rosa Stein;ÖPNV-Ticket;0;Rosa Stein
+FU;209;2025-08-29;-683.71;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;210;2025-09-30;-781.4;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;211;2025-10-06;-20.4;Rosa Stein;Garage;0;Rosa Stein
+FU;212;2025-10-20;-38.71;Rosa Stein;Garage;0;Rosa Stein
+FU;213;2025-10-30;-312.63;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;214;2025-11-28;-4.94;Rosa Stein;Kaffee;0;Rosa Stein
+FU;215;2025-12-01;-885.48;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;216;2025-12-29;-4.17;Rosa Stein;Umlaute äöüß Prüfung;0;Rosa Stein
+FU;217;2025-12-31;-972.56;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;218;2026-02-02;-459.02;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;219;2026-02-27;-177.1;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;220;2026-03-16;-2.1;Rosa Stein;Software;0;Rosa Stein
+FU;221;2026-03-31;-418.25;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;222;2026-04-30;-861.64;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;223;2026-05-29;-805.41;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;224;2026-06-26;-805.33;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;225;2026-06-29;-8.87;Rosa Stein;Alte Used;0;Rosa Stein
+FU;226;2026-07-10;-0.56;Rosa Stein;Kaffee;0;Rosa Stein
+FU;227;2026-07-31;-970.18;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;228;2026-08-31;-653.72;Rosa Stein;Rosa Stein;0;Rosa Stein
+FU;229;2026-09-21;-2.41;Rosa Stein;Garage;0;Rosa Stein
+FU;230;2026-10-12;-67.26;Rosa Stein;ÖPNV-Ticket;0;Rosa Stein
+FG;Handel GmbH;27;7914.42;2023-01-11;2026-11-30;1;AT069999800073846943|AT349999800024072635|AT919999700034818147
+FU;231;2023-01-11;-98.22;Handel GmbH;Test "Zitat" GmbH;1;Handel GmbH
+FU;232;2023-01-17;-30.22;Handel GmbH;Freizeit;1;Handel GmbH
+FU;233;2023-02-07;-37.91;Handel GmbH;Freizeit;1;Handel GmbH
+FU;234;2023-03-21;-85.14;Handel GmbH;Alte Used;1;Handel GmbH
+FU;235;2023-03-28;-80.53;Handel GmbH;Mobilfunk;1;Handel GmbH
+FU;236;2023-04-04;-81.3;Handel GmbH;Test "Zitat" GmbH;1;Handel GmbH
+FU;237;2023-04-18;-83.45;Handel GmbH;Test "Zitat" GmbH;1;Handel GmbH
+FU;238;2023-04-25;-97.45;Handel GmbH;Gehalt;1;Handel GmbH
+FU;239;2023-05-04;-54.45;Handel GmbH;Software;1;Handel GmbH
+FU;240;2023-05-09;-38.76;Handel GmbH;Möbelhaus;1;Handel GmbH
+FU;241;2023-05-31;-17.53;Handel GmbH;Alte Used;1;Handel GmbH
+FU;242;2023-06-13;-79.07;Handel GmbH;Test "Zitat" GmbH;1;Handel GmbH
+FU;243;2023-12-04;-819.23;Handel GmbH;Handel GmbH;0;Handel GmbH
+FU;244;2023-12-18;-947.15;Handel GmbH;Handel GmbH;0;Handel GmbH
+FU;245;2025-01-07;-98.24;Handel GmbH;Handel GmbH;0;Handel GmbH
+FU;246;2025-06-26;-60.86;Handel GmbH;Handel GmbH;0;Handel GmbH
+FU;247;2025-06-30;-88.63;Handel GmbH;Drogerie;1;Handel GmbH
+FU;248;2025-07-31;-51.86;Handel GmbH;Kaffee;1;Handel GmbH
+FU;249;2025-08-29;-889.4;Handel GmbH;Software;1;Handel GmbH
+FU;250;2025-10-30;-841.48;Handel GmbH;Alte Used;1;Handel GmbH
+FU;251;2026-01-29;-857.71;Handel GmbH;Freizeit;1;Handel GmbH
+FU;252;2026-02-26;-389.56;Handel GmbH;Garage;1;Handel GmbH
+FU;253;2026-03-12;-57.56;Handel GmbH;Drogerie;1;Handel GmbH
+FU;254;2026-03-31;-936.56;Handel GmbH;Mobilfunk;1;Handel GmbH
+FU;255;2026-04-14;-14.56;Handel GmbH;Überweisung;1;Handel GmbH
+FU;256;2026-06-16;-697.87;Handel GmbH;Garage;1;Handel GmbH
+FU;257;2026-11-30;-379.72;Handel GmbH;ÖPNV-Ticket;1;Handel GmbH
+FG;Zeitgeist;21;5535.92;2023-01-16;2026-12-14;0;AT109999900008615336|AT409999900063479839
+FU;258;2023-01-16;-23.14;Zeitgeist;Drogerie;0;Zeitgeist
+FU;259;2023-04-18;-750.3;Zeitgeist;Drogerie;0;Zeitgeist
+FU;260;2023-05-03;-942.76;Zeitgeist;Drogerie;0;Zeitgeist
+FU;261;2023-11-03;-4.15;Zeitgeist;Freizeit;0;Zeitgeist
+FU;262;2023-12-18;-61;Zeitgeist;Drogerie;0;Zeitgeist
+FU;263;2024-01-22;-136.69;Zeitgeist;Drogerie;0;Zeitgeist
+FU;264;2024-03-04;-275.23;Zeitgeist;Drogerie;0;Zeitgeist
+FU;265;2024-05-27;-766.85;Zeitgeist;Drogerie;0;Zeitgeist
+FU;266;2024-08-05;-88.93;Zeitgeist;Drogerie;0;Zeitgeist
+FU;267;2024-09-11;-916.62;Zeitgeist;Drogerie;0;Zeitgeist
+FU;268;2024-10-18;-202.24;Zeitgeist;Drogerie;0;Zeitgeist
+FU;269;2024-10-28;-878.24;Zeitgeist;Drogerie;0;Zeitgeist
+FU;270;2024-11-11;-18.47;Zeitgeist;Drogerie;0;Zeitgeist
+FU;271;2024-11-18;-94.01;Zeitgeist;Drogerie;0;Zeitgeist
+FU;272;2024-11-25;-71.78;Zeitgeist;Drogerie;0;Zeitgeist
+FU;273;2025-02-24;-7.86;Zeitgeist;Drogerie;0;Zeitgeist
+FU;274;2025-09-15;-4.86;Zeitgeist;Drogerie;0;Zeitgeist
+FU;275;2026-02-26;-66.71;Zeitgeist;Drogerie;0;Zeitgeist
+FU;276;2026-07-20;-67.95;Zeitgeist;ÖPNV-Ticket;0;Zeitgeist
+FU;277;2026-07-27;-82.87;Zeitgeist;Mobilfunk;0;Zeitgeist
+FU;278;2026-12-14;-75.26;Zeitgeist;Drogerie;0;Zeitgeist
+FG;Gehalt;5;3641.93;2023-05-15;2025-12-02;0;-
+FU;279;2023-05-15;-969.53;Gehalt;Gehalt;0;Gehalt
+FU;280;2023-11-20;-878;Gehalt;Gehalt;0;Gehalt
+FU;281;2023-12-18;-677.46;Gehalt;Gehalt;0;Gehalt
+FU;282;2024-05-29;-786.54;Gehalt;Gehalt;0;Gehalt
+FU;283;2025-12-02;-330.4;Gehalt;Gehalt;0;Gehalt
+FG;Kaffee;6;2631.21;2024-01-30;2026-07-06;0;-
+FU;284;2024-01-30;-184.69;Kaffee;Kaffee;0;Kaffee
+FU;285;2024-07-01;-758.93;Kaffee;Kaffee;0;Kaffee
+FU;286;2024-07-29;-914.31;Kaffee;Kaffee;0;Kaffee
+FU;287;2024-08-05;-649.62;Kaffee;Kaffee;0;Kaffee
+FU;288;2026-06-29;-46.56;Kaffee;Kaffee;0;Kaffee
+FU;289;2026-07-06;-77.1;Kaffee;Kaffee;0;Kaffee
+FG;Software;18;2094.06;2023-03-31;2026-09-30;1;-
+FU;290;2023-03-31;-6.22;Software;Software;1;Software
+FU;291;2023-06-30;-6.53;Software;Software;1;Software
+FU;292;2023-09-29;-2.15;Software;Software;1;Software
+FU;293;2023-12-29;-0.92;Software;Software;1;Software
+FU;294;2024-03-29;-7.85;Software;Software;1;Software
+FU;295;2024-04-16;-333.77;Software;Software;1;Software
+FU;296;2024-06-04;-964.62;Software;Software;1;Software
+FU;297;2024-06-28;-6.39;Software;Software;1;Software
+FU;298;2024-07-22;-713.08;Software;Software;1;Software
+FU;299;2024-09-30;-4.24;Software;Software;1;Software
+FU;300;2024-12-31;-8.93;Software;Software;1;Software
+FU;301;2025-03-31;-5.09;Software;Software;1;Software
+FU;302;2025-06-30;-8.55;Software;Software;1;Software
+FU;303;2025-09-30;-2.48;Software;Software;1;Software
+FU;304;2025-12-31;-1.79;Software;Software;1;Software
+FU;305;2026-03-31;-5.48;Software;Software;1;Software
+FU;306;2026-06-30;-7.33;Software;Software;1;Software
+FU;307;2026-09-30;-8.64;Software;Software;1;Software
+FG;Garage;3;1747.8;2023-08-14;2026-02-02;0;-
+FU;308;2023-08-14;-587.07;Garage;Garage;0;Garage
+FU;309;2025-07-01;-334.94;Garage;Garage;0;Garage
+FU;310;2026-02-02;-825.79;Garage;Garage;0;Garage
+FG;David North;10;1724.37;2023-01-04;2026-07-06;1;AT209999900056710569|AT349999700030123112
+FU;311;2023-01-04;-9.37;David North;Möbelhaus;0;David North
+FU;312;2023-06-06;-60.07;David North;Kaffee;0;David North
+FU;313;2023-06-07;-51.61;David North;Gehalt;0;David North
+FU;314;2023-07-31;-28.3;David North;Gehalt;0;David North
+FU;315;2024-12-03;-865.24;David North;David North;1;David North
+FU;316;2024-12-05;-79.78;David North;David North;1;David North
+FU;317;2025-04-28;-89.86;David North;David North;1;David North
+FU;318;2025-11-14;-93.48;David North;David North;1;David North
+FU;319;2025-12-29;-12.48;David North;David North;1;David North
+FU;320;2026-07-06;-434.18;David North;David North;0;David North
+FG;Test "Zitat" GmbH;2;1396.72;2024-02-16;2026-09-07;0;-
+FU;321;2024-02-16;-722.08;Test "Zitat" GmbH;Test "Zitat" GmbH;0;Test "Zitat" GmbH
+FU;322;2026-09-07;-674.64;Test "Zitat" GmbH;Test "Zitat" GmbH;0;Test "Zitat" GmbH
+FG;Drogerie;2;1381.33;2024-09-05;2025-09-19;0;-
+FU;323;2024-09-05;-690.39;Drogerie;Drogerie;0;Drogerie
+FU;324;2025-09-19;-690.94;Drogerie;Drogerie;0;Drogerie
+FG;Tomas Klair;4;1148.32;2023-05-09;2025-06-10;1;AT159999900065635629
+FU;325;2023-05-09;-9.3;Tomas Klair;Möbelhaus;1;Tomas Klair
+FU;326;2023-07-18;-31.3;Tomas Klair;Kaffee;1;Tomas Klair
+FU;327;2025-06-04;-146.55;Tomas Klair;ÖPNV-Ticket;0;Tomas Klair
+FU;328;2025-06-10;-961.17;Tomas Klair;ÖPNV-Ticket;0;Tomas Klair
+FG;Smart Pay;3;1035.74;2024-09-26;2026-06-05;0;-
+FU;329;2024-09-26;-97.16;Smart Pay;Test "Zitat" GmbH;0;Smart Pay
+FU;330;2025-10-30;-70.17;Smart Pay;Mobilfunk;0;Smart Pay
+FU;331;2026-06-05;-868.41;Smart Pay;ÖPNV-Ticket;0;Smart Pay
+FG;Familie Berg;17;1031.77;2023-02-13;2026-11-23;0;AT719999800079613296
+FU;332;2023-02-13;-46.99;Familie Berg;Umlaute äöüß Prüfung;0;Familie Berg
+FU;333;2023-04-11;-82.22;Familie Berg;Garage;0;Familie Berg
+FU;334;2023-06-12;-73.53;Familie Berg;Umlaute äöüß Prüfung;0;Familie Berg
+FU;335;2023-06-19;-87.3;Familie Berg;Alte Used;0;Familie Berg
+FU;336;2024-01-16;-27.54;Familie Berg;Umlaute äöüß Prüfung;0;Familie Berg
+FU;337;2024-03-18;-90.54;Familie Berg;ÖPNV-Ticket;0;Familie Berg
+FU;338;2024-04-25;-11.85;Familie Berg;Gehalt;0;Familie Berg
+FU;339;2024-06-21;-93.77;Familie Berg;Mobilfunk;0;Familie Berg
+FU;340;2024-07-12;-79.16;Familie Berg;Kaffee;0;Familie Berg
+FU;341;2024-10-22;-34.16;Familie Berg;Möbelhaus;0;Familie Berg
+FU;342;2024-10-28;-17.93;Familie Berg;Möbelhaus;0;Familie Berg
+FU;343;2026-09-22;-56.64;Familie Berg;Möbelhaus;0;Familie Berg
+FU;344;2026-09-28;-60.49;Familie Berg;Gehalt;0;Familie Berg
+FU;345;2026-11-09;-65.26;Familie Berg;Garage;0;Familie Berg
+FU;346;2026-11-20;-54.49;Familie Berg;Alte Used;0;Familie Berg
+FU;347;2026-11-20;-82.18;Familie Berg;Alte Used;0;Familie Berg
+FU;348;2026-11-23;-67.72;Familie Berg;Freizeit;0;Familie Berg
+FG;ÖPNV-Ticket;4;938.79;2023-07-25;2026-01-30;0;-
+FU;349;2023-07-25;-378.07;ÖPNV-Ticket;ÖPNV-Ticket;0;ÖPNV-Ticket
+FU;350;2024-03-25;-260.23;ÖPNV-Ticket;ÖPNV-Ticket;0;ÖPNV-Ticket
+FU;351;2025-07-10;-142.55;ÖPNV-Ticket;ÖPNV-Ticket;0;ÖPNV-Ticket
+FU;352;2026-01-30;-157.94;ÖPNV-Ticket;ÖPNV-Ticket;0;ÖPNV-Ticket
+FG;Alte Used;1;930.86;2025-09-25;2025-09-25;0;-
+FU;353;2025-09-25;-930.86;Alte Used;Alte Used;0;Alte Used
+FG;Orange Tree;2;783.47;2023-03-08;2026-04-20;0;AT479999900090841376
+FU;354;2023-03-08;-44.14;Orange Tree;ÖPNV-Ticket;0;Orange Tree
+FU;355;2026-04-20;-739.33;Orange Tree;Test "Zitat" GmbH;0;Orange Tree
+FG;Karlberg OG;1;726.62;2024-05-24;2024-05-24;0;AT769999700081982145
+FU;356;2024-05-24;-726.62;Karlberg OG;Karlberg OG;0;Karlberg OG
+FG;Willow Ltd;8;668.5;2023-03-13;2026-03-09;1;AT929999700033172524
+FU;357;2023-03-13;-95.22;Willow Ltd;Kaffee;1;Willow Ltd
+FU;358;2023-04-20;-83.53;Willow Ltd;Test "Zitat" GmbH;1;Willow Ltd
+FU;359;2024-02-06;-3.31;Willow Ltd;Software;1;Willow Ltd
+FU;360;2024-02-15;-1.23;Willow Ltd;Mobilfunk;1;Willow Ltd
+FU;361;2024-05-22;-78.08;Willow Ltd;Alte Used;1;Willow Ltd
+FU;362;2025-01-13;-50.32;Willow Ltd;ÖPNV-Ticket;1;Willow Ltd
+FU;363;2025-08-19;-322.94;Willow Ltd;Alte Used;1;Willow Ltd
+FU;364;2026-03-09;-33.87;Willow Ltd;Möbelhaus;0;Willow Ltd
+FG;Nova Smith;6;630.16;2023-03-28;2026-12-14;0;-
+FU;365;2023-03-28;-7.22;Nova Smith;Überweisung;0;Nova Smith
+FU;366;2023-05-16;-7.76;Nova Smith;Überweisung;0;Nova Smith
+FU;367;2023-08-11;-43.15;Nova Smith;Mobilfunk;0;Nova Smith
+FU;368;2024-02-28;-11.54;Nova Smith;Überweisung;0;Nova Smith
+FU;369;2024-03-27;-516.77;Nova Smith;Umlaute äöüß Prüfung;0;Nova Smith
+FU;370;2026-12-14;-43.72;Nova Smith;ÖPNV-Ticket;0;Nova Smith
+FG;Eva South;2;495.55;2023-01-03;2026-06-01;0;-
+FU;371;2023-01-03;-70.91;Eva South;Möbelhaus;0;Eva South
+FU;372;2026-06-01;-424.64;Eva South;Gehalt;0;Eva South
+FG;Möbelhaus;10;406.16;2024-06-24;2026-09-30;1;-
+FU;373;2024-06-24;-349.62;Möbelhaus;Möbelhaus;1;Möbelhaus
+FU;374;2024-09-30;-9.93;Möbelhaus;Möbelhaus;1;Möbelhaus
+FU;375;2024-12-31;-0.78;Möbelhaus;Möbelhaus;1;Möbelhaus
+FU;376;2025-03-31;-9.78;Möbelhaus;Möbelhaus;1;Möbelhaus
+FU;377;2025-06-30;-7.4;Möbelhaus;Möbelhaus;1;Möbelhaus
+FU;378;2025-09-30;-3.17;Möbelhaus;Möbelhaus;1;Möbelhaus
+FU;379;2025-12-31;-9.48;Möbelhaus;Möbelhaus;1;Möbelhaus
+FU;380;2026-03-31;-5.33;Möbelhaus;Möbelhaus;1;Möbelhaus
+FU;381;2026-06-30;-7.18;Möbelhaus;Möbelhaus;1;Möbelhaus
+FU;382;2026-09-30;-3.49;Möbelhaus;Möbelhaus;1;Möbelhaus
+FG;Umlaute äöüß Prüfung;1;301.92;2023-10-03;2023-10-03;0;-
+FU;383;2023-10-03;-301.92;Umlaute äöüß Prüfung;Umlaute äöüß Prüfung;0;Umlaute äöüß Prüfung
+FG;Ultra Violett;7;254.51;2023-01-03;2026-09-10;1;AT719999900084279670
+FU;384;2023-01-03;-5.45;Ultra Violett;Überweisung;1;Ultra Violett
+FU;385;2023-07-20;-15.07;Ultra Violett;Mobilfunk;1;Ultra Violett
+FU;386;2024-07-09;-97.39;Ultra Violett;Möbelhaus;1;Ultra Violett
+FU;387;2024-08-23;-1.85;Ultra Violett;Mobilfunk;1;Ultra Violett
+FU;388;2024-12-27;-87.47;Ultra Violett;Garage;1;Ultra Violett
+FU;389;2026-08-03;-44.41;Ultra Violett;Freizeit;0;Ultra Violett
+FU;390;2026-09-10;-2.87;Ultra Violett;Ultra Violett;0;Ultra Violett
+FG;Jonas Creek;6;218;2023-11-30;2024-07-25;1;AT259999800086553698|AT289999800039334723
+FU;391;2023-11-30;-15.77;Jonas Creek;Test "Zitat" GmbH;0;Jonas Creek
+FU;392;2024-01-05;-27.15;Jonas Creek;Möbelhaus;1;Jonas Creek
+FU;393;2024-01-12;-39.46;Jonas Creek;Test "Zitat" GmbH;0;Jonas Creek
+FU;394;2024-02-14;-57.54;Jonas Creek;Möbelhaus;1;Jonas Creek
+FU;395;2024-03-07;-3.46;Jonas Creek;Mobilfunk;0;Jonas Creek
+FU;396;2024-07-25;-74.62;Jonas Creek;Möbelhaus;1;Jonas Creek
+FG;Xenius AG;5;210.06;2023-01-04;2025-08-29;0;-
+FU;397;2023-01-04;-8.06;Xenius AG;Kaffee;0;Xenius AG
+FU;398;2023-01-04;-65.91;Xenius AG;Freizeit;0;Xenius AG
+FU;399;2023-01-05;-7.83;Xenius AG;Gehalt;0;Xenius AG
+FU;400;2025-06-26;-54.17;Xenius AG;Umlaute äöüß Prüfung;0;Xenius AG
+FU;401;2025-08-29;-74.09;Xenius AG;ÖPNV-Ticket;0;Xenius AG
+FG;Hermann Lloyd;8;183.79;2023-04-26;2026-12-07;0;AT629999900083449706|AT929999800050612052
+FU;402;2023-04-26;-54.68;Hermann Lloyd;Mobilfunk;0;Hermann Lloyd
+FU;403;2023-07-25;-9.84;Hermann Lloyd;Hermann Lloyd;0;Hermann Lloyd
+FU;404;2024-03-21;-51.31;Hermann Lloyd;Garage;0;Hermann Lloyd
+FU;405;2024-07-15;-38.85;Hermann Lloyd;Umlaute äöüß Prüfung;0;Hermann Lloyd
+FU;406;2026-09-10;-9.18;Hermann Lloyd;Hermann Lloyd;0;Hermann Lloyd
+FU;407;2026-10-27;-4.03;Hermann Lloyd;Drogerie;0;Hermann Lloyd
+FU;408;2026-11-23;-7.41;Hermann Lloyd;Garage;0;Hermann Lloyd
+FU;409;2026-12-07;-8.49;Hermann Lloyd;Umlaute äöüß Prüfung;0;Hermann Lloyd
+FG;Peter Silbe;5;170.77;2024-11-07;2026-08-03;0;AT809999900058987146|AT889999900004199559
+FU;410;2024-11-07;-7.78;Peter Silbe;Peter Silbe;0;Peter Silbe
+FU;411;2025-06-10;-11.78;Peter Silbe;Alte Used;0;Peter Silbe
+FU;412;2025-07-14;-9.09;Peter Silbe;Umlaute äöüß Prüfung;0;Peter Silbe
+FU;413;2026-03-13;-90.25;Peter Silbe;Test "Zitat" GmbH;0;Peter Silbe
+FU;414;2026-08-03;-51.87;Peter Silbe;Freizeit;0;Peter Silbe
+FG;Muster Person;5;142.69;2023-01-02;2026-11-23;0;-
+FU;415;2023-01-02;-74.14;Muster Person;Gehalt;0;Muster Person
+FU;416;2023-01-05;-27.6;Muster Person;Alte Used;0;Muster Person
+FU;417;2023-07-25;-20.38;Muster Person;Möbelhaus;0;Muster Person
+FU;418;2024-02-28;-15.08;Muster Person;Mobilfunk;0;Muster Person
+FU;419;2026-11-23;-5.49;Muster Person;Drogerie;0;Muster Person
+FG;Anna Green;3;119.4;2023-05-15;2026-06-01;0;AT349999700030123112
+FU;420;2023-05-15;-29.84;Anna Green;Überweisung;0;Anna Green
+FU;421;2024-01-29;-29.46;Anna Green;Anna Green;0;Anna Green
+FU;422;2026-06-01;-60.1;Anna Green;Umlaute äöüß Prüfung;0;Anna Green
+FG;Yuval Stern;4;105.31;2023-01-04;2026-05-06;0;AT079999900012882905
+FU;423;2023-01-04;-2.14;Yuval Stern;ÖPNV-Ticket;0;Yuval Stern
+FU;424;2023-04-17;-78.76;Yuval Stern;ÖPNV-Ticket;0;Yuval Stern
+FU;425;2024-01-22;-3.54;Yuval Stern;Software;0;Yuval Stern
+FU;426;2026-05-06;-20.87;Yuval Stern;Test "Zitat" GmbH;0;Yuval Stern
+FG;Idea Nord;1;72.84;2023-07-12;2023-07-12;1;-
+FU;427;2023-07-12;-72.84;Idea Nord;Gehalt;1;Idea Nord
+FG;Clara West;3;68.13;2023-05-09;2023-06-19;0;-
+FU;428;2023-05-09;-9.45;Clara West;Test "Zitat" GmbH;0;Clara West
+FU;429;2023-06-12;-50.84;Clara West;Software;0;Clara West
+FU;430;2023-06-19;-7.84;Clara West;Freizeit;0;Clara West
+FG;Lea Moon;1;64.25;2025-10-06;2025-10-06;0;AT769999900062196560
+FU;431;2025-10-06;-64.25;Lea Moon;Lea Moon;0;Lea Moon
+FG;Ben Hall;2;5.22;2023-10-19;2023-10-23;0;AT559999800063021152
+FU;432;2023-10-19;-3.84;Ben Hall;Ben Hall;0;Ben Hall
+FU;433;2023-10-23;-1.38;Ben Hall;Ben Hall;0;Ben Hall
 FA;CR5635819472;MD9864984797;Quell Wasser;18;13.8;90.95;2024-02-14;2026-12-16;0
 FA;CR9832200670;MD6377942452;Quell Wasser;7;986.8;443.18;2026-06-03;2026-12-03;1
 FA;CR8020395881;MD8786981415;Handel GmbH;26;379.72;649.72;2025-06-12;2026-11-30;0

@@ -170,7 +170,7 @@ static void testFlowClassification() {
     CHECK(!unmatched.empty() && field(unmatched.front(), 3) == "-1000" && field(unmatched.front(), 4) == "Me Savings");
     CHECK(rowLine(out, "FU;", "2025-01-15", "-100").empty());   // cash, not spend
     CHECK(rowLine(out, "FU;", "2025-01-31", "-4.9").empty());   // a fee
-    CHECK(field(rowLine(out, "FU;", "2025-01-15", "-9.99"), 6) == "1");   // recurring
+    CHECK(rowLine(out, "FU;", "2025-01-15", "-9.99").empty());   // a subscription by its name: nothing to explain
 
     CHECK((withPrefix(out, "FD;INVEST;") == std::vector<std::string>{
             "FD;INVEST;tr;1650;5;2025-01-05;2025-03-11"}));
@@ -913,7 +913,7 @@ static void testFlowForeignCurrency() {
     const auto out = coreQuery("FLOWS");
     CHECK(withPrefix(out, "FW;").empty());
     CHECK(field(monthLine(out, "2025-03"), 3) == "427.99");   // 9.99 + 400 to TR (no TR file here) + 20 USD * 0.9
-    CHECK(!rowLine(out, "FU;", "2025-03-20", "-18").empty());
+    CHECK(withPrefix(coreQuery("MERCHANTS;2025-03"), "MER;Shop US;SHOPPING;18;").size() == 1);
     const auto rated = SheetSerde::splitLine(coreQuery("BANK").front());
     CHECK_NEAR(std::stod(rated[2]), std::stod(unrated[2]) - 18.0, 1e-6);   // balance
     CHECK_NEAR(std::stod(rated[3]), std::stod(unrated[3]) + 18.0, 1e-6);   // spent
@@ -1260,7 +1260,52 @@ static void testFlowSuggestedAccounts() {
     DataHolder::getInstance().resetForTests();
 }
 
+//! The outflows nobody explained: per recipient, only without a category.
+static void testFlowUnexplainedRecipients() {
+    SECTION("flows: the unexplained outflows by recipient, without what has a category");
+    DataHolder::getInstance().resetForTests();
+    const std::string a = "AT000000000000000081", b = "AT000000000000000082";
+    const std::vector<std::string> kept = {kStmkHeader,
+                        bankRow("05.01.2025", "Erika Muster", a, "-100,00", "Danke", "U1"),
+                        bankRow("05.02.2025", "ERIKA MUSTER", b, "-300,00", "", "U2"),
+                        bankRow("05.03.2025", "Erika Muster", a, "-20,00", "Netflix", "U3"),   // its text names a category
+                        bankRow("06.03.2025", "Supermarkt", "", "-900,00", "", "U4"),
+                        bankRow("07.03.2025", "Kiosk Eck", "", "-7,00", "", "U5")};
+    CHECK(initWithData(kept, Mode::Custom, "tests.log", 0));
+    auto out = coreQuery("FLOWS");
+    CHECK((withPrefix(out, "FG;") == std::vector<std::string>{
+            "FG;Erika Muster;2;400;2025-01-05;2025-02-05;0;" + a + "|" + b, "FG;Kiosk Eck;1;7;2025-03-07;2025-03-07;0;-"}));
+    CHECK(withPrefix(out, "FU;").size() == 3);
+    CHECK(field(rowLine(out, "FU;", "2025-01-05", "-100"), 7) == "Erika Muster");   // the row names its recipient
+    CHECK(field(withPrefix(flowsWith({bankRow("05.01.2025", "Kiosk Eck", "", "-7,00", "", "R1"),
+                                      bankRow("05.02.2025", "Kiosk Eck", "", "-7,00", "", "R2"),
+                                      bankRow("05.03.2025", "Kiosk Eck", "", "-7,00", "", "R3")}, {}, {}), "FG;").front(), 6) == "1");
+    CHECK(initWithData(kept, Mode::Custom, "tests.log", 0));
+    // A category answers for every payment, "other" too; what was spent does not change.
+    const std::string march = monthLine(out, "2025-03");
+    CHECK(sheetSet("CM;c1;ERIKA MUSTER;OTHER"));
+    out = coreQuery("FLOWS");
+    CHECK(withPrefix(out, "FG;").size() == 1 && withPrefix(out, "FU;").size() == 1);
+    CHECK(monthLine(out, "2025-03") == march);
+    CHECK(sheetSet("CM;c2;Kiosk Eck;SHOPPING"));
+    CHECK(withPrefix(coreQuery("FLOWS"), "FG;").empty());
+    CHECK(sheetDelete("CMc2"));
+    CHECK(withPrefix(coreQuery("FLOWS"), "FG;").size() == 1);
+
+    SECTION("flows: more than 200 unexplained payments are all there");
+    std::vector<std::string> many = {kStmkHeader};
+    for (int i = 0; i < 250; ++i)
+        many.push_back(bankRow("07.03.2025", "Kiosk Eck", "", "-" + std::to_string(i + 1) + ",00", "", "M" + std::to_string(i)));
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData(many, Mode::Custom, "tests.log", 0));
+    out = coreQuery("FLOWS");
+    CHECK(withPrefix(out, "FU;").size() == 250);
+    CHECK((withPrefix(out, "FG;") == std::vector<std::string>{"FG;Kiosk Eck;250;31375;2025-03-07;2025-03-07;0;-"}));
+    DataHolder::getInstance().resetForTests();
+}
+
 void testFlows() {
+    testFlowUnexplainedRecipients();
     testFlowAccountPurpose();
     testFlowSuggestedAccounts();
     testFlowOwnAccountAtABroker();
