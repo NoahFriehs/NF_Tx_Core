@@ -214,6 +214,39 @@ void testDeemedDay() {
     CHECK(!any(once, "TW;DEEMED;2025"));   // bought after the switch: the broker withholds
 }
 
+void testDeemedAroundTheSwitch() {
+    const std::string fund = "IE00B4L5Y983";
+    const std::string text = "Dividend equivalent for ISIN " + fund;
+    const auto bought = trRow(1, "2024-06-03 10:00:00", fund, 10, 1000, "crypto_purchase", "trc:a", "World ETF");
+    const auto interest = trRow(2, "2025-02-01 10:00:00", "EUR", 0.13, 0, "Trade Republic Zinsen", "trc:b", "");
+
+    SECTION("tax law: next year's broker row does not answer for a fund held before the broker withheld");
+    const auto next = trRow(3, "2026-03-10 10:00:00", "EUR", -2.75, 0, "Trade Republic Ertrag", "trc:c", text);
+    const auto open = Tax::compute({bought, interest, next}, "", {}, {}, {}, 2026);
+    CHECK(has(open, "TDF;2025;" + fund + ";-") && has(open, "TW;DEEMED;2025;0"));
+    CHECK(!any(E1kv::compute(open, {}), "KN;2025;FREIGRENZE"));
+    const auto entered = Tax::compute({bought, interest, next}, "", {{{2025, fund}, 10.0}}, {}, {}, 2026);
+    CHECK(has(entered, "TDF;2025;" + fund + ";10") && !any(entered, "TDC;2025"));
+    CHECK_NEAR(fieldOf(entered, "TS;2025;", 11), 10.0, 1e-9);
+
+    SECTION("tax law: the broker's row of the year itself answers, an entry without a day does not count beside it");
+    const auto same = trRow(3, "2025-07-10 10:00:00", "EUR", -2.75, 0, "Trade Republic Ertrag", "trc:c", text);
+    const auto sold = trRow(4, "2025-09-10 10:00:00", fund, -10, -1100, "crypto_viban_exchange", "trc:d", "World ETF");
+    for (const auto &rows: {std::vector<BaseTransaction>{bought, same}, std::vector<BaseTransaction>{bought, same, sold}}) {
+        const auto booked = Tax::compute(rows, "", {}, {}, {}, 2026);
+        CHECK(!has(booked, "TDF;2025;" + fund + ";-") && !any(booked, "TW;DEEMED;2025"));
+        const auto twice = Tax::compute(rows, "", {{{2025, fund}, 10.0}}, {}, {}, 2026);
+        CHECK(has(twice, "TDC;2025;" + fund + ";10") && !any(twice, "TDF;2025"));
+        CHECK_NEAR(fieldOf(twice, "TS;2025;", 11), 10.0, 1e-9);
+    }
+
+    SECTION("tax law: a dated entry of a security set to share does not count");
+    const auto rows = depotRows({"2024-01-10;Buy;LU1778762911;1;100.00;Spotify", "2024-08-10;Sell;LU1778762911;1;150.00;Spotify"});
+    const std::map<std::string, Tax::AssetKind> share{{"LU1778762911", Tax::AssetKind::Share}};
+    const Tax::DeemedEntries dated{{{2024, "LU1778762911"}, Tax::Deemed(50.0, "2024-05-02")}};
+    CHECK(Tax::compute(rows, "", dated, {}, {}, 2025, {}, share) == Tax::compute(rows, "", {}, {}, {}, 2025, {}, share));
+}
+
 void testForeignTaxOnNetDividends() {
     SECTION("tax law: a dividend shown after foreign tax is declared before it");
     const auto owed = [](const std::map<int, double> &wht) {
@@ -257,6 +290,7 @@ void testEnteredKind() {
 
 void testTaxLaw() {
     testDeemedDay();
+    testDeemedAroundTheSwitch();
     testForeignTaxOnNetDividends();
     testEnteredKind();
     testBrokerSwitchDay();

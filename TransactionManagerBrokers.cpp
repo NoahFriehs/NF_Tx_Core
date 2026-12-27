@@ -648,17 +648,20 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
     const auto cryptoIndex = mappedIndexOf(transactions, restoredBase_);
     const auto cardIndex = mappedIndexOf(cardTransactions, restoredBase_);
     size_t updated = 0;
-    // The stored row [fresh] repeats: the one with its reference first.
-    auto twinOf = [&](bool card, const BaseTransaction &fresh) -> BaseTransaction * {
+    // Stored rows a row of this file already refreshed: of two equal rows each gets its own.
+    std::set<std::pair<bool, size_t>> taken;
+    // The stored row [fresh] repeats, as (bucket, index): the one with its reference first.
+    auto twinOf = [&](bool card, const BaseTransaction &fresh, bool freeOnly) -> std::optional<size_t> {
         const auto &index = card ? cardIndex : cryptoIndex;
         const auto at = index.find(appendKeyOf(fresh, restoredBase_));
-        if (at == index.end()) return nullptr;
-        auto &bucket = card ? cardTransactions : transactions;
-        BaseTransaction *twin = nullptr;
+        if (at == index.end()) return std::nullopt;
+        const auto &bucket = card ? cardTransactions : transactions;
+        std::optional<size_t> twin;
         for (size_t i: at->second) {
+            if (freeOnly && taken.count({card, i}) > 0) continue;
             if (!sameMappedAccount(bucket[i], fresh, profile.name)) continue;
-            if (bucket[i].getTransactionHash() == fresh.getTransactionHash()) return &bucket[i];
-            if (twin == nullptr) twin = &bucket[i];
+            if (bucket[i].getTransactionHash() == fresh.getTransactionHash()) return i;
+            if (!twin) twin = i;
         }
         return twin;
     };
@@ -673,13 +676,14 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             bare.reference.clear();
             return before.count(bare) > 0;
         }
-        return (card ? cardIndex : cryptoIndex).count(key) == 0 || twinOf(card, fresh) != nullptr;
+        return (card ? cardIndex : cryptoIndex).count(key) == 0 || twinOf(card, fresh, false).has_value();
     };
     // true = the stored twin of [fresh] took its hash and text.
     auto refresh = [&](bool card, const BaseTransaction &fresh) {
-        BaseTransaction *twin = twinOf(card, fresh);
-        if (twin == nullptr) return false;
-        BaseTransaction &stored = *twin;
+        const auto twin = twinOf(card, fresh, true);
+        if (!twin) return false;
+        taken.insert({card, *twin});
+        BaseTransaction &stored = (card ? cardTransactions : transactions)[*twin];
         const TransactionData now = fresh.getTransactionData();
         // Booked while its day had no EUR rate, and the file read again with one.
         const std::string code = leadingNotesCurrency(stored.getNotes());
@@ -764,6 +768,22 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         const std::string feeHash = tag + profile.id + ":" + MappedCsv::kindToken(Kind::Fee) +
                                     (row.id.empty() ? "" : ":" + row.id);
 
+        auto cashFeeRow = [&] {
+            const std::string feeKind = profile.name + " " + MappedCsv::kindToken(Kind::Fee);
+            BaseTransaction fee = mappedRow(row.date, row.currency, -row.fee, -row.fee, 0.0L, feeKind,
+                                            ttConverter(feeKind), description, feeHash, row.currency);
+            fee.setParty(row.party);
+            return fee;
+        };
+        auto cardFeeRow = [&] {
+            BaseTransaction fee = mappedRow(row.date, row.currency, -row.fee, -row.fee, 0.0L, profile.name, STRING,
+                                            row.description, feeHash, row.currency);
+            fee.setParty(row.party);
+            if (profile.target == MappedCsv::Target::Bank) fee.setSource(RowSourceTag::kBank);
+            TransactionParser::convertNativeToEur(fee);
+            return fee;
+        };
+
         // The cash leg: the gross amount less what the row's fee and tax took.
         // A card file's payments are its card wallet's alone (no cash account
         // behind it here): a cash leg too would count each one twice.
@@ -780,6 +800,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             if (bookedBefore(false, tx)) {
                 bool changed = refresh(false, tx);
                 if (withheldTax) changed = refresh(false, taxRow()) || changed;
+                if (ownFee) changed = refresh(false, cashFeeRow()) || changed;
                 if (!row.asset.empty() && row.quantity != 0.0) {
                     // The position leg of the same row (no key of its own): its stored twin by text, amount, day.
                     if (auto asset = mappedAssetLeg(row, hash)) {
@@ -803,10 +824,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
                 appendCryptoKeys_.insert(appendKeyOf(taxTx, restoredBase_));
             }
             if (ownFee) {
-                const std::string feeKind = profile.name + " " + MappedCsv::kindToken(Kind::Fee);
-                BaseTransaction fee = mappedRow(row.date, row.currency, -row.fee, -row.fee, 0.0L, feeKind,
-                                                ttConverter(feeKind), description, feeHash, row.currency);
-                fee.setParty(row.party);
+                BaseTransaction fee = cashFeeRow();
                 getOrCreateWallet(wallets, row.currency).addTransaction(fee);
                 transactions.push_back(fee);
                 appendCryptoKeys_.insert(appendKeyOf(fee, restoredBase_));
@@ -822,8 +840,10 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             // duplicate and taught-link keys read, stays the file's.
             if (!TransactionParser::convertNativeToEur(card)) ++unconverted;
             if (bookedBefore(true, card)) {
+                bool changed = !rowBooked && refresh(true, card);
+                if (!rowBooked && ownFee) changed = refresh(true, cardFeeRow()) || changed;
                 if (rowBooked) ++booked;
-                else if (refresh(true, card)) ++updated;
+                else if (changed) ++updated;
                 else ++duplicates;
                 continue;
             }
@@ -831,11 +851,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             cardTransactions.push_back(card);
             appendCardKeys_.insert(appendKeyOf(card, restoredBase_));
             if (ownFee) {
-                BaseTransaction fee = mappedRow(row.date, row.currency, -row.fee, -row.fee, 0.0L, profile.name, STRING,
-                                                row.description, feeHash, row.currency);
-                fee.setParty(row.party);
-                fee.setSource(card.getSource());
-                TransactionParser::convertNativeToEur(fee);
+                BaseTransaction fee = cardFeeRow();
                 getOrCreateWallet(cardWallets, profile.name).addTransaction(fee);
                 cardTransactions.push_back(fee);
                 appendCardKeys_.insert(appendKeyOf(fee, restoredBase_));

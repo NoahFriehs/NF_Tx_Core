@@ -3,6 +3,8 @@
 #include "test_util.h"
 #include "../MappedCsv.h"
 #include "../SheetSerde.h"
+#include <array>
+#include <filesystem>
 #include <sstream>
 
 using MappedCsv::Kind;
@@ -532,6 +534,87 @@ void testBankFileAfterRestore() {
     clearAll();
 }
 
+//! Own export of the live model, restored, then [lines] imported again.
+void restoreAndImport(const std::vector<std::string> &lines) {
+    std::vector<std::string> file;
+    std::istringstream in(exportCsv());
+    for (std::string l; std::getline(in, l);) file.push_back(l);
+    start(file, Mode::OwnExport);
+    CHECK(appendWithData(lines, static_cast<int>(Mode::Custom), "tests.log", 0));
+    live().calculateWalletBalances();
+}
+
+void testEqualRowsAfterRestore() {
+    SECTION("own export: two equal bank rows both return to the account");
+    MappedCsv::Profile p = bank("u-giro", "Giro");
+    p.columns.erase("id");
+    const std::vector<std::string> twins{MappedCsv::toLine(p), "Date;Amount;Text;Fee", "2025-01-02;1000.00;Gehalt;",
+                                         "2025-01-03;-3.50;Baeckerei;", "2025-01-03;-3.50;Baeckerei;"};
+    start(twins, Mode::Custom);
+    const auto before = coreQuery("BANK");
+    const auto cards = coreQuery("CARDROWS");
+    CHECK(!before.empty() && before[0].rfind("BANK;Giro;993;", 0) == 0);
+    restoreAndImport(twins);
+    CHECK(coreQuery("BANK") == before);
+    CHECK(coreQuery("CARDROWS") == cards);
+    CHECK(live().getCardTransactions().size() == 3);
+    clearAll();
+
+    SECTION("own export: the fee of a bank row returns with its row");
+    const std::vector<std::string> fee{MappedCsv::toLine(p), "Date;Amount;Text;Fee", "2025-01-02;1000.00;Gehalt;",
+                                       "2025-01-03;-100.00;Abroad;12.50"};
+    start(fee, Mode::Custom);
+    const auto withFee = coreQuery("BANK");
+    CHECK(!withFee.empty() && withFee[0].rfind("BANK;Giro;887.5;", 0) == 0);
+    restoreAndImport(fee);
+    CHECK(coreQuery("BANK") == withFee);
+    CHECK(coreQuery("CARDROWS") == cards);
+    CHECK(live().getCardTransactions().size() == 3);
+    clearAll();
+}
+
+void testMappedCoinsAreMoneyPutIn() {
+    SECTION("mapped: coins that arrive from outside are money put in, also after a load");
+    const std::vector<std::string> chain{"chain_time,direction,asset,quantity,txid,note",
+                                         "2024-02-01 09:00:00,in,BTC,0.5,aa,receive", "2024-02-05 09:00:00,out,BTC,0.1,bb,send"};
+    const MappedCsv::Profile *profile = MappedCsv::matchBuiltin(chain);
+    CHECK(profile != nullptr);
+    if (profile == nullptr) return;
+    TransactionManager tm;
+    CHECK(tm.importMapped(chain, *profile) == 2);
+    const std::vector<std::string> legs{"BTC;2024-02-01;0.500000;0.000000", "BTC;2024-02-05;-0.100000;0.000000"};
+    CHECK(tm.getUncostedLegs() == legs);
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_tx_core_mapped_legs").string() + "/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(tm.saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+    CHECK(loaded.getUncostedLegs() == legs);
+
+    SECTION("a coin exchanged for its successor moves no money: both sides are listed");
+    const auto swap = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "LUNA", "2", "10", "crypto_deposit"),
+                                           cdcLine("2024-02-01 10:00:00", "LUNA", "-2", "12", "crypto_wallet_swap_debited"),
+                                           cdcLine("2024-02-01 10:00:00", "LUNC", "2", "12", "crypto_wallet_swap_credited")})->getUncostedLegs();
+    CHECK(swap == std::vector<std::string>({"LUNA;2024-01-01;0.000000;10.000000", "LUNA;2024-02-01;0.000000;-12.000000",
+                                            "LUNC;2024-02-01;0.000000;12.000000"}));
+}
+
+void testKrakenQuotes() {
+    SECTION("Kraken: pairs in the newer euro and dollar coins, and names that only look like them");
+    const std::vector<std::array<const char *, 3>> table{
+            {"SOLEURC", "SOL", "EURC"}, {"XBTEURC", "BTC", "EURC"}, {"ETHEURCV", "ETH", "EURCV"}, {"XBTEUROP", "BTC", "EUROP"},
+            {"XBTPYUSD", "BTC", "PYUSD"}, {"ETHPYUSD", "ETH", "PYUSD"}, {"XRPRLUSD", "XRP", "RLUSD"}, {"XBTAUSD", "BTC", "AUSD"},
+            {"SOLUSD1", "SOL", "USD1"}, {"TRXUSDD", "TRX", "USDD"}, {"XBTUSDQ", "BTC", "USDQ"}, {"XBTUSDR", "BTC", "USDR"},
+            {"USDAED", "USD", "AED"}, {"JITOSOLSOL", "JITOSOL", "SOL"}, {"LSSOLSOL", "LSSOL", "SOL"}, {"ETHFIDD", "ETH", "FIDD"},
+            {"SOLSOFID", "SOL", "SOFID"},
+            {"MERLUSD", "MERL", "USD"}, {"PEARLUSD", "PEARL", "USD"}, {"XTZEUR", "XTZ", "EUR"}, {"USDTZEUR", "USDT", "EUR"},
+            {"SOLUSD", "SOL", "USD"}, {"EURCEUR", "EURC", "EUR"}, {"PYUSDUSD", "PYUSD", "USD"}, {"RLUSDUSD", "RLUSD", "USD"},
+    };
+    for (const auto &[pair, base, quote]: table)
+        CHECK(splitKrakenPair(pair) == std::make_pair(std::string(base), std::string(quote)));
+}
+
 void testRenamedBankBalance() {
     SECTION("mapped: a renamed bank profile keeps its known balance");
     std::vector<std::string> data = {MappedCsv::toLine(bank("u-giro", "Giro A")), "Date;Amount;Text;Ref;Fee",
@@ -626,6 +709,9 @@ void testImportRules() {
     testLostCoinsAreALoss();
     testPaidInAndPayouts();
     testBankFileAfterRestore();
+    testEqualRowsAfterRestore();
+    testMappedCoinsAreMoneyPutIn();
+    testKrakenQuotes();
     testRenamedBankBalance();
     testRestoredRowsBesideManual();
     testLowerCaseCoins();

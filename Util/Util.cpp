@@ -266,9 +266,13 @@ std::pair<std::string, std::string> splitKrakenPair(const std::string &pair) {
     // The quote is one of Kraken's quote assets at the end ("XXBTZEUR",
     // "SOLEUR", "ETHUSDT"); longest first, so "USDT" wins over "USD".
     static const std::vector<std::string> quotes = {
+            "EURCV", "EUROP", "PYUSD", "SOFID", "EURC", "USD1", "USDD", "USDG", "USDQ", "USDR", "FIDD",
             "ZEUR", "ZUSD", "ZGBP", "ZCAD", "ZJPY", "ZCHF", "ZAUD", "USDT", "USDC", "XXBT", "XETH",
-            "EUR", "USD", "GBP", "CAD", "JPY", "CHF", "AUD", "XBT", "ETH", "DAI",
+            "EUR", "USD", "GBP", "CAD", "JPY", "CHF", "AUD", "XBT", "ETH", "DAI", "AED", "SOL",
     };
+    // RLUSD and AUSD are no rule: "MERLUSD" is MERL in dollars.
+    if (pair == "XRPRLUSD") return {"XRP", "RLUSD"};
+    if (pair == "XBTAUSD") return {"BTC", "AUSD"};
     if (const size_t slash = pair.find('/'); slash != std::string::npos)
         return {getKrakenCurrencyType(pair.substr(0, slash)), getKrakenCurrencyType(pair.substr(slash + 1))};
     // A prefixed quote ("ZEUR", "XXBT") only follows a base of four or more

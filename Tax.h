@@ -132,7 +132,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!       at a place that did not withhold: its entered deemed distribution,
 //!       "-" = none; at a withholding broker only an entered one it did not
 //!       book (a broker deemed-distribution tax row for the ISIN in the next
-//!       calendar year covers the year). [day] = the entered day; NOTHELD =
+//!       calendar year covers the year; for a fund held before the broker
+//!       withheld only a row booked in the year itself does). [day] = the entered day; NOTHELD =
 //!       no units held on it (31 December without a day): not counted
 //!   "TDE;<year>;<isin>;<qty>;<estimate|->;<SHARE|FLAT|NONE>;<perShare|->;<sourceDay|->"
 //!       per fund held at the end of a withholding year that is neither

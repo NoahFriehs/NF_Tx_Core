@@ -382,6 +382,7 @@ struct Computation {
     void bookDatedBefore(long day) {
         for (; nextDated < dated.size() && dated[nextDated].first < day; ++nextDated) {
             const auto &key = dated[nextDated].second;
+            if (!isFund(key.second)) continue;   // the user calls it a share
             const Deemed &entry = deemed.at(key);
             const std::string head = std::to_string(key.first) + ";" + key.second + ";" + num(entry.eur);
             if (dated[nextDated].first >= kWithheldFromDay && bookedIn.count(key) > 0) {
@@ -399,6 +400,11 @@ struct Computation {
         if (p.qty > 1e-9 && !p.domestic && !(p.broker && day >= kWithheldFromDay) && isFund(isin)) heldOwn[year].insert(isin);
     }
 
+    //! An entry the broker's own row stands for: counted too, it would count twice.
+    void noteCovered(int year, const std::string &isin, double eurValue) {
+        deemedFunds.push_back("TDC;" + std::to_string(year) + ";" + isin + ";" + num(eurValue));
+    }
+
     //! The entry lines of a fund of the closing year that was sold before its end.
     void closeSold(int year) {
         const auto own = heldOwn.find(year);
@@ -407,7 +413,9 @@ struct Computation {
             if (heldQty(isin) > 1e-9) continue;
             const std::string head = "TDF;" + std::to_string(year) + ";" + isin + ";";
             const auto it = deemed.find({year, isin});
-            if (it == deemed.end()) {
+            if (bookedIn.count({year, isin}) > 0) {
+                if (it != deemed.end() && it->second.day.empty()) noteCovered(year, isin, it->second.eur);
+            } else if (it == deemed.end()) {
                 deemedYears.insert(year);
                 deemedFunds.push_back(head + "-");
             } else if (it->second.day.empty()) {
@@ -434,12 +442,13 @@ struct Computation {
                 const std::string head = "TDF;" + y4 + ";" + isin + ";";
                 auto it = deemed.find({lastYear, isin});
                 if (it != deemed.end() && !it->second.day.empty()) continue;   // booked on its day
-                if (withheldYear && covered.count({lastYear, isin}) > 0) {
-                    // The broker's row counts; an entry would count it twice.
-                    if (it != deemed.end()) deemedFunds.push_back("TDC;" + y4 + ";" + isin + ";" + num(it->second.eur));
+                // Held before the broker withheld: only a row booked in the year itself answers, next
+                // year's stands for next year's report.
+                const bool own = heldOwn[lastYear].count(isin) > 0;
+                if (withheldYear && (own ? bookedIn : covered).count({lastYear, isin}) > 0) {
+                    if (it != deemed.end()) noteCovered(lastYear, isin, it->second.eur);
                     continue;
                 }
-                const bool own = heldOwn[lastYear].count(isin) > 0;
                 double atBank = 0;   // of [qty]: taxed by the bank, nothing for the user to look up
                 for (const auto &[depot, p]: depots) atBank += p.domestic ? p.qty : 0;
                 if (it == deemed.end()) {
