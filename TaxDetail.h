@@ -137,7 +137,6 @@ struct Consumed {
     double altQty = 0, altCost = 0, neuQty = 0, neuBasis = 0, uncovered = 0;
     //! Alt lots bought on or after the consume's [specFrom]: held at most a year.
     double specAltQty = 0, specAltCost = 0;
-    long oldestAltDay = 0;
     //! Of the Neu and speculation parts: their gain is too high by these.
     Unpriced unpriced;
 };

@@ -37,7 +37,6 @@ Consumed consume(Holding &h, double qty, long specFrom, bool neuFirst) {
                 c.specAltQty += part;
                 c.unpriced.insert(lot.unpriced.begin(), lot.unpriced.end());
             } else {
-                if (c.altQty == 0) c.oldestAltDay = lot.day;
                 c.altCost += cost;
                 c.altQty += part;
             }
@@ -71,7 +70,6 @@ Consumed consume(Holding &h, double qty, long specFrom, bool neuFirst) {
 }
 
 void merge(Consumed &a, const Consumed &b) {
-    if (b.altQty > 0 && (a.altQty == 0 || b.oldestAltDay < a.oldestAltDay)) a.oldestAltDay = b.oldestAltDay;
     a.altQty += b.altQty;
     a.altCost += b.altCost;
     a.neuQty += b.neuQty;

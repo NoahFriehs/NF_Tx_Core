@@ -798,7 +798,6 @@ struct Computation {
                         Consumed alt;
                         alt.altQty = c.altQty;
                         alt.altCost = c.altCost;
-                        alt.oldestAltDay = c.oldestAltDay;
                         Year &y = years[year];
                         ++y.disposals;
                         note("SELL:" + y4, e.id);
