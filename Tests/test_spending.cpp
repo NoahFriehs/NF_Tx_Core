@@ -601,6 +601,26 @@ static void testMerchantRules() {
     CHECK(categoryFor("BILLA PLUS 1234") == "GROCERIES" && categoryFor("Verbund AG") == "UTILITIES");
     CHECK(categoryFor("Stromrechnung") == "UTILITIES" && categoryFor("ZARA Wien") == "SHOPPING");
 
+    SECTION("spending: the words of an Austrian bank statement");
+    for (const char *text: {"TABAK TRAFIK MUSTER", "TRAFIK-LOTTO-TOTO HAUP", "TABAKFACHGESCHAFT MUS", "ALTERNATE GmbH", "WISH.COM"})
+        CHECK(categoryFor(text) == "SHOPPING");
+    CHECK(categoryFor("ORF-Beitrags Service GmbH") == "TAXES");
+    for (const char *text: {"FLIX BERLIN DEU", "SHOP.ASFINAG.AT", "MUSTER BIODIESEL", "Klimaticket 2024"})
+        CHECK(categoryFor(text) == "TRANSPORT");
+    CHECK(categoryFor("NETFLIX.COM") == "SUBSCRIPTIONS" && categoryFor("SURFSHARK.COM") == "SUBSCRIPTIONS");
+    CHECK(categoryFor("DELIVERY HERO PAYMENTS") == "DINING" && categoryFor("RAMEN HAUS") == "DINING");
+    CHECK(categoryFor("OPTIK MUSTER") == "HEALTH" && categoryFor("ALBERT HEIJN") == "GROCERIES");
+    CHECK(categoryFor("MADAME TUSSAUDS") == "ENTERTAINMENT");
+
+    SECTION("spending: an order code after an underscore does not split a merchant");
+    for (const char *text: {"EXAMPLE FOODS GMBH_ABCD", "EXAMPLE FOODS GMBH_", "EXAMPLE FOODS GmbH"}) {
+        CHECK(Spending::merchantKey(text) == "example foods");
+        CHECK(Spending::merchantKey(Spending::displayMerchant(text)) == "example foods");
+    }
+    CHECK(Spending::merchantKey("EXAMPLE_AT_ABC1-234D") == "example_at");
+    CHECK(Spending::merchantKey("EXAMPLE_AT_XYZ9-87") == "example_at");
+    CHECK(Spending::merchantKey("Example Bank AB (publ)") == Spending::merchantKey("Example Bank AB"));
+
     SECTION("spending: a merchant's shown name leads back to its rows");
     for (const char *text: {"SP*ALLBIRDS", "CRV*SP*ALLBIRDS", "SQ *SP Allbirds", "SP ALLBIRDS", "SP *ALLBIRDS", "Refund: SP*ALLBIRDS"}) {
         CHECK(Spending::merchantKey(text) == "allbirds");

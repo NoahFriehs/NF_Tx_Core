@@ -1,7 +1,9 @@
 // Spending: the category tokens, the merchant keys and the keyword categorizer.
 
 #include "Spending.h"
+#include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <string_view>
 #include "Util/Text.h"
 
@@ -58,7 +60,7 @@ const Keyword kKeywords[] = {
         {"leasing", SpendCategory::Loans}, {"tilgung", SpendCategory::Loans},
         {"finanzamt", SpendCategory::Taxes}, {"steuer", SpendCategory::Taxes},
         {"svs", SpendCategory::Taxes},
-        {"gis", SpendCategory::Taxes}, {"gebühren info", SpendCategory::Taxes},
+        {"gis", SpendCategory::Taxes}, {"orf-beitrag", SpendCategory::Taxes}, {"gebühren info", SpendCategory::Taxes},
         // subscriptions before shopping / entertainment
         {"amazon prime", SpendCategory::Subscriptions}, {"prime video", SpendCategory::Subscriptions},
         {"netflix", SpendCategory::Subscriptions}, {"spotify", SpendCategory::Subscriptions},
@@ -71,6 +73,7 @@ const Keyword kKeywords[] = {
         {"chatgpt", SpendCategory::Subscriptions}, {"anthropic", SpendCategory::Subscriptions},
         {"claude.ai", SpendCategory::Subscriptions}, {"patreon", SpendCategory::Subscriptions},
         {"github", SpendCategory::Subscriptions}, {"streaming", SpendCategory::Subscriptions},
+        {"surfshark", SpendCategory::Subscriptions},
         // groceries
         {"supermarket", SpendCategory::Groceries}, {"supermarkt", SpendCategory::Groceries}, {"grocer", SpendCategory::Groceries},
         {"billa", SpendCategory::Groceries, true}, {"spar", SpendCategory::Groceries, true},
@@ -81,7 +84,7 @@ const Keyword kKeywords[] = {
         {"mpreis", SpendCategory::Groceries}, {"edeka", SpendCategory::Groceries},
         {"netto", SpendCategory::Groceries}, {"kaufland", SpendCategory::Groceries},
         {"unimarkt", SpendCategory::Groceries}, {"carrefour", SpendCategory::Groceries},
-        {"tesco", SpendCategory::Groceries},
+        {"tesco", SpendCategory::Groceries}, {"albert heijn", SpendCategory::Groceries},
         // dining
         {"restaurant", SpendCategory::Dining}, {"ristorante", SpendCategory::Dining},
         {"cafe", SpendCategory::Dining}, {"café", SpendCategory::Dining},
@@ -90,6 +93,7 @@ const Keyword kKeywords[] = {
         {"subway", SpendCategory::Dining}, {"starbucks", SpendCategory::Dining},
         {"pizza", SpendCategory::Dining}, {"lieferando", SpendCategory::Dining},
         {"mjam", SpendCategory::Dining}, {"foodora", SpendCategory::Dining},
+        {"delivery hero", SpendCategory::Dining}, {"ramen", SpendCategory::Dining, true},
         {"wolt", SpendCategory::Dining}, {"uber eats", SpendCategory::Dining},
         {"bar", SpendCategory::Dining}, {"bistro", SpendCategory::Dining}, {"stromboli", SpendCategory::Dining},
         {"kebab", SpendCategory::Dining}, {"cafeteria", SpendCategory::Dining},
@@ -99,10 +103,11 @@ const Keyword kKeywords[] = {
         {"taxi", SpendCategory::Transport}, {"öbb", SpendCategory::Transport},
         {"oebb", SpendCategory::Transport}, {"wiener linien", SpendCategory::Transport},
         {"bahn", SpendCategory::Transport}, {"verkehrsverbund", SpendCategory::Transport}, {"flixbus", SpendCategory::Transport},
+        {"flix", SpendCategory::Transport, true}, {"klimaticket", SpendCategory::Transport}, {"asfinag", SpendCategory::Transport},
         {"shell", SpendCategory::Transport}, {"omv", SpendCategory::Transport},
         {"bp", SpendCategory::Transport}, {"eni", SpendCategory::Transport},
         {"jet", SpendCategory::Transport}, {"avia", SpendCategory::Transport},
-        {"tankstelle", SpendCategory::Transport}, {"parking", SpendCategory::Transport},
+        {"tankstelle", SpendCategory::Transport}, {"biodiesel", SpendCategory::Transport}, {"parking", SpendCategory::Transport},
         {"parken", SpendCategory::Transport}, {"lime", SpendCategory::Transport, true},
         {"tier", SpendCategory::Transport, true},
         // utilities
@@ -116,7 +121,7 @@ const Keyword kKeywords[] = {
         {"cineplexx", SpendCategory::Entertainment}, {"steam", SpendCategory::Entertainment},
         {"playstation", SpendCategory::Entertainment}, {"nintendo", SpendCategory::Entertainment},
         {"xbox", SpendCategory::Entertainment}, {"oeticket", SpendCategory::Entertainment},
-        {"eventim", SpendCategory::Entertainment}, {"club", SpendCategory::Entertainment},
+        {"eventim", SpendCategory::Entertainment}, {"tussauds", SpendCategory::Entertainment}, {"club", SpendCategory::Entertainment},
         // travel
         {"airbnb", SpendCategory::Travel}, {"booking.com", SpendCategory::Travel},
         {"hotel", SpendCategory::Travel}, {"ryanair", SpendCategory::Travel},
@@ -125,7 +130,7 @@ const Keyword kKeywords[] = {
         {"expedia", SpendCategory::Travel},
         // health
         {"apotheke", SpendCategory::Health}, {"pharmacy", SpendCategory::Health},
-        {"arzt", SpendCategory::Health}, {"doctor", SpendCategory::Health},
+        {"arzt", SpendCategory::Health}, {"doctor", SpendCategory::Health}, {"optik", SpendCategory::Health, true},
         {"fitness", SpendCategory::Health}, {"gym", SpendCategory::Health},
         {"mcfit", SpendCategory::Health},
         // cash
@@ -139,7 +144,9 @@ const Keyword kKeywords[] = {
         {"dm", SpendCategory::Shopping}, {"müller", SpendCategory::Shopping},
         {"bipa", SpendCategory::Shopping}, {"ebay", SpendCategory::Shopping},
         {"aliexpress", SpendCategory::Shopping}, {"temu", SpendCategory::Shopping},
-        {"shein", SpendCategory::Shopping}, {"store", SpendCategory::Shopping},
+        {"shein", SpendCategory::Shopping},
+        {"wish.com", SpendCategory::Shopping}, {"alternate", SpendCategory::Shopping, true},
+        {"trafik", SpendCategory::Shopping}, {"tabak", SpendCategory::Shopping}, {"store", SpendCategory::Shopping},
         {"shop", SpendCategory::Shopping},
 };
 
@@ -216,6 +223,32 @@ std::string withoutPrefixes(std::string text) {
     return text;
 }
 
+//! Trailing words that name the company form or the sales channel, not the
+//! vendor: dropped from the end of a key while another word stays.
+const char *const kTrailingWords[] = {
+        // legal forms
+        "gmbh", "mbh", "ges.m.b.h.", "ag", "kg", "og", "e.u.", "eu", "se", "ab", "as", "oy", "ltd", "ltd.",
+        "limited", "inc", "inc.", "llc", "plc", "corp", "corp.", "co", "co.", "&", "+", "sa", "s.a.", "srl",
+        "s.r.l.", "spa", "s.p.a.", "bv", "b.v.", "nv", "n.v.", "sarl", "sas", "(publ)",
+        // sales-channel descriptors
+        "labs", "online", "shop", "store"};
+
+bool trailingWord(const std::string &w) {
+    return std::any_of(std::begin(kTrailingWords), std::end(kTrailingWords), [&](const char *t) { return w == t; });
+}
+
+//! [token] without the order code a payment processor hangs on with an
+//! underscore ("gmbh_uhcu", "foodora_at_xef4-355c"): what follows the last
+//! one goes when it holds a digit or a legal form stands before it.
+std::string withoutOrderCode(const std::string &token) {
+    const size_t at = token.rfind('_');
+    if (at == std::string::npos || at == 0) return token;
+    const std::string head = token.substr(0, at), code = token.substr(at + 1);
+    const bool digit = std::any_of(code.begin(), code.end(), [](unsigned char c) { return std::isdigit(c); });
+    const bool letters = std::any_of(head.begin(), head.end(), [](unsigned char c) { return std::isalpha(c); });
+    return letters && (digit || trailingWord(TextUtil::lower(head))) ? head : token;
+}
+
 //! [text] without its per-payment reference tokens (see merchantKey);
 //! case kept, tokens re-joined by one space. Nothing left = [text].
 std::string withoutReferences(const std::string &text) {
@@ -223,6 +256,7 @@ std::string withoutReferences(const std::string &text) {
     std::string token;
     auto flush = [&]() {
         if (token.empty()) return;
+        token = withoutOrderCode(token);
         int digits = 0;
         bool letters = false;
         for (char c: token) {
@@ -260,16 +294,6 @@ namespace {
 //! ("yfood.eu" / "yfood labs gmbh").
 const char *const kWebSuffixes[] = {".com", ".eu", ".de", ".at", ".ch", ".net", ".org", ".io",
                                     ".co.uk", ".uk", ".it", ".fr", ".nl", ".es", ".shop", ".app", ".ai"};
-
-//! Trailing words that name the company form or the sales channel, not the
-//! vendor: dropped from the end of a key while another word stays.
-const char *const kTrailingWords[] = {
-        // legal forms
-        "gmbh", "mbh", "ges.m.b.h.", "ag", "kg", "og", "e.u.", "eu", "se", "ab", "as", "oy", "ltd", "ltd.",
-        "limited", "inc", "inc.", "llc", "plc", "corp", "corp.", "co", "co.", "&", "+", "sa", "s.a.", "srl",
-        "s.r.l.", "spa", "s.p.a.", "bv", "b.v.", "nv", "n.v.", "sarl", "sas",
-        // sales-channel descriptors
-        "labs", "online", "shop", "store"};
 
 //! The key before the vendor normalization: lower case, one space between
 //! words, the card prefixes and the per-payment references removed. The
@@ -316,13 +340,7 @@ std::string merchantKey(const std::string &merchant) {
         words.push_back(word);
         word.clear();
     }
-    auto trailing = [](const std::string &w) {
-        for (const char *t: kTrailingWords) {
-            if (w == t) return true;
-        }
-        return false;
-    };
-    while (words.size() > 1 && trailing(words.back())) words.pop_back();
+    while (words.size() > 1 && trailingWord(words.back())) words.pop_back();
     std::string key;
     for (const auto &w: words) key += (key.empty() ? "" : " ") + w;
     return key.empty() ? base : key;
