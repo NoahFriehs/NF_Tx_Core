@@ -1,8 +1,11 @@
 // Rows a file states in a way that was read wrong without a word: numbers,
 // dates, reversals, fees, equal rows of two accounts, exchange special cases.
 #include "test_util.h"
+#include "../E1kv.h"
+#include "../Income.h"
 #include "../MappedCsv.h"
 #include "../SheetSerde.h"
+#include "../Util/Date.h"
 #include <array>
 #include <filesystem>
 #include <sstream>
@@ -619,6 +622,60 @@ std::vector<std::string> modelFigures() {
     return out;
 }
 
+//! The lines the app's readers get, as files both suites hold: a changed format fails here first, and the app's
+//! reader test once the file is copied over. NF_WRITE_LINES=1 writes them anew.
+void testLineFormats() {
+    SECTION("line formats: the files the app's readers are tested with are what the core writes");
+    auto check = [](const char *name, const std::vector<std::string> &lines) {
+        CHECK(!lines.empty());
+        if (std::getenv("NF_WRITE_LINES") != nullptr) {
+            std::ofstream out(std::filesystem::path(NF_TX_CORE_TEST_DATA_DIR) / name);
+            for (const auto &l: lines) out << l << "\n";
+        }
+        const auto stored = loadFixture(name);
+        CHECK(stored == lines);
+        for (size_t i = 0; i < lines.size() && stored != lines; ++i)
+            if (i >= stored.size() || stored[i] != lines[i]) {
+                printf("  %s line %zu: %s\n", name, i + 1, lines[i].c_str());
+                break;
+            }
+    };
+    // The row ids count on through the process: a figure's rows are read by their own rule, not by a field count.
+    auto withoutIds = [](std::vector<std::string> lines) {
+        std::erase_if(lines, [](const std::string &l) { return l.rfind("TI;", 0) == 0 || l.rfind("II;", 0) == 0; });
+        return lines;
+    };
+    auto rows = afterTrSwitch(loadFixture("tr_transactions.csv"));
+    start(rows, Mode::TradeRepublic);
+    CHECK(appendWithData(loadFixture("blockpit_export.csv"), static_cast<int>(Mode::BlockPit), "tests.log", 0));
+    const auto tax = Tax::compute(live().getTaxRows(), "", {{{2025, "IE00B4L5Y983"}, 12.0}}, {}, {}, 2026);
+    check("lines_tax.txt", withoutIds(tax));
+    check("lines_e1kv.txt", E1kv::compute(tax, {{2025, 5.0}}));
+    check("lines_income.txt", withoutIds(Income::compute(Tax::income(live().getTaxRows(), ""), DateUtil::epochDay(2026, 1, 10))));
+    check("lines_wrapup.txt", coreQuery("WRAPUP;2025-07"));
+    clearAll();
+
+    // A link and an unmatched transfer name their rows: numbered here by their order.
+    start(loadFixture("stmk_umsaetze.csv"), Mode::Custom);
+    CHECK(appendWithData(loadFixture("tr_linked.csv"), static_cast<int>(Mode::TradeRepublic), "tests.log", 0));
+    auto flows = coreQuery("FLOWS");
+    std::map<std::string, size_t> ids;
+    for (auto &line: flows) {
+        const bool link = line.rfind("FK;", 0) == 0;
+        if (!link && line.rfind("FU;", 0) != 0) continue;
+        auto f = SheetSerde::splitLine(line);
+        std::string out = f[0];
+        for (size_t i = 1; i < f.size(); ++i) {
+            const bool id = (i == 1 || (link && i == 7)) && f[i] != "-";
+            if (id) f[i] = std::to_string(ids.emplace(f[i], ids.size() + 1).first->second);
+            out += ";" + (id ? f[i] : SheetSerde::escapeField(f[i]));
+        }
+        line = out;
+    }
+    check("lines_flows.txt", flows);
+    clearAll();
+}
+
 void testEveryFixtureAfterRestore() {
     auto mapped = [](const char *name) {
         auto lines = loadFixture(name);
@@ -834,6 +891,7 @@ void testImportRules() {
     testPaidInAndPayouts();
     testBankFileAfterRestore();
     testEqualRowsAfterRestore();
+    testLineFormats();
     testEveryFixtureAfterRestore();
     testMappedCoinsAreMoneyPutIn();
     testKrakenQuotes();
