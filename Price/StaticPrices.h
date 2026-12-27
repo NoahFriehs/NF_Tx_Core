@@ -23,18 +23,17 @@ public:
     // (its curated id, else the first exact CoinGecko search hit), as of
     // 2026-12-20: a row that matched no coin made the namesake guard reject
     // the right live price, or valued a holding 100x off until a live price
-    // landed. Two kinds keep an older price: a ticker whose search hit is a
-    // namesake more than 100x away (AI, GODL, NIGHT, NPC - the row is what
-    // blocks it), and a ticker CoinGecko search does not find (AIAGENT,
-    // DEVVE, EYWA, KIMA, REACH, SERSH, SUIAI, TAI - the row is the only
+    // landed. AIAGENT, EYWA, GODL, KIMA and SUIAI carry the price Bitpanda lists
+    // (2026-12-27): CoinGecko has no such coin, or only a namesake (GODL). DEVVE,
+    // REACH and SERSH keep an older price: no list has them (the row is the only
     // price). A ticker without a coin has no row (unpriced). The table is
     // the last fallback: any cached or recent history close outranks it.
     StaticPrices() {
         prices["ADA"] = 0.124088;
         prices["ADS"] = 0.264272;
         prices["AGENT"] = 0.00010257;
-        prices["AI"] = 7.9e-05;
-        prices["AIAGENT"] = 0.032;
+        prices["AI"] = 0.00943191;
+        prices["AIAGENT"] = 1.28e-05;
         prices["AIC"] = 0.00872041;
         prices["AIT"] = 0.00049812;
         prices["ALGO"] = 0.10189;
@@ -76,14 +75,14 @@ public:
         prices["ETHW"] = 0.118197;
         prices["EUR"] = 1.0;   // fiat: keeps the empty-cache EUR fallback valued
         prices["EV"] = 0.00013251;
-        prices["EYWA"] = 0.000308;
+        prices["EYWA"] = 2.97e-05;
         prices["F3"] = 0.00010644;
         prices["FOMO"] = 1.38e-06;   // fomo-3 (Solana), the Bitpanda airdrop
         prices["FUN"] = 0.00220412;   // FUNToken (CoinGecko funfair), not the 1e-05 namesake
         prices["FURY"] = 0.00015506;
         prices["GOAL"] = 0.00016787;
         prices["GOATS"] = 7.43e-06;
-        prices["GODL"] = 0.000211;
+        prices["GODL"] = 4.5e-05;
         prices["GPT"] = 0.00751595;
         prices["GTAI"] = 0.0114885;
         prices["HAI"] = 0.00132152;
@@ -94,7 +93,7 @@ public:
         prices["ICE"] = 6.789e-05;
         prices["ICNT"] = 0.480083;
         prices["INFRA"] = 0.0392849;
-        prices["KIMA"] = 0.004265;
+        prices["KIMA"] = 0.0036;
         prices["KIP"] = 7.56e-06;
         prices["LAI"] = 1.396e-05;
         prices["LINGO"] = 0.00894739;
@@ -115,10 +114,10 @@ public:
         prices["MYRO"] = 0.00091963;
         prices["NEIRO"] = 3.718e-05;
         prices["NFT"] = 1.48309e-07;
-        prices["NIGHT"] = 7.9e-05;
+        prices["NIGHT"] = 0.03729008;
         prices["NOS"] = 0.274061;
         prices["NOTAI"] = 2.73473e-07;
-        prices["NPC"] = 1.7e-05;
+        prices["NPC"] = 0.00891278;
         prices["O4DX"] = 0.00022829;
         prices["OOB"] = 0.00192904;
         prices["PHIL"] = 0.00011022;
@@ -140,10 +139,10 @@ public:
         prices["SQD"] = 0.00899681;
         prices["STEEL"] = 0.00074768;
         prices["STONKBROKER"] = 0.00291727;
-        prices["SUIAI"] = 0.000103;
+        prices["SUIAI"] = 0.00105;
         prices["SUNDOG"] = 0.00058905;
         prices["SUPRA"] = 9.639e-05;
-        prices["TAI"] = 0.019295;
+        prices["TAI"] = 0.00061452;
         prices["TREE"] = 0.0203941;
         prices["TRIO"] = 0.00661259;
         prices["TRX"] = 0.263648;
