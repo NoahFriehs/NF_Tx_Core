@@ -1373,6 +1373,13 @@ std::vector<std::string> candidates(const Input &input, const std::string &bankK
     return out;
 }
 
+std::map<std::string, long long> investedByDay(const Input &input, const std::string &depot) {
+    std::map<std::string, long long> out;
+    for (const auto &r: analyze(input).bank)
+        if (!r.unrated && r.kind == Kind::Invest && r.destination == depot) out[DateUtil::isoDay(r.day)] -= r.cents;
+    return out;
+}
+
 std::vector<Mandate> mandates(const Input &input) { return mandatesOf(analyze(input)); }
 
 std::vector<SpendRow> spendRows(const Input &input) { return bankSpendOf(analyze(input)); }

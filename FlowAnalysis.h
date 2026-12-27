@@ -188,6 +188,9 @@ std::vector<SpendRow> spendRows(const Input &input);
 //! The spendRows() total per bank account (the row's wallet name).
 std::map<std::string, double> spentByAccount(const Input &input);
 
+//! What the bank paid in at [depot] per day (YYYY-MM-DD), cents, payouts negative.
+std::map<std::string, long long> investedByDay(const Input &input, const std::string &depot);
+
 //! The direct-debit mandates of [input], the newest payment first.
 std::vector<Mandate> mandates(const Input &input);
 

@@ -62,6 +62,15 @@ std::vector<std::string> rowsAt(const std::map<std::string, Wallet> &wallets, co
 std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const std::string &depot,
                               int fromMonth, int toMonth, const Names &names = {});
 
+//! What the trades at [depot] did to its cash per day (YYYY-MM-DD), cents:
+//! sales less buys, by the rules of [buys].
+std::map<std::string, long long> tradedByDay(const std::vector<BaseTransaction> &ledger, const std::string &depot,
+                                             const Names &names = {});
+
+//! The EUR rows a file books at [depot], per day; empty = no file books its cash.
+std::map<std::string, long double> cashByDay(const std::map<std::string, Wallet> &wallets, const std::string &depot,
+                                             const Names &names = {});
+
 } // namespace Depot
 
 #endif //NF_TX_CORE_DEPOT_H

@@ -318,6 +318,31 @@ std::vector<Bank::Anchor> DataHolder::bankAnchorsLocked() const {
     return out;
 }
 
+Bank::DepotCash DataHolder::depotCashLocked(const BankBalance &entry, bool &booked) const {
+    const auto names = sheet_.depotNameMap();
+    const std::string depot = Depot::named(Bank::depotOf(entry.account), names);
+    Bank::DepotCash cash{entry.account, entry.day, entry.eur, Depot::cashByDay(transactionManager->getWallets(), depot, names)};
+    booked = !cash.moves.empty();
+    if (booked) return cash;
+    for (const auto &[day, cents]: Flow::investedByDay(flowInputLocked(""), depot))
+        cash.moves[day] += static_cast<long double>(cents) / 100.0L;
+    for (const auto &[day, cents]: Depot::tradedByDay(transactionManager->getTransactions(), depot, names))
+        cash.moves[day] += static_cast<long double>(cents) / 100.0L;
+    return cash;
+}
+
+std::vector<Bank::DepotCash> DataHolder::countedDepotCashLocked() const {
+    std::vector<Bank::DepotCash> out;
+    for (const auto &entry: sheet_.getBankBalances()) {
+        if (Bank::depotOf(entry.account).empty()) continue;
+        bool booked = false;
+        auto cash = depotCashLocked(entry, booked);
+        // Without a row the depot is gone, as a bank account without its statement.
+        if (!booked && !cash.moves.empty()) out.push_back(std::move(cash));
+    }
+    return out;
+}
+
 Flow::Input DataHolder::flowInputLocked(const std::string &ownIbans) const {
     Flow::Input in;
     in.card = &transactionManager->getCardTransactions();
@@ -356,7 +381,7 @@ std::vector<SpendRow> DataHolder::spendRowsLocked() const {
 
 double DataHolder::trackedAssetsLocked() {
     return transactionManager->getTotalValueOfAssetsIncludingBuffer() +
-           Bank::total(Bank::accounts(transactionManager->getCardTransactions(), bankAnchorsLocked()));
+           Bank::total(Bank::accounts(transactionManager->getCardTransactions(), bankAnchorsLocked(), {}, countedDepotCashLocked()));
 }
 
 std::vector<std::string> DataHolder::query(const std::string &q) {
@@ -488,7 +513,8 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     }
     if (head == "BANK") {
         const auto &card = transactionManager->getCardTransactions();
-        auto lines = Bank::lines(Bank::accounts(card, bankAnchorsLocked(), Flow::spentByAccount(flowInputLocked(""))));
+        auto lines = Bank::lines(Bank::accounts(card, bankAnchorsLocked(), Flow::spentByAccount(flowInputLocked("")),
+                                                countedDepotCashLocked()));
         // The card rows that are no bank rows: whether a card scope exists.
         const auto cardRows = std::count_if(card.begin(), card.end(), [](const BaseTransaction &tx) {
             return tx.getSource() != RowSourceTag::kBank;
@@ -514,9 +540,28 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         return Depot::buys(transactionManager->getTransactions(), f[2], y1 * 12 + m1 - 1, y2 * 12 + m2 - 1,
                            sheet_.depotNameMap());
     }
+    // "DEPOTCASH;<YYYY-MM>;<depot>": the entered balance of a depot and what is there at the month's end ("-" = before
+    // its day), "DC;<id>;<account>;<day>;<eur>;<eur then|->;<counted in the net worth 0|1>".
+    if (head == "DEPOTCASH") {
+        const auto f = SheetSerde::splitLine(arg);
+        int y = 0, m = 0;
+        if (f.size() != 2 || !Spending::parseMonth(f[0], y, m)) return {};
+        for (const auto &entry: sheet_.getBankBalances()) {
+            const std::string key = Bank::depotOf(entry.account);
+            if (key.empty() || Depot::named(key, sheet_.depotNameMap()) != f[1]) continue;
+            bool booked = false;
+            const auto cash = depotCashLocked(entry, booked);
+            const auto then = Bank::cashAt(cash, f[0] + "-31");
+            return {"DC;" + entry.id + ";" + SheetSerde::escapeField(entry.account) + ";" + entry.day + ";" +
+                    SheetSerde::formatCents(entry.eur) + ";" + (then ? SheetSerde::formatCents(*then) : "-") + ";" +
+                    (!booked && !cash.moves.empty() ? "1" : "0")};
+        }
+        return {};
+    }
     if (head == "SPLITCHECK") return transactionManager->getUnclearSplits();
     if (head == "SWAPIN") return transactionManager->getSwappedIn();
-    if (head == "BANKSERIES") return Bank::series(transactionManager->getCardTransactions(), bankAnchorsLocked());
+    if (head == "BANKSERIES")
+        return Bank::series(transactionManager->getCardTransactions(), bankAnchorsLocked(), countedDepotCashLocked());
     // "FLOWS[;<iban|iban>]": the cash flows (the IBANs join the own accounts);
     // "FLOWCAND;<bankKey>": the rows that bank row may link to.
     if (head == "FLOWS") return Flow::lines(flowInputLocked(arg));

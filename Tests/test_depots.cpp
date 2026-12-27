@@ -7,6 +7,7 @@
 #include <map>
 
 #include "../BalanceSheet.h"
+#include "../Bank.h"
 #include "../Depot.h"
 
 namespace {
@@ -226,6 +227,51 @@ static void testDepotRows() {
     DataHolder::getInstance().resetForTests();
 }
 
+//! The cash at a broker as the user knows it: counted where no file books it.
+static void testDepotCash() {
+    SECTION("depot cash: counted at a place whose cash no file books");
+    const std::vector<std::string> buysOnly = {
+            kBlockPitHeader,
+            bpLine("02.01.2025 08:00:00", "Paper Depot", "Deposit", "", "", "BTC", "0.01", "", "", "", "k1"),
+            bpLine("01.01.2025 08:00:00", "Kraken _", "Deposit", "", "", "EUR", "500", "", "", "", "k2"),
+            bpLine("03.01.2025 08:00:00", "Kraken _", "Trade", "EUR", "300", "BTC", "0.01", "", "", "", "k3"),
+            bpLine("05.03.2025 08:00:00", "Kraken _", "Deposit", "", "", "EUR", "40", "", "", "", "k4")};
+    CHECK(initWithData(buysOnly, Mode::BlockPit, "tests.log", 0));
+    const auto snapshot = sheetSnapshot();
+    const auto bank = coreQuery("BANK");
+    const auto series = coreQuery("BANKSERIES");
+    // Kraken's cash is booked: the entry corrects the diagram, no euro counts twice.
+    CHECK(sheetSet("BK;bk-k;depot:kraken;2025-01-31;150"));
+    CHECK(sheetSnapshot() == snapshot && coreQuery("BANK") == bank && coreQuery("BANKSERIES") == series);
+    CHECK((coreQuery("DEPOTCASH;2025-01;kraken") == std::vector<std::string>{"DC;bk-k;depot:kraken;2025-01-31;150;150;0"}));
+    // The booked deposit of March moves it on; a period before its day has none.
+    CHECK((coreQuery("DEPOTCASH;2025-03;kraken") == std::vector<std::string>{"DC;bk-k;depot:kraken;2025-01-31;150;190;0"}));
+    CHECK((coreQuery("DEPOTCASH;2024-12;kraken") == std::vector<std::string>{"DC;bk-k;depot:kraken;2025-01-31;150;-;0"}));
+    CHECK(coreQuery("DEPOTCASH;2025-01;Paper").empty() && coreQuery("DEPOTCASH;2025-13;kraken").empty() && coreQuery("DEPOTCASH;kraken").empty());
+    // A renamed depot keeps its entry.
+    CHECK(sheetSet("DP;dp-1;kraken;My exchange"));
+    CHECK(coreQuery("DEPOTCASH;2025-01;My exchange").size() == 1 && coreQuery("DEPOTCASH;2025-01;kraken").empty());
+    CHECK(sheetDelete("BKbk-k"));
+    CHECK(coreQuery("DEPOTCASH;2025-01;My exchange").empty());
+    DataHolder::getInstance().resetForTests();
+
+    SECTION("depot cash: a broker of notes only");
+    Bank::DepotCash cash{"depot:flatex", "2025-02-01", 372, {{"2025-01-10", -9828.0L}, {"2025-02-01", 5.0L}, {"2025-02-10", 100.0L}, {"2025-02-20", -600.0L}, {"2025-03-01", 700.0L}}};
+    CHECK(Bank::depotOf("depot:flatex") == "flatex" && Bank::depotOf("Giro").empty() && Bank::depotOf("depot:").empty());
+    CHECK(!Bank::cashAt(cash, "2025-01-31"));
+    CHECK(Bank::cashAt(cash, "2025-02-01").value_or(-1) == 372);   // the end of that day: its own rows are in it
+    CHECK(Bank::cashAt(cash, "2025-02-10").value_or(-1) == 472);
+    CHECK(Bank::cashAt(cash, "2025-02-28").value_or(-1) == 0);     // spent more than was seen arriving: no debt
+    CHECK(Bank::cashAt(cash).value_or(-1) == 572);
+    const auto accounts = Bank::accounts({}, {}, {}, {cash});
+    CHECK((Bank::lines(accounts) == std::vector<std::string>{"BANK;depot:flatex;572;0;800;600;1;2025-02-01"}));
+    CHECK((Bank::series({}, {}, {cash}) == std::vector<std::string>{"BD;2025-02-01;372", "BD;2025-02-10;472", "BD;2025-02-20;0", "BD;2025-03-01;572"}));
+    // An account the user entered below zero stays below zero.
+    cash.eur = -50;
+    cash.moves.clear();
+    CHECK(Bank::cashAt(cash).value_or(0) == -50);
+}
+
 static void testDepotNamesOfTheUser() {
     SECTION("depots: the user renames and joins them");
     DataHolder::getInstance().resetForTests();
@@ -268,6 +314,7 @@ static void testDepotNamesOfTheUser() {
 void testDepots() {
     testDepotNamesOfTheUser();
     testDepotRows();
+    testDepotCash();
     testDepotBuys();
     testDepotTradeBetweenPlaces();
     testDepotNames();

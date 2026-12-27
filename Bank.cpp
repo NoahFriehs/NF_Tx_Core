@@ -2,6 +2,8 @@
 
 #include "Bank.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <map>
 
@@ -62,7 +64,22 @@ std::map<std::string, const Anchor *> anchorsByAccount(const std::vector<Anchor>
     return out;
 }
 
+//! The prefix of an entry that means a depot's cash, not a bank account.
+const std::string kDepotPrefix = "depot:";
+
 } // namespace
+
+std::string depotOf(const std::string &account) {
+    return account.rfind(kDepotPrefix, 0) == 0 ? account.substr(kDepotPrefix.size()) : std::string{};
+}
+
+std::optional<double> cashAt(const DepotCash &cash, const std::string &day) {
+    if (!day.empty() && day < cash.day) return std::nullopt;
+    long double eur = cash.eur;
+    for (auto it = cash.moves.upper_bound(cash.day); it != cash.moves.end() && (day.empty() || it->first <= day); ++it)
+        eur += it->second;
+    return std::max(static_cast<double>(eur), std::min(cash.eur, 0.0));
+}
 
 std::optional<long double> eurOf(const TransactionData &d) {
     if (d.currencyType == "EUR") return d.amount;
@@ -73,7 +90,8 @@ std::optional<long double> eurOf(const TransactionData &d) {
 
 std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactions,
                               const std::vector<Anchor> &anchors,
-                              const std::map<std::string, double> &spentByAccount) {
+                              const std::map<std::string, double> &spentByAccount,
+                              const std::vector<DepotCash> &depots) {
     const auto flows = flowsOf(cardTransactions);
     const auto anchorOf = anchorsByAccount(anchors);
     std::vector<Account> out;
@@ -91,6 +109,16 @@ std::vector<Account> accounts(const std::vector<BaseTransaction> &cardTransactio
         const auto spent = spentByAccount.find(name);
         a.spent = spent == spentByAccount.end() ? 0.0 : spent->second;
         a.firstDay = f.byDay.empty() ? "" : f.byDay.begin()->first;
+        out.push_back(a);
+    }
+    for (const auto &cash: depots) {
+        Account a;
+        a.name = cash.account;
+        a.balance = cashAt(cash).value_or(0.0);
+        a.anchored = true;
+        a.firstDay = cash.day;
+        for (auto it = cash.moves.upper_bound(cash.day); it != cash.moves.end(); ++it)
+            (it->second > 0 ? a.in : a.out) += std::fabs(static_cast<double>(it->second));
         out.push_back(a);
     }
     return out;
@@ -113,7 +141,8 @@ std::vector<std::string> lines(const std::vector<Account> &accounts) {
 }
 
 std::vector<std::string> series(const std::vector<BaseTransaction> &cardTransactions,
-                                const std::vector<Anchor> &anchors) {
+                                const std::vector<Anchor> &anchors,
+                                const std::vector<DepotCash> &depots) {
     const auto flows = flowsOf(cardTransactions);
     const auto anchorOf = anchorsByAccount(anchors);
     long double running = 0.0L;
@@ -125,6 +154,16 @@ std::vector<std::string> series(const std::vector<BaseTransaction> &cardTransact
         running += openingOf(f, anchor);
         if (anchor != nullptr && (openingDay.empty() || anchor->day < openingDay)) openingDay = anchor->day;
         for (const auto &[day, flow]: f.byDay) byDay[day] += flow;
+    }
+    for (const auto &cash: depots) {
+        long double last = 0.0L;
+        const auto to = [&](const std::string &day) {
+            const long double now = cashAt(cash, day).value_or(0.0);
+            byDay[day] += now - last;
+            last = now;
+        };
+        to(cash.day);
+        for (auto it = cash.moves.upper_bound(cash.day); it != cash.moves.end(); ++it) to(it->first);
     }
     std::vector<std::string> out;
     // An anchor before the first movement is a known balance on that day:

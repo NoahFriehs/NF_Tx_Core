@@ -1320,6 +1320,27 @@ static void testFlowFoundAccounts() {
     CHECK((withPrefix(out, "FD;INVEST;") == std::vector<std::string>{
             "FD;INVEST;flatex;222;1;2030-01-06;2030-01-06", "FD;INVEST;tr;111;1;2030-01-05;2030-01-05"}));
     CHECK((withPrefix(out, "FQ;") == std::vector<std::string>{"FQ;Erika Muster;" + other + ";1;333;2030-01-07;2030-01-07"}));
+    // A broker of notes only books no cash: what the user knows counts once, and the later payment moves it on.
+    const auto net = [] { return std::stod(SheetSerde::splitLine(sheetSnapshot().front())[4]); };
+    const double before = net();
+    const auto banks = coreQuery("BANK"), days = coreQuery("BANKSERIES");
+    CHECK(sheetSet("BK;bk-f;depot:flatex;2026-03-13;10"));
+    CHECK_NEAR(net(), before + 232, 0.005);
+    CHECK(coreQuery("BANK").size() == banks.size() + 1);
+    CHECK((withPrefix(coreQuery("BANK"), "BANK;depot:flatex;") == std::vector<std::string>{"BANK;depot:flatex;232;0;222;0;1;2026-03-13"}));
+    CHECK(coreQuery("BANKSERIES").front() == "BD;2026-03-13;10" && coreQuery("BANKSERIES").size() == days.size() + 1);
+    CHECK((coreQuery("DEPOTCASH;2026-03;flatex") == std::vector<std::string>{"DC;bk-f;depot:flatex;2026-03-13;10;10;1"}));
+    CHECK((coreQuery("DEPOTCASH;2030-01;flatex") == std::vector<std::string>{"DC;bk-f;depot:flatex;2026-03-13;10;232;1"}));
+    // Trade Republic's statement books its cash.
+    CHECK(sheetSet("BK;bk-t;depot:tr;2030-01-05;1000"));
+    CHECK_NEAR(net(), before + 232, 0.005);
+    CHECK(sheetSet("BK;bk-n;depot:nowhere;2030-01-05;1000"));   // no row names it
+    CHECK_NEAR(net(), before + 232, 0.005);
+    // No bank account's figure moves, and without the entries all is as before.
+    CHECK(coreQuery("BANK").front() == banks.front());
+    CHECK(sheetDelete("BKbk-f") && sheetDelete("BKbk-t") && sheetDelete("BKbk-n"));
+    CHECK(coreQuery("BANK") == banks && coreQuery("BANKSERIES") == days);
+    CHECK_NEAR(net(), before, 1e-9);
     // The user's answer wins, and taking it back brings the found one again.
     CHECK(sheetSet("OA;oa-1;" + tr + ";-;NONE"));
     out = coreQuery("FLOWS");

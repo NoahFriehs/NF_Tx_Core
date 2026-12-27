@@ -234,6 +234,10 @@ public:
 private:
     //! The bank anchors of the sheet in the Bank module's shape.
     std::vector<Bank::Anchor> bankAnchorsLocked() const;
+    //! One "depot:" balance entry with what moved its cash; [booked] = a file books that cash already.
+    Bank::DepotCash depotCashLocked(const BankBalance &entry, bool &booked) const;
+    //! The entered depot balances the net worth counts: no file books that cash, and rows name the depot.
+    std::vector<Bank::DepotCash> countedDepotCashLocked() const;
     //! The net-worth "tracked assets": the wallets incl. the EUR buffer +
     //! the bank accounts' balances. Caller holds mutexData.
     double trackedAssetsLocked();

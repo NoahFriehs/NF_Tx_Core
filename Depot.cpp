@@ -80,6 +80,11 @@ std::string placeOf(const TransactionData &d, long double delta, const Names &na
     return named(delta < 0 ? payerOf(d) : keyOf(d), names);
 }
 
+//! The place of a trade's money: it paid for a buy, a sale's arrived there.
+std::string moneyPlaceOf(const Trade &trade, const TransactionData &d, const Names &names) {
+    return named(trade.sale ? keyOf(d) : payerOf(d), names);
+}
+
 std::string balanceText(long double balance) {
     const double v = static_cast<double>(balance);
     return SheetSerde::formatDecimalSigned(std::fabs(v) < kResidue ? 0.0 : v);
@@ -220,8 +225,7 @@ std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const 
         if (!trade) continue;
         const int month = (d.transactionDate.tm_year + 1900) * 12 + d.transactionDate.tm_mon;
         if (month < fromMonth || month > toMonth) continue;
-        // The place of the money: it paid for a buy, a sale's arrived there.
-        if (named(trade->sale ? keyOf(d) : payerOf(d), names) != depot) continue;
+        if (moneyPlaceOf(*trade, d, names) != depot) continue;
         if (!trade->rated) {
             ++unrated;
             continue;
@@ -240,6 +244,32 @@ std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const 
         out.push_back("FB;" + SheetSerde::escapeField(coin) + ";" + eurOf(t.bought) + ";" + eurOf(t.sold) + ";" +
                       std::to_string(t.buys) + ";" + std::to_string(t.sales));
     if (unrated > 0) out.push_back("FB;-;" + std::to_string(unrated));
+    return out;
+}
+
+std::map<std::string, long long> tradedByDay(const std::vector<BaseTransaction> &ledger, const std::string &depot,
+                                             const Names &names) {
+    std::map<std::string, long long> out;
+    for (const auto &tx: ledger) {
+        const TransactionData d = tx.getTransactionData();
+        const auto trade = tradeOf(tx, d);
+        if (!trade || !trade->rated || trade->cents == 0 || moneyPlaceOf(*trade, d, names) != depot) continue;
+        out[DateUtil::isoDay(DateUtil::epochDay(d.transactionDate))] += trade->sale ? trade->cents : -trade->cents;
+    }
+    return out;
+}
+
+std::map<std::string, long double> cashByDay(const std::map<std::string, Wallet> &wallets, const std::string &depot,
+                                             const Names &names) {
+    std::map<std::string, long double> out;
+    const auto it = wallets.find("EUR");
+    if (it == wallets.end() || !it->second.hasLedger()) return out;
+    const auto &rows = it->second.transactionsView();
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const TransactionData d = rows[i].getTransactionData();
+        const long double delta = it->second.deltaAt(i).balance;
+        if (placeOf(d, delta, names) == depot) out[DateUtil::isoDay(DateUtil::epochDay(d.transactionDate))] += delta;
+    }
     return out;
 }
 
