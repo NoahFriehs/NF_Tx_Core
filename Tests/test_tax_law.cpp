@@ -180,6 +180,129 @@ void testLotsAcrossOwnWallets() {
     CHECK_NEAR(fieldOf(spec, "TY;2021;", 9), 300.0, 1e-6);
 }
 
+//! A lot row of one exchange account or wallet ([where] is its own pool).
+std::string lotRow(const char *ts, const char *where, const char *label, const char *out, const char *outQty, const char *in,
+                   const char *inQty) {
+    return bpLine(ts, where, label, out, outQty, in, inQty, "", "", "", "", "API", where);
+}
+
+Lines lotTax(const Lines &rows, const std::string &prices = "", const std::set<int> &neuFirst = {}) {
+    Lines data{blockPitHeader()};
+    data.insert(data.end(), rows.begin(), rows.end());
+    return Tax::compute(buildTmFromBlockPitLines(data)->getTaxRows(), prices, {}, {}, {}, 0, neuFirst);
+}
+
+void testLotsOfSeveralWallets() {
+    SECTION("tax law: a sale larger than its wallet takes old coins and their cost from the other one");
+    const auto old = lotTax({lotRow("01.06.2020 10:00:00", "Kraken", "Trade", "EUR", "50", "ETH", "1"),
+                             lotRow("02.06.2020 10:00:00", "Ledger", "Trade", "EUR", "30", "ETH", "1"),
+                             lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "2", "EUR", "200")});
+    CHECK(has(old, "TD;2024-06-01;ETH;2;200;80;120;ALT"));
+    CHECK(!any(old, "TW;UNCOVERED"));
+
+    SECTION("tax law: the same for coins held at most a year under the old rule");
+    const auto spec = lotTax({lotRow("01.02.2021 10:00:00", "Kraken", "Trade", "EUR", "50", "ETH", "1"),
+                              lotRow("02.02.2021 10:00:00", "Ledger", "Trade", "EUR", "30", "ETH", "1"),
+                              lotRow("01.06.2021 10:00:00", "Kraken", "Trade", "ETH", "2", "EUR", "200")});
+    CHECK(has(spec, "TD;2021-06-01;ETH;2;200;80;120;SPEC"));
+
+    SECTION("tax law: a missing purchase rate marks the year of the sale, wherever the coin lay");
+    const std::string sale = lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "2", "EUR", "200");
+    const Lines two{lotRow("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "50", "ETH", "1"),
+                    lotRow("02.06.2023 10:00:00", "Ledger", "Trade", "USD", "30", "ETH", "1"), sale};
+    CHECK(has(lotTax(two), "TW;INCOMPLETE;2024;1"));
+    CHECK(!any(lotTax(two, "FX;USD;2023-06-02;0.9"), "TW;INCOMPLETE"));
+    // Moved before the sale: the mark travels with the coin.
+    const auto moved = lotTax({lotRow("01.06.2022 10:00:00", "Kraken", "Trade", "USD", "50", "ETH", "1"),
+                               lotRow("02.06.2023 10:00:00", "Kraken", "Withdrawal", "ETH", "1", "", ""),
+                               lotRow("02.06.2023 10:05:00", "Ledger", "Deposit", "", "", "ETH", "1"),
+                               lotRow("01.06.2024 10:00:00", "Ledger", "Trade", "ETH", "1", "EUR", "200")});
+    CHECK(has(moved, "TW;INCOMPLETE;2024;1"));
+    // Everything sold: a later purchase starts without the mark.
+    const auto again = lotTax({lotRow("01.06.2022 10:00:00", "Kraken", "Trade", "USD", "50", "ETH", "1"),
+                               lotRow("01.09.2022 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "60"),
+                               lotRow("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "70", "ETH", "1"),
+                               lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "200")});
+    CHECK(has(again, "TW;INCOMPLETE;2022;1"));
+    CHECK(!has(again, "TW;INCOMPLETE;2024;1"));
+    CHECK(has(again, "TD;2024-06-01;ETH;1;200;70;130;NEU"));
+    // The same when the last coins were moved away.
+    const auto left = lotTax({lotRow("01.06.2022 10:00:00", "Kraken", "Trade", "USD", "50", "ETH", "1"),
+                              lotRow("02.06.2022 10:00:00", "Kraken", "Withdrawal", "ETH", "1", "", ""),
+                              lotRow("02.06.2022 10:05:00", "Ledger", "Deposit", "", "", "ETH", "1"),
+                              lotRow("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "70", "ETH", "1"),
+                              lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "200")});
+    CHECK(!has(left, "TW;INCOMPLETE;2024;1"));
+    // A coin held at most a year under the old rule carries its mark too.
+    const auto specUnpriced = lotTax({lotRow("01.12.2020 10:00:00", "Kraken", "Trade", "USD", "50", "ETH", "1"),
+                                      lotRow("01.06.2021 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "200")});
+    CHECK(has(specUnpriced, "TW;INCOMPLETE;2021;1"));
+}
+
+void testLotsOfSeveralPurchases() {
+    SECTION("tax law: a move over several old purchases takes the oldest first and splits the last");
+    const auto old = lotTax({lotRow("01.06.2020 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                             lotRow("01.07.2020 10:00:00", "Kraken", "Trade", "EUR", "300", "ETH", "1"),
+                             lotRow("02.06.2023 10:00:00", "Kraken", "Withdrawal", "ETH", "1.5", "", ""),
+                             lotRow("02.06.2023 10:05:00", "Ledger", "Deposit", "", "", "ETH", "1.5"),
+                             lotRow("01.06.2024 10:00:00", "Ledger", "Trade", "ETH", "1.5", "EUR", "600"),
+                             lotRow("02.06.2024 10:00:00", "Kraken", "Trade", "ETH", "0.5", "EUR", "200")});
+    CHECK(has(old, "TD;2024-06-01;ETH;1.5;600;250;350;ALT"));
+    CHECK(has(old, "TD;2024-06-02;ETH;0.5;200;150;50;ALT"));
+
+    SECTION("tax law: a partly moved new coin takes its share of the average cost");
+    const auto neu = lotTax({lotRow("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "2"),
+                             lotRow("02.06.2023 10:00:00", "Kraken", "Withdrawal", "ETH", "0.5", "", ""),
+                             lotRow("02.06.2023 10:05:00", "Ledger", "Deposit", "", "", "ETH", "0.5"),
+                             lotRow("01.06.2024 10:00:00", "Ledger", "Trade", "ETH", "0.5", "EUR", "80"),
+                             lotRow("02.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1.5", "EUR", "120")});
+    CHECK(has(neu, "TD;2024-06-01;ETH;0.5;80;25;55;NEU"));
+    CHECK(has(neu, "TD;2024-06-02;ETH;1.5;120;75;45;NEU"));
+
+    SECTION("tax law: a move stops at its quantity, the rest of the last purchase stays behind");
+    // Kraken 2 for 400, Ledger 1 for 800. 1.5 moved: Kraken keeps 0.5 for 100, Ledger holds 2.5 for 1100.
+    const auto rest = lotTax({lotRow("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                              lotRow("02.06.2023 10:00:00", "Kraken", "Trade", "EUR", "300", "ETH", "1"),
+                              lotRow("03.06.2023 10:00:00", "Ledger", "Trade", "EUR", "800", "ETH", "1"),
+                              lotRow("04.06.2023 10:00:00", "Kraken", "Withdrawal", "ETH", "1.5", "", ""),
+                              lotRow("04.06.2023 10:05:00", "Ledger", "Deposit", "", "", "ETH", "1.5"),
+                              lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "0.5", "EUR", "300"),
+                              lotRow("02.06.2024 10:00:00", "Ledger", "Trade", "ETH", "2.5", "EUR", "1500")});
+    CHECK(has(rest, "TD;2024-06-01;ETH;0.5;300;100;200;NEU"));
+    CHECK(has(rest, "TD;2024-06-02;ETH;2.5;1500;1100;400;NEU"));
+
+    SECTION("tax law: two purchases of one day leave in the order they came");
+    const auto day = lotTax({lotRow("01.06.2020 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                             lotRow("01.06.2020 12:00:00", "Kraken", "Trade", "EUR", "300", "ETH", "1"),
+                             lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "400")});
+    CHECK(has(day, "TD;2024-06-01;ETH;1;400;100;300;ALT"));
+
+    SECTION("tax law: new coins first, then the old ones when the new do not reach");
+    const auto first = lotTax({lotRow("01.06.2020 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                               lotRow("01.06.2023 10:00:00", "Kraken", "Trade", "EUR", "300", "ETH", "1"),
+                               lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1.5", "EUR", "600")}, "", {2024});
+    CHECK(has(first, "TD;2024-06-01;ETH;1;400;300;100;NEU"));
+    CHECK(has(first, "TD;2024-06-01;ETH;0.5;200;50;150;ALT"));
+}
+
+void testLotBoundaryDays() {
+    SECTION("tax law: a coin bought on 1 March 2021 is new, one of 28 February old");
+    const auto lines = lotTax({lotRow("28.02.2021 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                               lotRow("01.03.2021 10:00:00", "Ledger", "Trade", "EUR", "100", "ETH", "1"),
+                               lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "200"),
+                               lotRow("02.06.2024 10:00:00", "Ledger", "Trade", "ETH", "1", "EUR", "200")});
+    CHECK(has(lines, "TD;2024-06-01;ETH;1;200;100;100;ALT"));
+    CHECK(has(lines, "TD;2024-06-02;ETH;1;200;100;100;NEU"));
+
+    SECTION("tax law: the old rule taxes a sale up to one year after the purchase, a day later it is free");
+    const auto year = lotTax({lotRow("10.06.2020 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                              lotRow("10.06.2021 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "200")});
+    CHECK(has(year, "TD;2021-06-10;ETH;1;200;100;100;SPEC"));
+    const auto later = lotTax({lotRow("09.06.2020 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                               lotRow("10.06.2021 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "200")});
+    CHECK(has(later, "TD;2021-06-10;ETH;1;200;100;100;ALT"));
+}
+
 void testAssetKinds() {
     SECTION("tax law: an Irish share is no fund, a German fund is one, a certificate is a derivative");
     const auto share = Tax::compute(depotRows({"2023-01-10;Buy;IE000S9YS762;1;300.00;Linde plc"}), "", {}, {}, {}, 2025);
@@ -454,6 +577,9 @@ void testTaxLaw() {
     testForeignCredit();
     testLimitCountsEveryIncome();
     testLotsAcrossOwnWallets();
+    testLotsOfSeveralWallets();
+    testLotsOfSeveralPurchases();
+    testLotBoundaryDays();
     testAssetKinds();
     testSaleKennzahl();
     testCryptoFees();
