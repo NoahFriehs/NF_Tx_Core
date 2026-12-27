@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 
+#include "E1kv.h"
 #include "SheetSerde.h"
 #include "Util/Date.h"
 #include "Util/Text.h"
@@ -603,12 +604,12 @@ struct Computation {
                         uncovered[e.coin] += e.qty - sold;
                         ++uncoveredSales[year];
                     }
-                    auto sale = [&](double qty, double share, double cost, const char *tag) {
+                    auto sale = [&](double qty, double share, double cost, const std::string &tag) {
                         secDisposals.push_back("TSD;" + day + ";" + e.coin + ";" + num(qty) + ";" + num(share) + ";" +
-                                               num(cost) + ";" + num(share - cost) + tag);
+                                               num(cost) + ";" + num(share - cost) + ";" + tag);
                     };
                     const double altShare = altSold > 0 ? proceeds * altSold / e.qty : 0;
-                    if (altSold > 0) sale(altSold, altShare, altBasis, ";ALT");
+                    if (altSold > 0) sale(altSold, altShare, altBasis, "ALT");
                     ++sy.disposals;
                     if (e.qty - altSold > 1e-9) {
                         const double share = proceeds - altShare;
@@ -618,7 +619,9 @@ struct Computation {
                         if (kindOf(e.coin) == AssetKind::Derivative)
                             (gain >= 0 ? scope.derivGains : scope.derivLosses) += std::fabs(gain);
                         if (e.statementSale && gain > 0.005 && e.day >= kWithheldFromDay) taxedSales.push_back({year, e.day});
-                        sale(e.qty - altSold, share, basis, "");
+                        const int kz = E1kv::securitySaleKennzahl(year, &scope == &sy.domestic,
+                                                                  kindOf(e.coin) == AssetKind::Derivative, gain);
+                        sale(e.qty - altSold, share, basis, kz > 0 ? std::to_string(kz) : "-");
                     }
                     note("SSELL:" + y4, e.id);
                     if (e.qty - sold > 1e-9) note("UNCOVERED:" + e.coin, e.id);

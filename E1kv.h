@@ -62,6 +62,10 @@ constexpr double kCreditableWhtRate = 0.15;
 std::vector<std::string> compute(const std::vector<std::string> &taxLines,
                                  const std::map<int, double> &foreignWht = {});
 
+//! The Kennzahl a taxed security sale of [year] goes into (point 1.3.2 / 1.3.3);
+//! 0 = the year is before the first checked form.
+int securitySaleKennzahl(int year, bool withheld, bool derivative, double gain);
+
 } // namespace E1kv
 
 #endif //NF_TX_CORE_E1KV_H

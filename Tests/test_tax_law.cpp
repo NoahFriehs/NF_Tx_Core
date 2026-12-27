@@ -214,8 +214,29 @@ void testAssetKinds() {
     // 10 old ones free; of the 5 new ones 500 of proceeds against 250.
     CHECK_NEAR(fieldOf(old, "TS;2024;", 2), 250.0, 1e-9);
     CHECK(has(old, "TSD;2024-01-10;US0378331005;10;1000;100;900;ALT"));
-    CHECK(has(old, "TSD;2024-01-10;US0378331005;5;500;250;250"));
+    CHECK(has(old, "TSD;2024-01-10;US0378331005;5;500;250;250;994"));
     CHECK(!any(old, "TW;UNCOVERED"));
+}
+
+void testSaleKennzahl() {
+    SECTION("tax law: a security sale names the Kennzahl its gain or loss goes into");
+    const Lines rows{"2024-01-10;Buy;US0378331005;10;1000.00;Apple", "2024-02-10;Sell;US0378331005;4;500.00;Apple",
+                     "2024-03-10;Sell;US0378331005;4;300.00;Apple", "2024-01-10;Buy;DE000HD0AB12;2;100.00;Knock-Out",
+                     "2024-02-11;Sell;DE000HD0AB12;1;80.00;Knock-Out", "2024-03-11;Sell;DE000HD0AB12;1;20.00;Knock-Out"};
+    const std::map<std::string, Tax::AssetKind> kinds{{"DE000HD0AB12", Tax::AssetKind::Derivative}};
+    const auto own = Tax::compute(depotRows(rows), "", {}, {}, {}, 2025, {}, kinds);
+    CHECK(has(own, "TSD;2024-02-10;US0378331005;4;500;400;100;994"));
+    CHECK(has(own, "TSD;2024-03-10;US0378331005;4;300;400;-100;892"));
+    CHECK(has(own, "TSD;2024-02-11;DE000HD0AB12;1;80;50;30;995"));
+    CHECK(has(own, "TSD;2024-03-11;DE000HD0AB12;1;20;50;-30;896"));
+    // The rows of a Kennzahl add up to it.
+    const auto kv = E1kv::compute(own);
+    CHECK(any(kv, "KZ;2024;994;100.00;") && any(kv, "KZ;2024;892;100.00;"));
+    CHECK(any(kv, "KZ;2024;995;30.00;") && any(kv, "KZ;2024;896;30.00;"));
+    CHECK(E1kv::securitySaleKennzahl(2025, true, false, 1.0) == 981 && E1kv::securitySaleKennzahl(2025, true, false, -1.0) == 891);
+    CHECK(E1kv::securitySaleKennzahl(2025, true, true, 1.0) == 982 && E1kv::securitySaleKennzahl(2025, true, true, -1.0) == 895);
+    // Before the first checked form there is no number to name.
+    CHECK(E1kv::securitySaleKennzahl(2020, false, false, 1.0) == 0);
 }
 
 void testCryptoFees() {
@@ -384,6 +405,7 @@ void testTaxLaw() {
     testLimitCountsEveryIncome();
     testLotsAcrossOwnWallets();
     testAssetKinds();
+    testSaleKennzahl();
     testCryptoFees();
     testPlatformRewards();
 }

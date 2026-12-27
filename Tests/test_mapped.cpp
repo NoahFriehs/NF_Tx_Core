@@ -218,7 +218,7 @@ static void testMappedBroker() {
                                 domestic) == 2);
         const auto tax = Tax::compute(sale.getTransactions(), "");
         const auto has = [&](const std::string &line) { return std::find(tax.begin(), tax.end(), line) != tax.end(); };
-        CHECK(has("TSD;2025-03-01;IE00B4L5Y983;10;2000;1000;1000"));
+        CHECK(has("TSD;2025-03-01;IE00B4L5Y983;10;2000;1000;1000;981"));
         CHECK(has("TK;2025;D;1000;0;0;0;0;0;275;0;0;0"));
         // The money is what moved: 1001.50 paid, 1722.50 received.
         CHECK_NEAR(static_cast<double>(sale.getWallets().at("IE00B4L5Y983").getMoneySpent()), 1001.5 - 1722.5, 1e-9);

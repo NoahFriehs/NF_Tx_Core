@@ -835,11 +835,11 @@ void testTaxSecurities() {
         // kest = 27.5 % of (39 - 50 + 10 + 10) + 25 % of 10; withheld =
         // 5.50 + 2.50 + 2.75 + 2.75.
         CHECK(has("TS;2025;39;50;10;10;19;4.975;13.5;WITHHELD;2;10"));
-        CHECK(has("TSD;2025-06-01;IE00B4L5Y983;1;150;111;39"));
+        CHECK(has("TSD;2025-06-01;IE00B4L5Y983;1;150;111;39;981"));
         CHECK(has("TW;NETSALE;2025;1"));
         CHECK(has("TDF;2024;IE00B4L5Y983;-"));     // held at the end of 2024, nothing entered
-        CHECK(has("TSD;2024-09-01;IE00B4L5Y983;5;650;550;100"));
-        CHECK(has("TSD;2025-03-01;IE00B4L5Y983;5;500;550;-50"));
+        CHECK(has("TSD;2024-09-01;IE00B4L5Y983;5;650;550;100;994"));
+        CHECK(has("TSD;2025-03-01;IE00B4L5Y983;5;500;550;-50;892"));
         CHECK(has("TW;DEEMED;2024;0"));            // a fund held over the end of 2024
         CHECK(!has("TW;DEEMED;2025;0"));           // the broker withholds from 2025
         CHECK(has("TI;SSELL:2024;900002"));
@@ -864,7 +864,7 @@ void testTaxSecurities() {
         CHECK(hasD("TS;2024;100;0;20;0;150;41.25;0;OWED;1;30"));
         CHECK(hasD("TDF;2024;IE00B4L5Y983;30"));
         CHECK(!hasD("TW;DEEMED;2024;0"));
-        CHECK(hasD("TSD;2025-03-01;IE00B4L5Y983;5;500;560;-60"));
+        CHECK(hasD("TSD;2025-03-01;IE00B4L5Y983;5;500;560;-60;892"));
         CHECK(hasD("TS;2025;37;60;10;10;7;2.5;13.5;WITHHELD;2;10"));
         // An entry for a fund not held at that year's end changes nothing.
         CHECK(Tax::compute(rows, "", deemed2023) == out);
@@ -1545,9 +1545,9 @@ void testTaxAustrianRules() {
                 row("2024-04-01 10:00:00", -5, -1000, "crypto_viban_exchange", "tr", 1000),
         };
         const auto out = Tax::compute(rows, "");
-        CHECK(hasLine(out, "TSD;2024-03-01;IE00B4L5Y983;10;2000;1000;1000"));
+        CHECK(hasLine(out, "TSD;2024-03-01;IE00B4L5Y983;10;2000;1000;1000;994"));
         // The TR depot is empty: the flatex average (300 a share) answers.
-        CHECK(hasLine(out, "TSD;2024-04-01;IE00B4L5Y983;5;1000;1500;-500"));
+        CHECK(hasLine(out, "TSD;2024-04-01;IE00B4L5Y983;5;1000;1500;-500;892"));
         CHECK(std::none_of(out.begin(), out.end(),
                            [](const std::string &l) { return l.rfind("TW;UNCOVERED;", 0) == 0; }));
     }
@@ -1811,7 +1811,7 @@ void testTradeRepublicStatement() {
         CHECK_NEAR(static_cast<double>(tm.getWallets().at("LU3176111881").getBalance()), 0.0, 1e-12);
         // The buy is in the row list too, or the tax sees a sale without a purchase.
         const auto tax = Tax::compute(tm.getTaxRows(), "");
-        CHECK(std::find(tax.begin(), tax.end(), "TSD;2025-03-05;LU3176111881;1.01;103.29;102;1.29") != tax.end());
+        CHECK(std::find(tax.begin(), tax.end(), "TSD;2025-03-05;LU3176111881;1.01;103.29;102;1.29;994") != tax.end());
         for (const auto &l: tax) CHECK(l.rfind("TW;UNCOVERED", 0) != 0);
         checkLedgersSurviveLoad(tm, "tr_private_markets");
     }
@@ -1938,8 +1938,8 @@ void testTradeRepublicExport() {
         CHECK(has("TS;2025;105;0;4;2;121;33.225;34.05;WITHHELD;2;10"));
         // The order fee is neither cost nor a deduction from the proceeds;
         // the deemed income raised the basis.
-        CHECK(has("TSD;2025-08-01;IE00B4L5Y983;2;300;205;95"));
-        CHECK(has("TSD;2025-08-02;LU3176111881;1;110;100;10"));
+        CHECK(has("TSD;2025-08-01;IE00B4L5Y983;2;300;205;95;981"));
+        CHECK(has("TSD;2025-08-02;LU3176111881;1;110;100;10;981"));
         // The fee rides in the notes after the currency (save, export, cloud).
         size_t feeRows = 0;
         for (const auto &tx: tm.getTransactions()) {

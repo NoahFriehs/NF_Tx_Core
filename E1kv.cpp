@@ -226,4 +226,10 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
     return out;
 }
 
+int securitySaleKennzahl(int year, bool withheld, bool derivative, double gain) {
+    if (year < kFirstFormYear) return 0;
+    if (derivative) return withheld ? (gain >= 0 ? 982 : 895) : (gain >= 0 ? 995 : 896);
+    return withheld ? (gain >= 0 ? 981 : 891) : (gain >= 0 ? 994 : 892);
+}
+
 } // namespace E1kv

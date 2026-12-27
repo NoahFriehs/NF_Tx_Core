@@ -143,8 +143,8 @@ std::vector<std::string> needs(const std::vector<BaseTransaction> &rows, int thi
 //!       year's price gain, at least 10 % of the year-end price (an upper
 //!       bound); NONE = no price
 //!   "TDC;<year>;<isin>;<eur>" an entry for a covered year: not counted
-//!   "TSD;<YYYY-MM-DD>;<isin>;<qty>;<proceeds>;<basis>;<gain>[;ALT]" per
-//!       security sale; ALT = the part bought before 2011 (derivatives:
+//!   "TSD;<YYYY-MM-DD>;<isin>;<qty>;<proceeds>;<basis>;<gain>;<Kennzahl|-|ALT>" per
+//!       security sale (Kennzahl: E1kv::securitySaleKennzahl); ALT = the part bought before 2011 (derivatives:
 //!       before April 2012), tax-free and in no total
 //!   "TW;<code>;<subject>;<value>" warnings: UNCOVERED (coin or ISIN, qty sold
 //!       beyond the known lots - basis 0), NOPRICE (cur or coin, day - valued
