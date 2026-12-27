@@ -317,11 +317,16 @@ Flow::Input DataHolder::flowInputLocked(const std::string &ownIbans) const {
         if (!t.rejected) Flow::kindFromToken(m.kind, t.kind);
         in.taught.push_back(std::move(t));
     }
-    for (const auto &a: sheet_.getOwnAccounts()) in.ownIbans.insert(a.iban);
+    for (const auto &a: sheet_.getOwnAccounts()) {
+        const Flow::OwnUse use = a.use == "INVEST" ? Flow::OwnUse::Invest
+                                 : a.use == "CARD" ? Flow::OwnUse::Card
+                                 : a.use == "NONE" ? Flow::OwnUse::NotMine : Flow::OwnUse::Own;
+        in.ownAccounts[a.iban] = {use, a.label};
+    }
     in.categoryOverrides = sheet_.overrideMap();
     in.aliases = sheet_.aliasMap();
     for (const auto &iban: TextUtil::splitRaw(ownIbans, '|'))
-        if (!iban.empty()) in.ownIbans.insert(iban);
+        if (!iban.empty()) in.ownAccounts[iban] = {};
     return in;
 }
 

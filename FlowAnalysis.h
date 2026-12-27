@@ -78,12 +78,24 @@ struct Mandate {
     bool raised = false;
 };
 
+//! What the user keeps another account for: what a transfer no broker row
+//! explains is. Own = a move between own accounts; Invest = an investment
+//! (a broker without an import); Card = spending, a move once a card import
+//! covers the month (its payments are the spending then); NotMine = the
+//! user's answer to a suggestion, the account counts like any partner's.
+enum class OwnUse { Own, Invest, Card, NotMine };
+
+struct OwnAccountUse {
+    OwnUse use = OwnUse::Own;
+    std::string label;   // may be empty
+};
+
 struct Input {
     const std::vector<BaseTransaction> *card = nullptr;     // the card ledger (bank rows included)
     const std::vector<BaseTransaction> *ledger = nullptr;   // the exchange / broker rows
     std::vector<Taught> taught;
-    //! The user's other own IBANs (the imported own IBAN column adds itself).
-    std::set<std::string> ownIbans;
+    //! The user's other accounts by IBAN (the imported own IBAN column adds itself).
+    std::map<std::string, OwnAccountUse> ownAccounts;
     //! The user's merchant categories and merges (the card spend's categories).
     std::map<std::string, SpendCategory> categoryOverrides;
     std::map<std::string, std::string> aliases;
@@ -137,6 +149,9 @@ struct Input {
 //!       figures, only with 12 or more bank months: averaged over the last
 //!       12 months that have rows (<months> of them; a month without rows
 //!       is a missing statement)
+//!   "FQ;<name>;<iban>;<rows>;<eur out>;<firstDay>;<lastDay>" a question: a
+//!       person's name on 3 or more IBANs, one line per IBAN without an answer
+//!       (an "OA" entry), the most money out first
 //!   "FW;FOREIGN;<n>" bank rows in another currency without an EUR rate (left out);
 //!   "FW;NOBANK" no bank rows at all
 std::vector<std::string> lines(const Input &input);

@@ -176,12 +176,15 @@ struct BankBalance {
     double eur = 0;       // signed: an overdrawn account is negative
 };
 
-//! One of the user's own accounts at another bank (kind "OA"): a transfer
-//! to or from its IBAN is internal in the cash flows.
+//! One of the user's own accounts at another bank (kind "OA"): what a
+//! transfer to or from its IBAN is in the cash flows follows its [use]
+//! (Flow::OwnUse).
 struct OwnAccount {
     std::string id;
     std::string iban;    // upper case, no spaces
     std::string label;   // may be empty
+    //! "INVEST", "CARD" or "NONE" (not the user's account); empty = a plain own account.
+    std::string use;
 };
 
 //! The user's ruling on one bank row's cash flow (kind "FL", see

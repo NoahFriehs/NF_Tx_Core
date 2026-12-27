@@ -1185,7 +1185,84 @@ static void testFlowCashMachines() {
     DataHolder::getInstance().resetForTests();
 }
 
+//! What the user keeps an own account for decides what an unexplained
+//! transfer to it is.
+static void testFlowAccountPurpose() {
+    const std::string iban = "AT000000000000000055";
+    const auto load = [&](const std::string &sheetLine, bool curve) {
+        DataHolder::getInstance().resetForTests();
+        CHECK(initWithData({kStmkHeader,
+                            bankRow("03.12.2024", "Me", iban, "-80,00", "", "P0"),
+                            bankRow("05.01.2025", "Me", iban, "-700,00", "", "P1"),
+                            bankRow("09.01.2025", "Me", iban, "50,00", "", "P2")},
+                           Mode::Custom, "tests.log", 0));
+        if (curve) CHECK(appendWithData(curveLines(), Mode::CurveCard, "tests.log", 0));
+        if (!sheetLine.empty()) CHECK(sheetSet(sheetLine));
+        return coreQuery("FLOWS");
+    };
+    SECTION("flows: an account kept for investing takes investments, under its name");
+    auto out = load("OA;oa-1;" + iban + ";Flatex;INVEST", false);
+    CHECK(monthLine(out, "2025-01") == "FM;2025-01;0;0;0;0;650;0;-650;1");
+    CHECK((withPrefix(out, "FD;INVEST;") == std::vector<std::string>{"FD;INVEST;Flatex;730;3;2024-12-03;2025-01-09"}));
+    CHECK(withPrefix(out, "FU;").empty());
+
+    SECTION("flows: a card account's transfers are spending until its payments are imported");
+    out = load("OA;oa-1;" + iban + ";Card;CARD", false);
+    CHECK(monthLine(out, "2025-01") == "FM;2025-01;0;650;0;0;0;0;-650;1");
+    CHECK(withPrefix(out, "FU;").empty());   // the user said what it is
+    CHECK(withPrefix(coreQuery("MERCHANTS;2025-01"), "MER;Card;").size() == 1);
+    out = load("OA;oa-1;" + iban + ";Card;CARD", true);   // Curve payments of January and February
+    CHECK(monthLine(out, "2025-01") == "FM;2025-01;0;42.5;0;0;0;650;-42.5;1");
+    CHECK(monthLine(out, "2024-12") == "FM;2024-12;0;80;0;0;0;0;-80;1");
+
+    SECTION("flows: an account that is not the user's stays what it was");
+    const auto plain = load("", false);
+    out = load("OA;oa-1;" + iban + ";-;NONE", false);
+    CHECK(monthLine(out, "2025-01") == monthLine(plain, "2025-01"));
+    CHECK(withPrefix(out, "FD;INTERNAL;").empty());
+
+    SECTION("sheet: an own account's purpose, the plain one in the line older builds read");
+    CHECK(sheetSet("OA;oa-1;" + iban + ";-;CARD"));
+    CHECK(sheetList("OA") == std::vector<std::string>{"OA;oa-1;" + iban + ";-;CARD"});
+    CHECK(sheetSet("OA;oa-1;" + iban + ";-;OWN"));
+    CHECK(sheetList("OA") == std::vector<std::string>{"OA;oa-1;" + iban + ";-"});
+    CHECK(!sheetSet("OA;oa-1;" + iban + ";-;SPARE"));
+    CHECK(!sheetSet("OA;oa-1;" + iban + ";-;"));
+    DataHolder::getInstance().resetForTests();
+}
+
+//! One person's name on several IBANs is offered as the user's own accounts.
+static void testFlowSuggestedAccounts() {
+    SECTION("flows: a person's name on three accounts is suggested, a company's or two are not");
+    DataHolder::getInstance().resetForTests();
+    const std::string a = "AT000000000000000061", b = "DE000000000000000062", c = "LT000000000000000063", d = "MT000000000000000064";
+    CHECK(initWithData({kStmkHeader,
+                        bankRow("05.01.2025", "Erika Muster", a, "-100,00", "", "S1"),
+                        bankRow("06.01.2025", "ERIKA  MUSTER", b, "-400,00", "", "S2"),
+                        bankRow("07.02.2025", "Erika Muster", b, "-50,00", "", "S3"),
+                        bankRow("08.02.2025", "Erika Muster", c, "20,00", "", "S4"),
+                        bankRow("09.02.2025", "Max Beispiel", "AT000000000000000071", "-5,00", "", "S5"),
+                        bankRow("10.02.2025", "Max Beispiel", "AT000000000000000072", "-5,00", "", "S6"),
+                        bankRow("11.02.2025", "Muster Handel GmbH", "AT000000000000000073", "-5,00", "", "S7"),
+                        bankRow("12.02.2025", "Muster Handel GmbH", "AT000000000000000074", "-5,00", "", "S8"),
+                        bankRow("13.02.2025", "Muster Handel GmbH", "AT000000000000000075", "-5,00", "", "S9")},
+                       Mode::Custom, "tests.log", 0));
+    CHECK((withPrefix(coreQuery("FLOWS"), "FQ;") == std::vector<std::string>{
+            "FQ;Erika Muster;" + b + ";2;450;2025-01-06;2025-02-07",
+            "FQ;Erika Muster;" + a + ";1;100;2025-01-05;2025-01-05",
+            "FQ;Erika Muster;" + c + ";1;0;2025-02-08;2025-02-08"}));
+    // An account with an answer is not asked about again, the others still are.
+    CHECK(sheetSet("OA;oa-1;" + b + ";-;INVEST"));
+    CHECK(withPrefix(coreQuery("FLOWS"), "FQ;").size() == 2);
+    // Every answer so far "not mine": the name is somebody else's.
+    CHECK(sheetSet("OA;oa-1;" + b + ";-;NONE"));
+    CHECK(withPrefix(coreQuery("FLOWS"), "FQ;").empty());
+    DataHolder::getInstance().resetForTests();
+}
+
 void testFlows() {
+    testFlowAccountPurpose();
+    testFlowSuggestedAccounts();
     testFlowOwnAccountAtABroker();
     testFlowCashMachines();
     testFlowWords();

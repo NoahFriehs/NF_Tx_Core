@@ -471,7 +471,8 @@ std::string BalanceSheet::flowMarkLine(const FlowMark &m) {
 
 bool BalanceSheet::parseOwnAccountLine(const std::string &line, std::string &outId, OwnAccount &out) {
     const std::vector<std::string> f = SheetSerde::splitLine(line);
-    if (f.size() != 4 || f[0] != "OA") return false;
+    if ((f.size() != 4 && f.size() != 5) || f[0] != "OA") return false;
+    if (f.size() == 5 && f[4] != "OWN" && f[4] != "INVEST" && f[4] != "CARD" && f[4] != "NONE") return false;
     outId = f[1];
     if (!IdUtil::isValidId(outId)) return false;
     std::string iban;
@@ -488,11 +489,14 @@ bool BalanceSheet::parseOwnAccountLine(const std::string &line, std::string &out
     out.id = outId;
     out.iban = iban;
     out.label = f[3] == "-" ? "" : f[3];
+    if (f.size() == 5 && f[4] != "OWN") out.use = f[4];
     return true;
 }
 
+//! A plain own account keeps the four fields an older build reads.
 std::string BalanceSheet::ownAccountLine(const OwnAccount &a) {
-    return "OA;" + a.id + ";" + a.iban + ";" + (a.label.empty() ? std::string("-") : SheetSerde::escapeField(a.label));
+    return "OA;" + a.id + ";" + a.iban + ";" + (a.label.empty() ? std::string("-") : SheetSerde::escapeField(a.label)) +
+           (a.use.empty() ? "" : ";" + a.use);
 }
 
 bool BalanceSheet::parseReceivedLine(const std::string &line, std::string &outId, ReceivedMark &out) {

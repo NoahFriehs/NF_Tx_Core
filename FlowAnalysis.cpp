@@ -43,6 +43,8 @@ constexpr double kPartnerShare = 0.5;
 //! An EUR deposit and an equal withdrawal this close are money moved between
 //! two exchange accounts (or a manual balancing pair), not bank money.
 constexpr long long kHopDays = 2;
+//! One person's name on this many IBANs is asked about: the user's own accounts?
+constexpr size_t kSuggestIbans = 3;
 constexpr size_t kMaxUnmatched = 200;
 constexpr size_t kMaxCandidates = 20;
 
@@ -113,7 +115,7 @@ struct BankRow {
     std::string destination;
     std::string taughtId;
     bool rejected = false;
-    bool own = false;       // the partner IBAN is another account of the user
+    const OwnAccountUse *own = nullptr;   // the partner IBAN is another account of the user
 };
 
 long long centsOf(long double v) { return std::llround(static_cast<double>(v) * 100.0); }
@@ -403,6 +405,8 @@ struct Analysis {
     std::vector<Other> others;
     std::vector<CardPay> cards;
     std::vector<SpendRow> cardSpend;
+    //! By normalized IBAN; the bank rows point into it.
+    std::map<std::string, OwnAccountUse> accounts;
     size_t unrated = 0;
 };
 
@@ -445,7 +449,7 @@ void linkExact(Analysis &a, bool own) {
     std::vector<Pair> pairs;
     for (size_t i = 0; i < a.bank.size(); ++i) {
         const BankRow &r = a.bank[i];
-        if (!linkable(r) || r.own != own) continue;
+        if (!linkable(r) || (r.own != nullptr) != own) continue;
         for (size_t j = 0; j < a.others.size(); ++j) {
             const Other &o = a.others[j];
             if (o.used || o.cents != -r.cents) continue;
@@ -548,7 +552,7 @@ void linkCards(Analysis &a) {
 //! paid for (at most its amount, at least kMinCover of it).
 void linkCover(Analysis &a, bool own) {
     for (auto &r: a.bank) {
-        if (!linkable(r) || r.own != own || r.cents >= 0) continue;
+        if (!linkable(r) || (r.own != nullptr) != own || r.cents >= 0) continue;
         std::map<std::string, std::vector<Other *>> bySource;
         for (auto &o: a.others) {
             if (o.used || o.role == Role::Payout || std::llabs(o.day - r.day) > kMatchDays) continue;
@@ -583,14 +587,51 @@ void linkCover(Analysis &a, bool own) {
     }
 }
 
+//! The months (year * 12 + month - 1) a card import covers: from its first
+//! to its last payment. A payment typed in or made with the broker's own card
+//! is no import of the card an account feeds.
+std::set<int> cardMonthsOf(const Analysis &a) {
+    std::map<std::string, std::pair<int, int>> spans;
+    for (const auto &p: a.cards) {
+        if (p.topUp || p.source == RowSourceTag::kManual || p.source == RowSourceTag::kTradeRepublic) continue;
+        const int m = monthIndexOfDay(p.day);
+        const auto it = spans.emplace(p.source, std::make_pair(m, m)).first;
+        it->second = {std::min(it->second.first, m), std::max(it->second.second, m)};
+    }
+    std::set<int> months;
+    for (const auto &[source, span]: spans)
+        for (int m = span.first; m <= span.second; ++m) months.insert(m);
+    return months;
+}
+
+//! The transfers to and from the user's other accounts that no broker row
+//! explained, by what the account is for.
+void bookOwnAccounts(Analysis &a) {
+    const std::set<int> cardMonths = cardMonthsOf(a);
+    for (auto &r: a.bank) {
+        if (r.own == nullptr || !open(r)) continue;
+        if (r.own->use == OwnUse::Invest) {
+            r.kind = Kind::Invest;
+            r.destination = r.own->label;
+        } else if (r.own->use == OwnUse::Card && cardMonths.count(monthIndexOfDay(r.day)) == 0) {
+            r.kind = Kind::Spend;
+            r.refund = r.cents > 0;
+        } else {
+            r.kind = Kind::Internal;
+        }
+    }
+}
+
 Analysis analyze(const Input &in) {
     Analysis a;
     static const std::vector<BaseTransaction> kNone;
     const auto &card = in.card ? *in.card : kNone;
     const auto &ledger = in.ledger ? *in.ledger : kNone;
-    std::set<std::string> own;
-    for (const auto &iban: in.ownIbans) own.insert(normalizeIban(iban));
-    a.bank = bankRowsOf(card, own, a.unrated);
+    std::set<std::string> imported;
+    a.bank = bankRowsOf(card, imported, a.unrated);
+    for (const auto &[iban, account]: in.ownAccounts) a.accounts[normalizeIban(iban)] = account;
+    // The statement's own IBAN needs no answer, whatever the user entered.
+    for (const auto &iban: imported) a.accounts[iban] = {};
     a.others = othersOf(ledger);
     a.cards = cardPaysOf(card);
     std::vector<BaseTransaction> cardOnly;
@@ -599,8 +640,10 @@ Analysis analyze(const Input &in) {
     a.cardSpend = Spending::rowsFrom(cardOnly);
 
     applyTaught(a, in.taught);
-    for (auto &r: a.bank)
-        r.own = !r.iban.empty() && own.count(r.iban) > 0;
+    for (auto &r: a.bank) {
+        const auto it = a.accounts.find(r.iban);
+        if (!r.iban.empty() && it != a.accounts.end() && it->second.use != OwnUse::NotMine) r.own = &it->second;
+    }
     linkExact(a, false);
     linkExact(a, true);
     linkCards(a);
@@ -661,9 +704,7 @@ Analysis analyze(const Input &in) {
         link(r, Kind::Invest, "PARTNER");
         r.destination = it->second.destination;
     }
-    // What no broker row explained moved between the user's own accounts.
-    for (auto &r: a.bank)
-        if (r.own && open(r)) r.kind = Kind::Internal;
+    bookOwnAccounts(a);
     bookTheRest(a.bank);
     // A partner is one destination, named as on its newest row.
     std::map<std::string, std::string> nameOf;
@@ -680,8 +721,8 @@ bool countsAsSpend(const BankRow &r) {
 
 SpendRow spendRowOf(const BankRow &r) {
     SpendRow s;
-    s.merchant = r.partner;
-    s.key = Spending::merchantKey(r.partner);
+    s.merchant = r.own != nullptr && !r.own->label.empty() ? r.own->label : r.partner;
+    s.key = Spending::merchantKey(s.merchant);
     int d;
     DateUtil::civilFromEpochDay(r.day, s.year, s.month, d);
     s.epochDay = r.day;
@@ -943,7 +984,7 @@ void unmatchedLines(const Analysis &a, const std::map<std::string, std::vector<c
                     std::vector<std::string> &out) {
     std::vector<const BankRow *> plain;
     for (const auto &r: a.bank)
-        if (r.kind == Kind::Spend && r.how.empty() && r.taughtId.empty() && !r.refund && r.cents < 0)
+        if (r.kind == Kind::Spend && r.how.empty() && r.taughtId.empty() && !r.refund && r.cents < 0 && r.own == nullptr)
             plain.push_back(&r);
     std::stable_sort(plain.begin(), plain.end(), [](const BankRow *x, const BankRow *y) { return x->cents < y->cents; });
     if (plain.size() > kMaxUnmatched) plain.resize(kMaxUnmatched);
@@ -952,6 +993,64 @@ void unmatchedLines(const Analysis &a, const std::map<std::string, std::vector<c
         const bool recurring = it != outByPartner.end() && steady(it->second);
         out.push_back("FU;" + esc(r->key) + ";" + DateUtil::isoDay(r->day) + ";" + money(r->cents) + ";" +
                       esc(r->partner) + ";" + esc(r->purpose) + ";" + (recurring ? "1" : "0"));
+    }
+}
+
+//! [name] in lower case with single spaces.
+std::string foldedName(const std::string &name) {
+    std::string out;
+    for (const char c: TextUtil::lowerLatin(name)) {
+        const bool space = std::isspace(static_cast<unsigned char>(c)) != 0;
+        if (space && (out.empty() || out.back() == ' ')) continue;
+        out += space ? ' ' : c;
+    }
+    if (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+//! Two words or more and no company form at the end.
+bool personName(const std::string &folded) {
+    return folded.find(' ') != std::string::npos && Spending::merchantKey(folded) == folded;
+}
+
+void suggestionLines(const Analysis &a, std::vector<std::string> &out) {
+    struct Account {
+        size_t rows = 0;
+        long long out = 0, first = 0, last = 0;
+    };
+    struct Person {
+        std::string shown;
+        std::map<std::string, Account> accounts;
+    };
+    std::map<std::string, Person> people;
+    for (const auto &r: a.bank) {   // by day: the newest spelling stays
+        if (r.iban.empty() || r.unrated) continue;
+        Person &p = people[foldedName(r.partner)];
+        p.shown = r.partner;
+        Account &x = p.accounts[r.iban];
+        if (x.rows++ == 0) x.first = r.day;
+        x.last = r.day;
+        if (r.cents < 0) x.out -= r.cents;
+    }
+    for (const auto &[folded, p]: people) {
+        if (p.accounts.size() < kSuggestIbans || !personName(folded)) continue;
+        size_t mine = 0, answered = 0;
+        std::vector<std::pair<std::string, Account>> asked;
+        for (const auto &[iban, x]: p.accounts) {
+            const auto it = a.accounts.find(iban);
+            if (it == a.accounts.end()) {
+                asked.emplace_back(iban, x);
+                continue;
+            }
+            ++answered;
+            if (it->second.use != OwnUse::NotMine) ++mine;
+        }
+        if (answered > 0 && mine == 0) continue;   // somebody else's name
+        std::stable_sort(asked.begin(), asked.end(), [](const auto &x, const auto &y) { return x.second.out > y.second.out; });
+        for (const auto &[iban, x]: asked) {
+            out.push_back("FQ;" + esc(p.shown) + ";" + esc(iban) + ";" + std::to_string(x.rows) + ";" + money(x.out) + ";" +
+                          DateUtil::isoDay(x.first) + ";" + DateUtil::isoDay(x.last));
+        }
     }
 }
 
@@ -1116,6 +1215,7 @@ std::vector<std::string> lines(const Input &input) {
     salaryLines(inByPartner, out);
     feeLines(a, out);
     freshnessLines(input, out);
+    suggestionLines(a, out);
     const Measured m = measuredOf(a);
     if (m.valid) {
         out.push_back("FR;" + SheetSerde::formatCents(m.expensesMonthly) + ";" +
