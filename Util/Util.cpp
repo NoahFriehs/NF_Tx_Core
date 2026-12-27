@@ -306,6 +306,16 @@ namespace {
 const std::string kFeeTag = " | Fee: ";
 const std::string kWithheldTag = " | KESt: ";
 const std::string kAssetClassTag = " | Class: ";
+const std::string kPaidFromTag = " | From: ";
+
+//! The text behind [tag] in the notes; "" = none.
+std::string taggedText(const std::string &notes, const std::string &tag) {
+    const size_t at = notes.find(tag);
+    if (at == std::string::npos) return "";
+    const size_t from = at + tag.size();
+    const size_t end = notes.find(" | ", from);
+    return notes.substr(from, end == std::string::npos ? std::string::npos : end - from);
+}
 
 //! The number behind [tag] in the notes; 0 = none.
 double taggedNumber(const std::string &notes, const std::string &tag) {
@@ -325,12 +335,15 @@ std::string withNotesFee(const std::string &notes, double fee) {
     return notes + kFeeTag + SheetSerde::formatDecimal(fee);
 }
 
-std::string notesAssetClass(const std::string &notes) {
-    const size_t at = notes.find(kAssetClassTag);
-    if (at == std::string::npos) return "";
-    const size_t from = at + kAssetClassTag.size();
-    const size_t end = notes.find(" | ", from);
-    return notes.substr(from, end == std::string::npos ? std::string::npos : end - from);
+std::string notesAssetClass(const std::string &notes) { return taggedText(notes, kAssetClassTag); }
+
+std::string notesPaidFrom(const std::string &notes) { return taggedText(notes, kPaidFromTag); }
+
+std::string withNotesPaidFrom(const std::string &notes, const std::string &place) {
+    if (place.empty()) return notes;
+    std::string plain = place;
+    std::replace(plain.begin(), plain.end(), '|', '/');   // the notes' own separator
+    return notes + kPaidFromTag + plain;
 }
 
 std::string withNotesAssetClass(const std::string &notes, const std::string &cls) {

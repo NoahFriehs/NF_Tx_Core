@@ -1,7 +1,9 @@
 // Depots: the place a row's money or asset sits, and what each place holds.
 #include "test_util.h"
 
+#include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <map>
 
 #include "../Depot.h"
@@ -99,6 +101,52 @@ static void testDepotBalances() {
     clearAll();
 }
 
+//! A trade between two places: money (or a coin) leaves one, the other side arrives at another.
+static void testDepotTradeBetweenPlaces() {
+    SECTION("depots: what leaves in a trade leaves the place that paid");
+    const std::vector<std::string> lines = {
+            kBlockPitHeader,
+            bpLine("23.09.2023 22:00:00", "Bar", "Non-Taxable In", "", "", "EUR", "1120", "", "", "", "c1"),
+            bpLine("24.09.2023 14:18:57", "Cold", "Deposit", "", "", "BTC", "0.045", "", "", "", "c2"),
+            bpLine("24.09.2023 14:18:57", "Bar", "Withdrawal", "EUR", "1120", "", "", "", "", "", "c3"),
+            // The other way round: the coin leaves the wallet, the money arrives elsewhere.
+            bpLine("25.09.2023 10:00:00", "Bar", "Deposit", "", "", "EUR", "600", "", "", "", "c4"),
+            bpLine("25.09.2023 10:00:00", "Cold", "Withdrawal", "BTC", "0.02", "", "", "", "", "", "c5"),
+            // A coin against a coin, at one place: as before.
+            bpLine("26.09.2023 10:00:00", "Cold", "Deposit", "", "", "LTC", "3", "", "", "", "c6"),
+            bpLine("26.09.2023 10:00:00", "Cold", "Withdrawal", "BTC", "0.005", "", "", "", "", "", "c7"),
+    };
+    CHECK(initWithData(lines, Mode::BlockPit, "tests.log", 0));
+    const std::vector<std::string> expected = {
+            "DEP;Cold;BTC;0.02;3;2023-09-24;2023-09-26", "DEP;Bar;EUR;600;3;2023-09-23;2023-09-25",
+            "DEP;Cold;LTC;3;1;2023-09-26;2023-09-26"};
+    CHECK(coreQuery("DEPOTS") == expected);
+    // The money at the bar bought it; the row itself stands where the coin is.
+    CHECK((coreQuery("FLOWBUYS;2023-09;2023-09;Bar") == std::vector<std::string>{"FB;BTC;1120;600;1;1"}));
+    CHECK(coreQuery("FLOWBUYS;2023-09;2023-09;Cold").empty());
+    // It survives a save, and the same file again is no news.
+    const auto dir = (std::filesystem::temp_directory_path() / "nf_depot_payer").string() + "/";
+    CHECK(save(dir));
+    loadData(dir);
+    CHECK(coreQuery("DEPOTS") == expected);
+    const size_t rows = DataHolder::getInstance().getTransactionManager()->getTransactions().size();
+    appendWithData(lines, Mode::BlockPit, "tests.log", 0);
+    CHECK(DataHolder::getInstance().getTransactionManager()->getTransactions().size() == rows);
+    clearAll();
+    std::filesystem::remove_all(dir);
+
+    SECTION("depots: a coin sold from one place takes that place's cost");
+    CHECK(initWithData({kBlockPitHeader,
+                        bpLine("01.01.2024 08:00:00", "Kraken _", "Trade", "EUR", "100", "ETH", "1", "", "", "", "e1"),
+                        bpLine("01.01.2024 09:00:00", "Cold", "Trade", "EUR", "300", "ETH", "1", "", "", "", "e2"),
+                        bpLine("02.01.2024 09:00:00", "Kraken _", "Deposit", "", "", "EUR", "250", "", "", "", "e3"),
+                        bpLine("02.01.2024 09:00:00", "Cold", "Withdrawal", "ETH", "1", "", "", "", "", "", "e4")},
+                       Mode::BlockPit, "tests.log", 0));
+    const auto tax = coreQuery("TAX;");
+    CHECK(std::any_of(tax.begin(), tax.end(), [](const std::string &l) { return l.rfind("TY;2024;0;50;", 0) == 0; }));
+    clearAll();
+}
+
 static void testDepotBuys() {
     SECTION("depots: what a period's money bought at one place");
     CHECK(initWithData({kBlockPitHeader,
@@ -125,6 +173,7 @@ static void testDepotBuys() {
 
 void testDepots() {
     testDepotBuys();
+    testDepotTradeBetweenPlaces();
     testDepotNames();
     testDepotBalances();
 }

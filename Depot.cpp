@@ -9,6 +9,7 @@
 #include "RowSource.h"
 #include "SheetSerde.h"
 #include "Util/Date.h"
+#include "Util/Util.h"
 
 namespace Depot {
 namespace {
@@ -80,6 +81,11 @@ std::string keyOf(const TransactionData &d) {
     return std::string(RowSourceTag::kMapped) + ":" + hash.substr(a, hash.find(':', a) - a);
 }
 
+std::string payerOf(const TransactionData &d) {
+    const std::string from = d.source == RowSourceTag::kBlockPit ? notesPaidFrom(d.notes) : std::string{};
+    return from.empty() ? keyOf(d) : ofIntegration(from);
+}
+
 std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets) {
     struct Held {
         long double balance = 0;
@@ -94,7 +100,7 @@ std::vector<std::string> lines(const std::map<std::string, Wallet> &wallets) {
         for (size_t i = 0; i < rows.size(); ++i) {
             const TransactionData d = rows[i].getTransactionData();
             const long long day = DateUtil::epochDay(d.transactionDate);
-            Held &h = places[split ? keyOf(d) : "-"];
+            Held &h = places[!split ? "-" : wallet.deltaAt(i).balance < 0 ? payerOf(d) : keyOf(d)];
             if (split) h.balance += wallet.deltaAt(i).balance;
             h.first = h.rows == 0 ? day : std::min(h.first, day);
             h.last = h.rows == 0 ? day : std::max(h.last, day);
@@ -124,11 +130,15 @@ std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const 
         if (type != crypto_purchase && type != crypto_viban_exchange && type != viban_purchase) continue;
         const TransactionData d = tx.getTransactionData();
         const int month = (d.transactionDate.tm_year + 1900) * 12 + d.transactionDate.tm_mon;
-        if (month < fromMonth || month > toMonth || tx.isExcludedFromTotals() || keyOf(d) != depot) continue;
+        if (month < fromMonth || month > toMonth || tx.isExcludedFromTotals()) continue;
         // A buy out of the cash wallet stands under the cash, its coin on the to-side.
         const bool fromCash = BaseTransaction::isFiatCurrency(d.currencyType);
         const std::string &coin = fromCash ? d.toCurrencyType : d.currencyType;
         if (coin.empty() || BaseTransaction::isFiatCurrency(coin)) continue;
+        // The sources sign a sale's EUR differently; the coins that left tell.
+        const bool sale = !fromCash && d.amount < 0;
+        // The place of the money: it paid for a buy, a sale's arrived there.
+        if ((sale ? keyOf(d) : payerOf(d)) != depot) continue;
         const std::string code = leadingNotesCurrency(d.notes);
         if (!code.empty() && code != "EUR") {
             ++unrated;
@@ -137,8 +147,6 @@ std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const 
         const long long cents = std::llround(std::fabs(static_cast<double>(d.nativeAmount)) * 100.0);
         if (cents == 0) continue;
         Traded &t = coins[coin];
-        // The sources sign a sale's EUR differently; the coins that left tell.
-        const bool sale = !fromCash && d.amount < 0;
         (sale ? t.sold : t.bought) += cents;
         ++(sale ? t.sales : t.buys);
     }

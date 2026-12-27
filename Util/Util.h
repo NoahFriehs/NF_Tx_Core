@@ -84,6 +84,12 @@ std::string notesAssetClass(const std::string &notes);
 //! [notes] with the class; unchanged without one.
 std::string withNotesAssetClass(const std::string &notes, const std::string &cls);
 
+//! The place that paid, for a trade whose sides sit at two places
+//! ("| From: Bar"); "" = one place.
+std::string notesPaidFrom(const std::string &notes);
+//! [notes] with the paying place; unchanged without one.
+std::string withNotesPaidFrom(const std::string &notes, const std::string &place);
+
 //! The KESt an export names on its row ("EUR | KESt: 22"), in the row's
 //! fiat; negative = paid back. 0 = none kept.
 double notesWithheld(const std::string &notes);

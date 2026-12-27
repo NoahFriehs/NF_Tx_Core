@@ -114,6 +114,8 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
     auto make = [&](Kind k, const std::string &c, double q, double v, const std::string &vc) {
         Event x = e;
         x.kind = k;
+        // What leaves takes the cost of the place it left.
+        if (k == Kind::Sell || k == Kind::SwapOut) x.wallet = Depot::payerOf(d);
         x.coin = c;
         x.qty = q;
         x.value = v;

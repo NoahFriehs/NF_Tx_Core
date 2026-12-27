@@ -19,6 +19,10 @@ namespace Depot {
 //! mapped file "mapped:<profile>"; else the source tag.
 std::string keyOf(const TransactionData &d);
 
+//! The place a trade's outgoing side left: keyOf, unless the row names
+//! another one (notesPaidFrom).
+std::string payerOf(const TransactionData &d);
+
 //! The place an integration name of a BlockPit export stands for ("" = "blockpit").
 std::string ofIntegration(const std::string &name);
 

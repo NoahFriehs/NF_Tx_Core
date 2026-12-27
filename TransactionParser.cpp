@@ -391,7 +391,9 @@ void mergeSameSecondTrades(std::vector<std::string> &lines) {
         const auto &fee = w[7].empty() ? d : w;
         const std::vector<std::string> trade{
                 second, d[1], "Trade", w[3], w[4], d[5], d[6], fee[7], fee[8],
-                w[9].empty() ? d[9] : w[9], w[10].empty() ? d[10] : w[10], d[11], d[12]};
+                w[9].empty() ? d[9] : w[9], w[10].empty() ? d[10] : w[10], d[11], d[12],
+                // The place that paid, when it is another one (no column of the export).
+                w[1] == d[1] ? "" : w[1]};
         std::string line;
         for (size_t c = 0; c < trade.size(); ++c) line += (c ? ";" : "") + blockPitField(trade[c]);
         lines[outs[0]] = line;

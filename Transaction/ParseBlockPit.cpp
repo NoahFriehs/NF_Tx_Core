@@ -90,6 +90,8 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
     if (!comment.empty()) {
         notes += " | Comment: " + comment;
     }
+    // Set by the parser where it joined two rows (mergeSameSecondTrades).
+    if (tx.size() > 13) notes = withNotesPaidFrom(notes, tx[13]);
 
     // Parse fee fields
     if (!incomingFeeAsset.empty()) {

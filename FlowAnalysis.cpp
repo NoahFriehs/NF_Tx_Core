@@ -247,6 +247,7 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger) {
             const std::string native = leadingNotesCurrency(d.notes);
             if (!native.empty() && native != "EUR") continue;
             o.role = Role::Buy;
+            o.depot = Depot::payerOf(d);   // the money's place, not the coin's
             o.cents = centsOf(d.nativeAmount);
         } else {
             continue;
