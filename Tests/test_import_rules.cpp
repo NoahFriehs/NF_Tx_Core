@@ -588,13 +588,83 @@ void testBankFileAfterRestore() {
 }
 
 //! Own export of the live model, restored, then [lines] imported again.
-void restoreAndImport(const std::vector<std::string> &lines) {
+void restoreAndImport(const std::vector<std::string> &lines, Mode mode = Mode::Custom) {
     std::vector<std::string> file;
     std::istringstream in(exportCsv());
     for (std::string l; std::getline(in, l);) file.push_back(l);
     start(file, Mode::OwnExport);
-    CHECK(appendWithData(lines, static_cast<int>(Mode::Custom), "tests.log", 0));
+    CHECK(appendWithData(lines, static_cast<int>(mode), "tests.log", 0));
     live().calculateWalletBalances();
+}
+
+//! The live model's figures as lines, without the row ids (a restore numbers the rows anew).
+std::vector<std::string> modelFigures() {
+    std::vector<std::string> out;
+    auto totals = [&](const char *tag, const std::map<std::string, Wallet> &wallets) {
+        for (const auto &[key, w]: wallets) {
+            char line[256];
+            std::snprintf(line, sizeof(line), "%s;%s;%.8f;%.6f;%.8f;%zu", tag, key.c_str(), static_cast<double>(w.getBalance()),
+                          static_cast<double>(w.getMoneySpent()), static_cast<double>(w.getBonusBalance()), w.getTransactions().size());
+            out.emplace_back(line);
+        }
+    };
+    totals("W", live().getWallets());
+    totals("O", live().getOutWallets());
+    totals("C", live().getCardWallets());
+    out.push_back("ROWS;" + std::to_string(live().getTransactions().size()) + ";" + std::to_string(live().getCardTransactions().size()));
+    for (const char *q: {"BANK", "CARDROWS", "FLOWS", "MONTHS", "SPEND;ALL", "SPENDDAYS", "PAYOUTS"})
+        for (const auto &line: coreQuery(q)) out.push_back(std::string(q) + ">" + line);
+    for (const auto &line: Tax::compute(live().getTaxRows(), "", {}, {}, {}, 2026))
+        if (line.rfind("TI;", 0) != 0) out.push_back("TAX>" + line);
+    return out;
+}
+
+void testEveryFixtureAfterRestore() {
+    auto mapped = [](const char *name) {
+        auto lines = loadFixture(name);
+        const auto *profile = MappedCsv::matchBuiltin(lines);
+        CHECK(profile != nullptr);
+        if (profile != nullptr) lines.insert(lines.begin(), MappedCsv::toLine(*profile));
+        return lines;
+    };
+    // Equal rows, a fee cell, a tax cell and a row in another currency: what a refresh has missed before.
+    MappedCsv::Profile giro = bank("u-giro", "Giro");
+    giro.columns.erase("id");
+    const std::vector<std::string> twins{MappedCsv::toLine(giro), "Date;Amount;Text;Fee", "2025-01-02;1000.00;Gehalt;",
+                                         "2025-01-03;-3.50;Baeckerei;", "2025-01-03;-3.50;Baeckerei;", "2025-01-04;-100.00;Abroad;12.50",
+                                         "2025-01-04;-100.00;Abroad;12.50"};
+    const struct {
+        const char *name;
+        std::vector<std::string> lines;
+        Mode mode;
+    } files[] = {{"cdc_crypto", loadFixture("cdc_crypto.csv"), Mode::CDC},
+                 {"cdc_card", loadFixture("cdc_card.csv"), Mode::Card},
+                 {"curve_card", loadFixture("curve_card.csv"), Mode::CurveCard},
+                 {"blockpit_export", loadFixture("blockpit_export.csv"), Mode::BlockPit},
+                 {"bitpanda_export", loadFixture("bitpanda_export.csv"), Mode::BitpandaCsv},
+                 {"kraken_trades", loadFixture("kraken_trades.csv"), Mode::Kraken},
+                 {"kraken_ledger", loadFixture("kraken_ledger.csv"), Mode::Kraken},
+                 {"tr_transactions", loadFixture("tr_transactions.csv"), Mode::TradeRepublic},
+                 {"tr_linked", loadFixture("tr_linked.csv"), Mode::TradeRepublic},
+                 {"tr_statement", loadFixture("tr_statement.txt"), Mode::TradeRepublic},
+                 {"flatex_buy", loadFixture("flatex_buy.txt"), Mode::Flatex},
+                 {"onchain_btc", mapped("onchain_btc.csv"), Mode::Custom},
+                 {"stmk_umsaetze", mapped("stmk_umsaetze.csv"), Mode::Custom},
+                 {"equal bank rows with a fee", twins, Mode::Custom}};
+    for (const auto &file: files) {
+        const std::string title = std::string("own export: restored, then imported again = live: ") + file.name;
+        SECTION(title.c_str());
+        start(file.lines, file.mode);
+        const auto before = modelFigures();
+        restoreAndImport(file.lines, file.mode);
+        const auto after = modelFigures();
+        CHECK(before == after);
+        if (before != after) {
+            for (const auto &l: before) if (std::find(after.begin(), after.end(), l) == after.end()) printf("  live only: %s\n", l.c_str());
+            for (const auto &l: after) if (std::find(before.begin(), before.end(), l) == before.end()) printf("  restored only: %s\n", l.c_str());
+        }
+        clearAll();
+    }
 }
 
 void testEqualRowsAfterRestore() {
@@ -764,6 +834,7 @@ void testImportRules() {
     testPaidInAndPayouts();
     testBankFileAfterRestore();
     testEqualRowsAfterRestore();
+    testEveryFixtureAfterRestore();
     testMappedCoinsAreMoneyPutIn();
     testKrakenQuotes();
     testRenamedBankBalance();

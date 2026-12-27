@@ -346,6 +346,55 @@ void testDeemedAroundTheSwitch() {
     CHECK(Tax::compute(rows, "", dated, {}, {}, 2025, {}, share) == Tax::compute(rows, "", {}, {}, {}, 2025, {}, share));
 }
 
+void testDeemedTable() {
+    SECTION("tax law: deemed distributions, every state of the holding, the broker's row and the entry");
+    const std::string fund = "IE00B4L5Y983";
+    const std::string text = "Dividend equivalent for ISIN " + fund;
+    // The broker's row is worth 10 EUR, the entry 20. MISSING = the year is flagged, COUNTED = the entry counts,
+    // COVERED = the broker's row answers for it, NOTHELD = no units on its day (31 December without one).
+    // Held "before" the broker withheld (and "sold" in September), only its row of the year itself answers; bought "after",
+    // an entry without a day is the business year's, which the broker books a year later.
+    const struct {
+        const char *held, *row, *entry, *state;
+        double deemed;
+    } cells[] = {{"before", "same", "none", "", 10},         {"before", "same", "undated", "COVERED", 10},
+                 {"before", "same", "dated", "COVERED", 10}, {"before", "next", "none", "MISSING", 0},
+                 {"before", "next", "undated", "COUNTED", 20}, {"before", "next", "dated", "COUNTED", 20},
+                 {"before", "none", "none", "MISSING", 0},   {"before", "none", "undated", "COUNTED", 20},
+                 {"before", "none", "dated", "COUNTED", 20}, {"after", "same", "none", "", 10},
+                 {"after", "same", "undated", "COUNTED", 30}, {"after", "same", "dated", "COVERED", 10},
+                 {"after", "next", "none", "", 0},           {"after", "next", "undated", "COVERED", 0},
+                 {"after", "next", "dated", "COUNTED", 20},  {"after", "none", "none", "", 0},
+                 {"after", "none", "undated", "COUNTED", 20}, {"after", "none", "dated", "COUNTED", 20},
+                 {"sold", "same", "none", "", 10},           {"sold", "same", "undated", "COVERED", 10},
+                 {"sold", "same", "dated", "COVERED", 10},   {"sold", "next", "none", "MISSING", 0},
+                 {"sold", "next", "undated", "NOTHELD", 0},  {"sold", "next", "dated", "COUNTED", 20},
+                 {"sold", "none", "none", "MISSING", 0},     {"sold", "none", "undated", "NOTHELD", 0},
+                 {"sold", "none", "dated", "COUNTED", 20}};
+    for (const auto &c: cells) {
+        const std::string held = c.held, row = c.row, entry = c.entry;
+        std::vector<BaseTransaction> rows{trRow(1, held == "after" ? "2025-06-02 10:00:00" : "2024-06-03 10:00:00", fund, 10, 1000,
+                                                "crypto_purchase", "trc:a", "World ETF")};
+        if (row != "none")
+            rows.push_back(trRow(2, row == "same" ? "2025-07-10 10:00:00" : "2026-03-10 10:00:00", "EUR", -2.75, 0, "Trade Republic Ertrag",
+                                 "trc:b", text));
+        if (held == "sold")
+            rows.push_back(trRow(3, "2025-09-10 10:00:00", fund, -10, -1100, "crypto_viban_exchange", "trc:c", "World ETF"));
+        Tax::DeemedEntries entered;
+        if (entry == "undated") entered[{2025, fund}] = 20.0;
+        if (entry == "dated") entered[{2025, fund}] = Tax::Deemed(20.0, "2025-08-01");
+        const auto lines = Tax::compute(rows, "", entered, {}, {}, 2026);
+        std::string state;
+        if (any(lines, "TDC;2025;")) state += "COVERED";
+        if (has(lines, "TDF;2025;" + fund + ";-") && has(lines, "TW;DEEMED;2025;0")) state += "MISSING";
+        if (any(lines, "TDF;2025;" + fund + ";20")) state += any(lines, "TDF;2025;" + fund + ";20;-;NOTHELD") ? "NOTHELD" : "COUNTED";
+        const double deemed = any(lines, "TS;2025;") ? fieldOf(lines, "TS;2025;", 11) : 0.0;
+        CHECK(state == c.state);
+        CHECK_NEAR(deemed, c.deemed, 1e-9);
+        if (state != c.state) printf("  %s / %s / %s: %s\n", c.held, c.row, c.entry, state.c_str());
+    }
+}
+
 void testForeignTaxOnNetDividends() {
     SECTION("tax law: a dividend shown after foreign tax is declared before it");
     const auto owed = [](const std::map<int, double> &wht) {
@@ -397,6 +446,7 @@ void testEnteredKind() {
 void testTaxLaw() {
     testDeemedDay();
     testDeemedAroundTheSwitch();
+    testDeemedTable();
     testForeignTaxOnNetDividends();
     testEnteredKind();
     testBrokerSwitchDay();
