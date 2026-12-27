@@ -146,6 +146,11 @@ std::vector<Event> eventsOf(const BaseTransaction &tx) {
     // currency, so it scales whatever currency the value is in.
     const double coinFee = IdUtil::isIsin(coin) ? 0.0 : notesFee(d.notes);
     const double beforeFee = coinFee > 0 && toAmount > 0 ? (toAmount + coinFee) / toAmount : 1.0;
+    if (FlatexNote::isTaxHash(d.transactionHash)) {
+        Event x = make(Kind::TaxPaid, coin, 0, notesWithheld(d.notes), "EUR");
+        x.deemedTax = true;
+        return {x};
+    }
     if (IdUtil::isIsin(coin)) {
         // A security: bought (a positive purchase), sold (a negative manual
         // purchase or the broker's sale with its EUR proceeds). The order

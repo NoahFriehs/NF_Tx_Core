@@ -18,11 +18,80 @@ bool amountOf(const std::string &text, const std::string &label, double &value, 
     return true;
 }
 
+//! The lines as one text with plain spaces.
+std::string textOf(const std::vector<std::string> &lines) {
+    std::string text;
+    for (const auto &l: lines) text += TextUtil::plainSpaces(l) + "\n";
+    return text;
+}
+
+//! "Nr.5110115225 AMUNDI PRIME ALL COUNTRY (IE0003XJA0J9/ETF151)": number, name, ISIN.
+const std::regex &fundPosition() {
+    static const std::regex re(R"(Nr\.\s*([0-9]+)\s+([^\n(]+?)\s*\(([A-Z]{2}[A-Z0-9]{9}[0-9])(/[^)]*)?\))");
+    return re;
+}
+
+//! KESt on a fund's income.
+constexpr double kKest = 0.275;
+
 } // namespace
 
 namespace FlatexNote {
 
+bool looksLikeAccumulation(const std::vector<std::string> &lines) {
+    const std::string text = textOf(lines);
+    return text.find("flatexDEGIRO Bank") != std::string::npos && text.find("Ertragsmitteilung") != std::string::npos &&
+           text.find("thesaurierender") != std::string::npos && std::regex_search(text, fundPosition());
+}
+
+std::optional<Accumulation> parseAccumulation(const std::vector<std::string> &lines, std::string *error) {
+    auto fail = [error](const std::string &why) -> std::optional<Accumulation> {
+        if (error) *error = why;
+        return std::nullopt;
+    };
+    const std::string text = textOf(lines);
+    Accumulation n;
+    std::smatch m;
+    if (!std::regex_search(text, m, fundPosition())) return fail("no position line (Nr. NAME (ISIN/WKN))");
+    n.number = m[1];
+    n.name = m[2];
+    n.isin = m[3];
+    for (std::sregex_iterator it(text.begin(), text.end(), fundPosition()), end; it != end; ++it)
+        if ((*it)[1] != n.number) return fail("more than one note in the file");
+
+    if (!std::regex_search(text, m, std::regex(R"(Zuflusstag\s*:\s*(\d{2})\.(\d{2})\.(\d{4}))"))) return fail("no day of receipt");
+    n.date.tm_mday = std::stoi(m[1]);
+    n.date.tm_mon = std::stoi(m[2]) - 1;
+    n.date.tm_year = std::stoi(m[3]) - 1900;
+
+    if (!std::regex_search(text, m, std::regex(R"(St\.\s*:\s*([0-9][0-9.]*(,[0-9]+)?))"))) return fail("no units");
+    const double units = TextUtil::parseGermanDecimal(m[1]);
+    double perUnit = 0, gross = 0, taxable = 0, total = 0;
+    std::string currency, unitCurrency, grossCurrency;
+    if (!amountOf(text, R"(pro St\S*ck\s*)", perUnit, unitCurrency)) return fail("no income per unit");
+    if (!amountOf(text, R"(Bruttothesaurierung\s*)", gross, grossCurrency)) return fail("no gross income");
+    if (!amountOf(text, R"(steuerpflichtiger\s+Ertrag\s*)", taxable, currency)) return fail("no taxable income");
+    if (unitCurrency != currency || grossCurrency != currency) return fail("the income in more than one currency");
+    double rate = 1;
+    if (currency != "EUR") {
+        if (!std::regex_search(text, m, std::regex(R"(Devisenkurs\s*:\s*([0-9][0-9.]*,[0-9]+))"))) return fail("no exchange rate");
+        rate = TextUtil::parseGermanDecimal(m[1]);
+    }
+    if (!amountOf(text, R"(Einbeh\.\s*Steuer\s*)", n.tax, currency)) return fail("no tax");
+    if (currency != "EUR") return fail("tax in " + currency);
+    if (!amountOf(text, R"(Endbetrag\s*)", total, currency)) return fail("no total");
+    if (currency != "EUR") return fail("total in " + currency);
+
+    if (units <= 0 || rate <= 0 || n.tax <= 0) return fail("no units, rate or tax");
+    // The income per unit is printed with four decimals.
+    if (std::fabs(units * perUnit - gross) > 0.01 + units * 0.00005) return fail("units x income per unit does not match the gross income");
+    if (std::fabs(total + n.tax) > 0.005) return fail("the tax is not the total");
+    if (std::fabs(taxable / rate * kKest - n.tax) > 0.015) return fail("the tax is not 27.5 % of the taxable income");
+    return n;
+}
+
 bool looksLikeNote(const std::vector<std::string> &lines) {
+    if (looksLikeAccumulation(lines)) return true;
     bool bank = false, note = false;
     for (const auto &l: lines) {
         bank = bank || l.find("flatexDEGIRO Bank") != std::string::npos;

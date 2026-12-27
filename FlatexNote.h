@@ -1,4 +1,5 @@
-// flatex's trade confirmation (Wertpapierabrechnung), one order per PDF, as
+// flatex's notes: the trade confirmation (Wertpapierabrechnung), one order per
+// PDF, and the tax note of an accumulating fund (Ertragsmitteilung), as
 // the text a PDF text extractor yields in content order: the page footer
 // comes first and two label columns can share a line, so every field is
 // found by its label, never by its position. Pure.
@@ -16,8 +17,15 @@ namespace FlatexNote {
 //! The transaction hash a booked note carries: "flx:<order number>".
 inline constexpr const char *kTag = "flx:";
 
-//! True for a row booked from a flatex trade confirmation.
+//! ... and of a fund's tax note: "flx:tax:<transaction number>". The row moves
+//! no unit and no money put in; the KESt stands in its notes (notesWithheld).
+inline constexpr const char *kTaxTag = "flx:tax:";
+
+//! True for a row booked from a flatex note.
 inline bool isFlatexHash(const std::string &hash) { return hash.rfind(kTag, 0) == 0; }
+
+//! True for the KESt row of an accumulating fund.
+inline bool isTaxHash(const std::string &hash) { return hash.rfind(kTaxTag, 0) == 0; }
 
 struct Note {
     bool buy = true;
@@ -33,7 +41,24 @@ struct Note {
     double total = 0;          //!< "Endbetrag", signed: + into the cash account
 };
 
-//! True when [lines] read like a flatex trade confirmation.
+//! The KESt flatex withheld on what an accumulating fund earned.
+struct Accumulation {
+    std::tm date{};            //!< the day the income counts as received ("Zuflusstag")
+    std::string number;        //!< the transaction number, unique per note
+    std::string isin;
+    std::string name;
+    double tax = 0;            //!< EUR, > 0
+};
+
+//! True when [lines] read like the tax note of an accumulating fund.
+bool looksLikeAccumulation(const std::vector<std::string> &lines);
+
+//! The tax note, or nullopt with the reason in [error]. The figures must add up: units x income per
+//! unit = the gross income, the taxable income at its rate x 27.5 % = the tax = the amount debited.
+//! The tax pass reads the income back from the tax, so another rate must not be booked.
+std::optional<Accumulation> parseAccumulation(const std::vector<std::string> &lines, std::string *error = nullptr);
+
+//! True when [lines] read like one of flatex's notes the app books.
 bool looksLikeNote(const std::vector<std::string> &lines);
 
 //! The note, or nullopt with the reason in [error]: a missing field, a

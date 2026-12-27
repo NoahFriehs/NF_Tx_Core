@@ -244,6 +244,9 @@ struct Computation {
     // The years a broker row for the fund was booked in: an entry dated in
     // one of them would count that row's income twice.
     std::set<std::pair<int, std::string>> bookedIn;
+    // The years a bank here booked the fund in: it answers for the units
+    // there only, another broker's row or a missing one stays its own matter.
+    std::set<std::pair<int, std::string>> bankBooked;
     // The entries with a day, by it: booked when the events pass that day.
     std::vector<std::pair<long, std::pair<int, std::string>>> dated;
     size_t nextDated = 0;
@@ -265,7 +268,9 @@ struct Computation {
           openFrom(thisYear > 0 ? thisYear : events.empty() ? 0 : events.back().date.tm_year + 1900),
           neuFirst(neuFirst) {
         for (const auto &e: events)
-            if (e.kind == Kind::TaxPaid && e.deemedTax && e.day >= kWithheldFromDay && isFund(e.coin)) {
+            if (e.kind == Kind::TaxPaid && e.deemedTax && e.domestic && isFund(e.coin)) {
+                bankBooked.insert({e.date.tm_year + 1900, e.coin});
+            } else if (e.kind == Kind::TaxPaid && e.deemedTax && e.day >= kWithheldFromDay && isFund(e.coin)) {
                 covered.insert({e.date.tm_year + 1900 - 1, e.coin});
                 bookedIn.insert({e.date.tm_year + 1900, e.coin});
             }
@@ -356,17 +361,20 @@ struct Computation {
 
     //! An entered deemed distribution on the [qty] units held: income of its
     //! year, self-declared but for the part a bank here withheld the tax on,
-    //! and more cost for each depot's units.
-    void bookDeemed(int year, const std::string &isin, double eurValue, double qty) {
+    //! and more cost for each depot's units. [bankDone] = the bank's own row
+    //! booked its units already.
+    void bookDeemed(int year, const std::string &isin, double eurValue, double qty, bool bankDone) {
         double atBank = 0;
         for (auto &[depot, p]: positions[isin]) {
             atBank += p.domestic ? p.qty : 0;
+            if (p.domestic && bankDone) continue;
             // The units outside the tax on gains need no cost.
             p.cost += eurValue * p.newQty() / qty;
         }
         SecYear &sy = secYears[year];
-        sy.deemed += eurValue;
-        const double withheldPart = eurValue * atBank / qty;
+        const double bankPart = eurValue * atBank / qty;
+        const double withheldPart = bankDone ? 0 : bankPart;
+        sy.deemed += eurValue - bankPart + withheldPart;
         if (withheldPart > 0) {
             sy.domestic.deemed += withheldPart;
             sy.domestic.withheld += withheldPart * kRate;
@@ -374,9 +382,20 @@ struct Computation {
             sy.withheld += withheldPart * kRate;
         }
         if (qty - atBank > 1e-9) {
-            sy.foreign.deemed += eurValue - withheldPart;
+            sy.foreign.deemed += eurValue - bankPart;
             sy.foreign.any = true;
         }
+    }
+
+    //! Every unit of [isin] lies at a bank here.
+    bool allAtBank(const std::string &isin) {
+        bool any = false;
+        for (const auto &[depot, p]: positions[isin]) {
+            if (p.qty <= 1e-9) continue;
+            if (!p.domestic) return false;
+            any = true;
+        }
+        return any;
     }
 
     //! Books the dated entries whose day lies before [day] (all of that day's trades are in).
@@ -391,7 +410,12 @@ struct Computation {
                 continue;
             }
             const double qty = heldQty(key.second);
-            if (qty > 1e-9) bookDeemed(key.first, key.second, entry.eur, qty);
+            const bool bankDone = bankBooked.count(key) > 0;
+            if (bankDone && allAtBank(key.second)) {
+                deemedFunds.push_back("TDC;" + head);
+                continue;
+            }
+            if (qty > 1e-9) bookDeemed(key.first, key.second, entry.eur, qty, bankDone);
             deemedFunds.push_back("TDF;" + head + ";" + entry.day + (qty > 1e-9 ? "" : ";NOTHELD"));
         }
     }
@@ -450,6 +474,12 @@ struct Computation {
                     if (it != deemed.end()) noteCovered(lastYear, isin, it->second.eur);
                     continue;
                 }
+                // The bank books a year's income with the fund's report, the year after.
+                const bool bankDone = bankBooked.count({lastYear + 1, isin}) > 0;
+                if (bankDone && allAtBank(isin)) {
+                    if (it != deemed.end()) noteCovered(lastYear, isin, it->second.eur);
+                    continue;
+                }
                 double atBank = 0;   // of [qty]: taxed by the bank, nothing for the user to look up
                 for (const auto &[depot, p]: depots) atBank += p.domestic ? p.qty : 0;
                 if (it == deemed.end()) {
@@ -478,7 +508,7 @@ struct Computation {
                     deemedFunds.push_back(line);
                     continue;
                 }
-                bookDeemed(lastYear, isin, it->second.eur, qty);
+                bookDeemed(lastYear, isin, it->second.eur, qty, bankDone);
                 deemedFunds.push_back(head + num(it->second.eur));
             }
         }
@@ -653,7 +683,7 @@ struct Computation {
                     scope.withheld += paid;
                     // The KESt withheld on a deemed distribution stands for
                     // the distribution itself: count the income it taxed.
-                    if (e.deemedTax && e.day >= kWithheldFromDay) {
+                    if (e.deemedTax && (e.domestic || e.day >= kWithheldFromDay)) {
                         sy.deemed += paid / kRate;
                         scope.deemed += paid / kRate;
                         // Taxed now, so a later sale must not tax it again.

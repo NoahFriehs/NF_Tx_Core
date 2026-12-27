@@ -58,12 +58,13 @@ std::vector<std::string> rowsAt(const std::map<std::string, Wallet> &wallets, co
 //! (year * 12 + month - 1): "FB;<coin>;<eur bought>;<eur sold>;<buys>;<sales>",
 //! the largest net buy first. Only trades against money: a swap of two coins,
 //! a reward or a transfer moves none. "FB;-;<n>" last = trades left out, in
-//! another currency without a EUR rate.
+//! another currency without a EUR rate. "FT;<eur>" = the KESt a note took out
+//! of the cash there that no file books.
 std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const std::string &depot,
                               int fromMonth, int toMonth, const Names &names = {});
 
 //! What the trades at [depot] did to its cash per day (YYYY-MM-DD), cents:
-//! sales less buys, by the rules of [buys].
+//! sales less buys less the taxes, by the rules of [buys].
 std::map<std::string, long long> tradedByDay(const std::vector<BaseTransaction> &ledger, const std::string &depot,
                                              const Names &names = {});
 

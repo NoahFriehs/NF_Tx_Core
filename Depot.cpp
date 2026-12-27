@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 
+#include "FlatexNote.h"
 #include "RowSource.h"
 #include "SheetSerde.h"
 #include "Util/Date.h"
@@ -71,6 +72,11 @@ std::optional<Trade> tradeOf(const BaseTransaction &tx, const TransactionData &d
     t.rated = code.empty() || code == "EUR";
     t.cents = std::llround(std::fabs(static_cast<double>(d.nativeAmount)) * 100.0);
     return t;
+}
+
+//! The KESt a flatex note took from the account, whose cash no file books; 0 = another row.
+long long taxCentsOf(const TransactionData &d) {
+    return FlatexNote::isTaxHash(d.transactionHash) ? std::llround(notesWithheld(d.notes) * 100.0) : 0;
 }
 
 std::string eurOf(long long cents) { return SheetSerde::formatCents(static_cast<double>(cents) / 100.0); }
@@ -219,12 +225,18 @@ std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const 
     };
     std::map<std::string, Traded> coins;
     size_t unrated = 0;
+    long long taxes = 0;
     for (const auto &tx: ledger) {
         const TransactionData d = tx.getTransactionData();
         const auto trade = tradeOf(tx, d);
-        if (!trade) continue;
+        const long long tax = taxCentsOf(d);
+        if (!trade && tax == 0) continue;
         const int month = (d.transactionDate.tm_year + 1900) * 12 + d.transactionDate.tm_mon;
         if (month < fromMonth || month > toMonth) continue;
+        if (!trade) {
+            if (named(keyOf(d), names) == depot) taxes += tax;
+            continue;
+        }
         if (moneyPlaceOf(*trade, d, names) != depot) continue;
         if (!trade->rated) {
             ++unrated;
@@ -243,6 +255,7 @@ std::vector<std::string> buys(const std::vector<BaseTransaction> &ledger, const 
     for (const auto &[coin, t]: sorted)
         out.push_back("FB;" + SheetSerde::escapeField(coin) + ";" + eurOf(t.bought) + ";" + eurOf(t.sold) + ";" +
                       std::to_string(t.buys) + ";" + std::to_string(t.sales));
+    if (taxes != 0) out.push_back("FT;" + eurOf(taxes));
     if (unrated > 0) out.push_back("FB;-;" + std::to_string(unrated));
     return out;
 }
@@ -252,6 +265,8 @@ std::map<std::string, long long> tradedByDay(const std::vector<BaseTransaction> 
     std::map<std::string, long long> out;
     for (const auto &tx: ledger) {
         const TransactionData d = tx.getTransactionData();
+        if (const long long tax = taxCentsOf(d); tax != 0 && named(keyOf(d), names) == depot)
+            out[DateUtil::isoDay(DateUtil::epochDay(d.transactionDate))] -= tax;
         const auto trade = tradeOf(tx, d);
         if (!trade || !trade->rated || trade->cents == 0 || moneyPlaceOf(*trade, d, names) != depot) continue;
         out[DateUtil::isoDay(DateUtil::epochDay(d.transactionDate))] += trade->sale ? trade->cents : -trade->cents;

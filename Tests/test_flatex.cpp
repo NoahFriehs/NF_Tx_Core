@@ -165,3 +165,131 @@ void testFlatexNotes() {
         dh.setTransactionManager(std::make_unique<TransactionManager>());
     }
 }
+
+//! The tax note of an accumulating fund: tax out of the account, no units, no cash row.
+void testFlatexAccumulation() {
+    const auto note = loadFixture("flatex_accumulation.txt");
+    const std::string isin = "IE00B4L5Y983";
+    const auto linesOf = [](const std::string &query, const std::string &prefix) {
+        std::vector<std::string> out;
+        for (const auto &l: coreQuery(query)) if (l.rfind(prefix, 0) == 0) out.push_back(l);
+        return out;
+    };
+    SECTION("flatex: the note of an accumulating fund books the tax, not a unit and not a cent invested");
+    DataHolder::getInstance().resetForTests();
+    CHECK(TransactionParser::detectMode(note) == Mode::Flatex);
+    CHECK(initWithData(loadFixture("flatex_buy.txt"), Mode::Flatex, "tests.log", 0));
+    const auto net = [] { return sheetSnapshot().front(); };
+    const std::string before = net();
+    CHECK(appendWithData(note, Mode::Flatex, "tests.log", 0));
+    const auto booked = [] { return DataHolder::getInstance().getTransactionManager()->getTransactions().size(); };
+    CHECK(booked() == 2);
+    CHECK(appendWithData(note, Mode::Flatex, "tests.log", 0));   // the same PDF again
+    CHECK(booked() == 2);
+    {
+        auto &tm = *DataHolder::getInstance().getTransactionManager();
+        CHECK(tm.getWallets().count("EUR") == 0);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at(isin).getBalance()), 1010.5, 1e-9);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at(isin).getMoneySpent()), 86321.29, 1e-6);
+        checkLedgersSurviveLoad(tm, "flatex-accumulation");
+    }
+    CHECK(net() == before);
+    CHECK(linesOf("DEPOTROWS;" + isin + ";flatex", "DS;") == std::vector<std::string>{"DS;1010.5;86321.29;0;0"});
+
+    SECTION("flatex: ... the tax stands for the income it was taken from, and raises the fund's cost");
+    const auto year = [&] { return linesOf("TAX;", "TK;2026;D;"); };
+    CHECK(year().size() == 1);
+    if (!year().empty()) {
+        const auto f = SheetSerde::splitLine(year().front());
+        CHECK(f.size() > 9 && f[8] == "250" && f[9] == "68.75");
+    }
+    CHECK(appendWithData(loadFixture("flatex_sale.txt"), Mode::Flatex, "tests.log", 0));
+    const auto sold = [&] {
+        const auto l = linesOf("TAX;", "TSD;");
+        return l.empty() ? std::vector<std::string>(9) : SheetSerde::splitLine(l.front());
+    };
+    const std::string saleDay = sold()[1];
+    if (saleDay > "2026-07-18") CHECK_NEAR(std::stod(sold()[5]), 4 * (86314.89 + 250) / 1010.5, 0.01);
+    CHECK(saleDay.size() == 10);
+
+    SECTION("flatex: ... the money flow names it, and the cash the user knows of goes down by it");
+    CHECK(linesOf("FLOWBUYS;2026-07;2026-07;flatex", "FT;") == std::vector<std::string>{"FT;68.75"});
+    CHECK(linesOf("FLOWBUYS;2026-06;2026-06;flatex", "FT;").empty());
+    CHECK(linesOf("FLOWBUYS;2026-07;2026-07;tr", "FT;").empty());
+    CHECK(sheetSet("BK;bk-f;depot:flatex;2026-07-01;100"));
+    CHECK((coreQuery("DEPOTCASH;2026-07;flatex") == std::vector<std::string>{"DC;bk-f;depot:flatex;2026-07-01;100;31.25;1"}));
+    // Known at the end of the day after it: the tax is in it.
+    CHECK(sheetSet("BK;bk-f;depot:flatex;2026-07-19;100"));
+    CHECK((coreQuery("DEPOTCASH;2026-07;flatex") == std::vector<std::string>{"DC;bk-f;depot:flatex;2026-07-19;100;100;1"}));
+
+    SECTION("flatex: ... it survives a save and the app's own export");
+    const auto tax = coreQuery("TAX;");
+    const auto figures = linesOf("TAX;", "TK;");
+    const auto flow = coreQuery("FLOWBUYS;2026-07;2026-07;flatex");
+    const auto csv = TextUtil::splitRaw(exportCsv(), '\n');
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_flatex_accumulation").string() + "/";
+    CHECK(save(dir));
+    loadData(dir);
+    CHECK(coreQuery("TAX;") == tax && coreQuery("FLOWBUYS;2026-07;2026-07;flatex") == flow);
+    CHECK(initWithData(csv, Mode::OwnExport, "tests.log", 0));
+    CHECK(linesOf("TAX;", "TK;") == figures && coreQuery("FLOWBUYS;2026-07;2026-07;flatex") == flow);   // the rows get new ids
+    std::filesystem::remove_all(dir);
+
+    SECTION("flatex: ... an entered distribution of the same year counts once");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData(loadFixture("flatex_buy.txt"), Mode::Flatex, "tests.log", 0));
+    CHECK(appendWithData(note, Mode::Flatex, "tests.log", 0));
+    CHECK(sheetSet("DD;dd-1;2026;" + isin + ";250;2026-07-18"));
+    CHECK(year().size() == 1 && SheetSerde::splitLine(year().front())[8] == "250");
+    CHECK(sheetDelete("DDdd-1"));
+
+    SECTION("flatex: ... the note answers for the units at flatex only");
+    {
+        TransactionManager tm;
+        CHECK(tm.importFlatex(loadFixture("flatex_buy.txt")) == 1 && tm.importFlatex(note) == 1);
+        auto rows = tm.getTransactions();
+        const auto scope = [&](const std::string &tag, const Tax::DeemedEntries &entered) {
+            for (const auto &l: Tax::compute(rows, "", entered)) if (l.rfind("TK;2026;" + tag, 0) == 0) return SheetSerde::splitLine(l)[8];
+            return std::string("-");
+        };
+        const auto has = [&](const std::string &head, const Tax::DeemedEntries &entered) {
+            const auto l = Tax::compute(rows, "", entered);
+            return std::any_of(l.begin(), l.end(), [&](const std::string &x) { return x.rfind(head, 0) == 0; });
+        };
+        const Tax::DeemedEntries dated{{{2026, isin}, {500, "2026-07-18"}}};
+        CHECK(has("TDC;2026;" + isin + ";500", dated));
+        // As many units at a place that withholds nothing: half of the entry is theirs.
+        TransactionStruct own = rows.front().getTransactionStruct();
+        own.transactionId += 1000;
+        own.transactionHash = "manual:x";
+        own.source = RowSourceTag::kManual;
+        BaseTransaction bought;
+        bought.fromTransactionStruct(own);
+        rows.insert(rows.begin(), bought);
+        CHECK(scope("D", dated) == "250" && scope("F", dated) == "250");
+        CHECK(has("TDF;2026;" + isin + ";500", dated) && !has("TDC;", dated));
+        CHECK(scope("D", {}) == "250");
+    }
+
+    SECTION("flatex: ... a note whose figures do not add up books nothing");
+    for (const auto &[from, to]: std::vector<std::pair<std::string, std::string>>{
+            {"Endbetrag : -68,75", "Endbetrag : -68,00"}, {"Endbetrag : -68,75", "Endbetrag : 68,75"},
+            {"280,00 USD", "180,00 USD"}, {"1.010,50", "1.110,50"}, {"Zuflusstag", "Tag"}, {"68,75 EUR", "68,75 USD"},
+            {"1,120000", "1,320000"}, {"(IE00B4L5Y983/A0RPWH)", "(A0RPWH)"}}) {
+        TransactionManager tm;
+        CHECK(tm.importFlatex(edited(note, from, to)) == 0);
+        CHECK(tm.getFailedLines() == 1);
+    }
+    // Two notes in one file: refused, not half-read.
+    auto two = note;
+    two.push_back("Nr.5000000002 ISHSIII-CORE MSCI WORLD (IE00B4L5Y983/A0RPWH)");
+    TransactionManager tm;
+    CHECK(tm.importFlatex(two) == 0);
+    // A note in EUR needs no rate.
+    auto eur = note;
+    for (const auto &[from, to]: std::vector<std::pair<std::string, std::string>>{
+            {"0,3000 USD", "0,3000 EUR"}, {"303,15 USD", "303,15 EUR"}, {"280,00 USD", "250,00 EUR"}, {" Devisenkurs : 1,120000", ""}})
+        eur = edited(eur, from, to);
+    CHECK(tm.importFlatex(eur) == 1);
+    DataHolder::getInstance().resetForTests();
+}

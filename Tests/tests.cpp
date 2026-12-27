@@ -147,6 +147,7 @@ void testLoadFitsASmallThreadStack();
 void testTradeRepublicStatement();
 void testTradeRepublicExport();
 void testFlatexNotes();
+void testFlatexAccumulation();
 void testFire();
 void testMappedCsv();
 void testE1kv();
@@ -287,6 +288,7 @@ int main() {
     testTradeRepublicStatement();
     testTradeRepublicExport();
     testFlatexNotes();
+    testFlatexAccumulation();
     testFire();
     testMappedCsv();
     testE1kv();

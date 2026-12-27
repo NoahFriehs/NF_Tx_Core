@@ -430,16 +430,19 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
 size_t TransactionManager::importFlatex(const std::vector<std::string> &lines) {
     std::lock_guard<std::mutex> lock(mutex);
     std::string why;
-    const std::optional<FlatexNote::Note> note = FlatexNote::parse(lines, &why);
-    if (!note) {
+    std::optional<FlatexNote::Note> note;
+    std::optional<FlatexNote::Accumulation> income;
+    if (FlatexNote::looksLikeAccumulation(lines)) income = FlatexNote::parseAccumulation(lines, &why);
+    else note = FlatexNote::parse(lines, &why);
+    if (!note && !income) {
         failedLines = 1;
-        FileLog::w("TransactionManager", "flatex trade confirmation not booked: " + why);
+        FileLog::w("TransactionManager", "flatex note not booked: " + why);
         return 0;
     }
     failedLines = 0;
     // The order number is the note's identity: the same note under another
     // file name (downloaded twice) books nothing.
-    const std::string hash = FlatexNote::kTag + note->order;
+    const std::string hash = income ? FlatexNote::kTaxTag + income->number : FlatexNote::kTag + note->order;
     for (const auto &tx: transactions) {
         if (tx.getTransactionHash() == hash) {
             ++appendedDuplicateSkips_;
@@ -447,39 +450,51 @@ size_t TransactionManager::importFlatex(const std::vector<std::string> &lines) {
         }
     }
 
-    // A buy costs the total paid (fees included); a sale returns the total
-    // received (after fees and the KESt withheld). The sale's to-side keeps
-    // the proceeds before the KESt: the tax pass reads the gain from it and
-    // the difference as the KESt withheld.
-    const long double total = std::fabs(note->total);
     TransactionStruct s;
     s.transactionId = BaseTransaction::getTxIdCounter();
     BaseTransaction::setTxIdCounter(s.transactionId + 1);
-    s.transactionDate = note->date;
-    s.currencyType = note->isin;
-    s.amount = note->buy ? note->quantity : -note->quantity;
-    s.nativeAmount = note->buy ? total : -total;
-    s.transactionTypeString = note->buy ? "crypto_purchase" : "crypto_viban_exchange";
-    s.transactionType = note->buy ? crypto_purchase : crypto_viban_exchange;
-    s.description = std::string("flatex ") + (note->buy ? "Kauf " : "Verkauf ") + note->name + " " + note->isin;
     s.transactionHash = hash;
-    s.notes = withNotesFee("EUR", note->fees);
     s.source = RowSourceTag::kFlatex;
-    if (!note->buy) {
-        s.toCurrencyType = "EUR";
-        s.toAmount = note->value - note->fees;
+    if (income) {
+        // No unit, no money put in, and no cash row: one row of flatex's cash
+        // would pass for all of it.
+        s.transactionDate = income->date;
+        s.currencyType = income->isin;
+        s.transactionTypeString = "flatex Thesaurierung";
+        s.transactionType = STRING;
+        s.description = "flatex Thesaurierung " + income->name + " " + income->isin;
+        s.notes = withNotesWithheld("EUR", income->tax);
+    } else {
+        // A buy costs the total paid (fees included); a sale returns the total
+        // received (after fees and the KESt withheld). The sale's to-side keeps
+        // the proceeds before the KESt: the tax pass reads the gain from it and
+        // the difference as the KESt withheld.
+        const long double total = std::fabs(note->total);
+        s.transactionDate = note->date;
+        s.currencyType = note->isin;
+        s.amount = note->buy ? note->quantity : -note->quantity;
+        s.nativeAmount = note->buy ? total : -total;
+        s.transactionTypeString = note->buy ? "crypto_purchase" : "crypto_viban_exchange";
+        s.transactionType = note->buy ? crypto_purchase : crypto_viban_exchange;
+        s.description = std::string("flatex ") + (note->buy ? "Kauf " : "Verkauf ") + note->name + " " + note->isin;
+        s.notes = withNotesFee("EUR", note->fees);
+        if (!note->buy) {
+            s.toCurrencyType = "EUR";
+            s.toAmount = note->value - note->fees;
+        }
     }
+    const std::string isin = s.currencyType;
     BaseTransaction tx;
     tx.fromTransactionStruct(s);
-    getOrCreateWallet(wallets, note->isin).addTransaction(tx);
+    getOrCreateWallet(wallets, isin).addTransaction(tx);
     transactions.push_back(tx);
     appendCryptoKeys_.insert(appendKeyOf(tx, restoredBase_));
-    if (std::find(currencies.begin(), currencies.end(), note->isin) == currencies.end())
-        currencies.push_back(note->isin);
+    if (std::find(currencies.begin(), currencies.end(), isin) == currencies.end())
+        currencies.push_back(isin);
     hasTxData = true;
     isReadyFlag = true;
-    FileLog::i("TransactionManager", std::string("flatex ") + (note->buy ? "buy" : "sale") + " booked: " +
-                                     note->isin + " order " + note->order);
+    FileLog::i("TransactionManager", std::string("flatex ") + (income ? "fund tax" : note->buy ? "buy" : "sale") +
+                                     " booked: " + isin + " number " + (income ? income->number : note->order));
     return 1;
 }
 
