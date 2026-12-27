@@ -634,6 +634,11 @@ static void testMerchantRules() {
     const auto list = Spending::merchants({food, rent}, {}, 2025, 1);
     CHECK(list.size() == 1 && list.front() == "MER;Erika Muster;HOUSING;745;2;0");
 
+    SECTION("spending: a merchant without a readable text finds its rows by the text shown");
+    const auto dash = Spending::merchants({spendRow(";", 2025, 1, 3, 5)}, {}, 0, 0);
+    CHECK(dash.size() == 1 && dash.front() == "MER;-;OTHER;5;1;0");
+    CHECK(Spending::merchantRows({spendRow(";", 2025, 1, 3, 5)}, "-").size() == 1);
+
     SECTION("spending: a payment on the month's last day goes back to the 31st");
     std::vector<SpendRow> ends;
     for (const auto &[y, m, d]: std::vector<std::array<int, 3>>{{2026, 10, 31}, {2026, 11, 30}, {2026, 12, 31}, {2027, 1, 31}, {2027, 2, 28}})

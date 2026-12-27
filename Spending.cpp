@@ -199,11 +199,12 @@ std::vector<std::string> merchants(const std::vector<SpendRow> &rows,
 
 std::vector<std::string> merchantRows(const std::vector<SpendRow> &rows, const std::string &merchant) {
     // The group by its key: its rows show one text, but a row can carry more than that text.
+    const std::string shown = SheetSerde::escapeField(merchant);
     std::map<std::string, std::string> shownAs;
-    for (const auto &r: rows) shownAs.emplace(r.key, displayMerchant(r.merchant));
+    for (const auto &r: rows) shownAs.emplace(r.key, SheetSerde::escapeField(displayMerchant(r.merchant)));   // as the lines show it
     std::vector<std::string> lines;
     for (const auto &r: rows)
-        if (shownAs[r.key] == merchant) lines.push_back("MROW;" + std::to_string(r.transactionId));
+        if (shownAs[r.key] == shown) lines.push_back("MROW;" + std::to_string(r.transactionId));
     return lines;
 }
 
