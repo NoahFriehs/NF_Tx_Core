@@ -86,6 +86,14 @@ bool TransactionManager::saveData(const std::string &dirPath) {
     collectUnbooked(transactions, {&wallets, &outWallets}, state.unbookedTransactions);
     collectUnbooked(cardTransactions, {&cardWallets}, state.unbookedCardTransactions);
 
+    const auto storable = [](const auto &rows) {
+        return std::all_of(rows.begin(), rows.end(), [](const auto &row) { return BinaryUtil::storableDate(row.getTransactionDate()); });
+    };
+    if (!storable(transactions) || !storable(cardTransactions)) {
+        FileLog::e("TransactionManager", "Saving data failed: a row has a date no calendar has, the save could not be read again");
+        return false;
+    }
+
     // The save layout writes <dirPath> + "wallets" | "cardWallets" | "state",
     // so the directory (with a trailing slash) must exist. Creating it here
     // (instead of relying on the caller) keeps every platform - including
@@ -98,7 +106,8 @@ bool TransactionManager::saveData(const std::string &dirPath) {
     }
 
     if (!stateToKeep_.empty() && stateToKeep_ == dirPath) {
-        if (!setStateAside(dirPath)) {
+        // Gone since (a wipe) = nothing left to keep.
+        if (checkIfFileExists(dirPath + "state") && !setStateAside(dirPath)) {
             FileLog::e("TransactionManager", "Saving data failed: the state file there was never read");
             return false;
         }

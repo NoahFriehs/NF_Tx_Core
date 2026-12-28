@@ -290,6 +290,15 @@ void testFlatexAccumulation() {
         CHECK(tm.importFlatex(edited(note, from, to)) == 0);
         CHECK(tm.getFailedLines() == 1);
     }
+    SECTION("flatex: a day or time no calendar has is no note: the save could not be read again");
+    for (const char *day: {"18.13.2026", "18.99.2026", "18.00.2026", "31.06.2026", "00.07.2026", "29.02.2026"}) {
+        TransactionManager tm;
+        CHECK(tm.importFlatex(edited(note, "Zuflusstag : 18.07.2026", std::string("Zuflusstag : ") + day)) == 0 && tm.getFailedLines() == 1);
+        CHECK(tm.importFlatex(edited(loadFixture("flatex_buy.txt"), "Handelstag 13.03.2026", std::string("Handelstag ") + day)) == 0 && tm.getFailedLines() == 1);
+    }
+    for (const char *time: {"24:00", "09:60", "99:99"})
+        CHECK(!FlatexNote::parse(edited(loadFixture("flatex_buy.txt"), "09:41", time)));
+    CHECK(FlatexNote::parse(edited(loadFixture("flatex_buy.txt"), "Handelstag 13.03.2026", "Handelstag 29.02.2024")));
     // Two notes in one file: refused, not half-read.
     auto two = note;
     two.push_back("Nr.5000000002 ISHSIII-CORE MSCI WORLD (IE00B4L5Y983/A0RPWH)");

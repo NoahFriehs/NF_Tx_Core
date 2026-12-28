@@ -49,6 +49,7 @@ public:
     void setTransactionManager(std::unique_ptr<TransactionManager> tm) {
         std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
         if (!tm) throw std::invalid_argument("Null pointer to TransactionManager");
+        if (transactionManager) tm->keepStateOf(*transactionManager);
         transactionManager = std::move(tm);
         initialized_ = transactionManager->isReady();
     }

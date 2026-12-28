@@ -198,6 +198,14 @@ int64_t BalanceSheet::changedAt(const std::string &line) const {
     return it == changedAt_.end() ? 0 : it->second;
 }
 
+std::vector<std::string> BalanceSheet::merchantKeyLines() const {
+    const auto key = [](const std::string &merchant) { return ";" + SheetSerde::escapeField(Spending::merchantKey(merchant)); };
+    std::vector<std::string> out;
+    for (const auto &o: overrides_) out.push_back("MK;CM;" + o.id + key(o.merchant));
+    for (const auto &a: aliases_) out.push_back("MK;MA;" + a.id + key(a.from) + key(a.to));
+    return out;
+}
+
 void BalanceSheet::setChangedAt(const std::string &line, int64_t ms) {
     if (ms > 0) changedAt_[entryKey(line)] = ms;
     else changedAt_.erase(entryKey(line));

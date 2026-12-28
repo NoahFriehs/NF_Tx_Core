@@ -1,4 +1,5 @@
 #include "FlatexNote.h"
+#include "Util/Date.h"
 #include "Util/Text.h"
 
 #include <cmath>
@@ -31,6 +32,16 @@ const std::regex &fundPosition() {
     return re;
 }
 
+//! Day, month and year of a match; false = no calendar has that day (a badly extracted text).
+bool dayOf(const std::smatch &m, std::tm &date) {
+    const int day = std::stoi(m[1]), month = std::stoi(m[2]), year = std::stoi(m[3]);
+    if (day < 1 || day > DateUtil::daysInMonth(year, month)) return false;
+    date.tm_mday = day;
+    date.tm_mon = month - 1;
+    date.tm_year = year - 1900;
+    return true;
+}
+
 //! KESt on a fund's income.
 constexpr double kKest = 0.275;
 
@@ -60,9 +71,7 @@ std::optional<Accumulation> parseAccumulation(const std::vector<std::string> &li
         if ((*it)[1] != n.number) return fail("more than one note in the file");
 
     if (!std::regex_search(text, m, std::regex(R"(Zuflusstag\s*:\s*(\d{2})\.(\d{2})\.(\d{4}))"))) return fail("no day of receipt");
-    n.date.tm_mday = std::stoi(m[1]);
-    n.date.tm_mon = std::stoi(m[2]) - 1;
-    n.date.tm_year = std::stoi(m[3]) - 1900;
+    if (!dayOf(m, n.date)) return fail("an impossible day of receipt");
 
     if (!std::regex_search(text, m, std::regex(R"(St\.\s*:\s*([0-9][0-9.]*(,[0-9]+)?))"))) return fail("no units");
     const double units = TextUtil::parseGermanDecimal(m[1]);
@@ -147,13 +156,12 @@ std::optional<Note> parse(const std::vector<std::string> &lines, std::string *er
 
     if (!std::regex_search(text, m, std::regex(R"(Handelstag\s+(\d{2})\.(\d{2})\.(\d{4}))")))
         return fail("no trade day");
-    n.date.tm_mday = std::stoi(m[1]);
-    n.date.tm_mon = std::stoi(m[2]) - 1;
-    n.date.tm_year = std::stoi(m[3]) - 1900;
+    if (!dayOf(m, n.date)) return fail("an impossible trade day");
     // Without an execution time the row stays at midnight, the "no time held" mark.
     if (std::regex_search(text, m, std::regex(R"(Ausf\S*hrungszeit\s+(\d{1,2}):(\d{2}))"))) {
         n.date.tm_hour = std::stoi(m[1]);
         n.date.tm_min = std::stoi(m[2]);
+        if (n.date.tm_hour > 23 || n.date.tm_min > 59) return fail("an impossible execution time");
     }
 
     if (!std::regex_search(text, m, std::regex(R"(Ausgef\S*hrt:\s*([0-9][0-9.]*(,[0-9]+)?)\s*St\.)")))

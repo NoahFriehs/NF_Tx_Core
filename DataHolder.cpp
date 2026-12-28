@@ -425,8 +425,12 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
             if (BinaryUtil::readStateFile(arg, state) == 0) return {"UNREADABLE"};
             other.parse(state.balanceSheetText);
         }
-        const std::string text = (arg.empty() ? sheet_ : other).serialize(asOf, true);
-        return text.empty() ? std::vector<std::string>() : TextUtil::splitRaw(text, '\n');
+        // Behind them the merchant keys: which entries are about one merchant is this core's rule alone.
+        const BalanceSheet &asked = arg.empty() ? sheet_ : other;
+        const std::string text = asked.serialize(asOf, true);
+        std::vector<std::string> lines = text.empty() ? std::vector<std::string>() : TextUtil::splitRaw(text, '\n');
+        for (auto &line: asked.merchantKeyLines()) lines.push_back(std::move(line));
+        return lines;
     }
     if (head == "FXSET") {
         // Handed before a parse, so it works without a live core.

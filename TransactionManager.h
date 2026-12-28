@@ -154,6 +154,10 @@ public:
 
     size_t getFailedLines() const { return failedLines; }
 
+    //! Takes over which unread state file no save may replace: that is known
+    //! of the save folder, not of the model an import puts in [before]'s place.
+    void keepStateOf(const TransactionManager &before) { stateToKeep_ = before.stateToKeep_; }
+
     //! Return a snapshot of the serializable state
     TransactionManagerState getTransactionManagerState();
 

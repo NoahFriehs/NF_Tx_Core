@@ -16,6 +16,17 @@ namespace BinaryUtil {
 // v3 records
 // ---------------------------------------------------------------------------
 
+// Beyond any calendar = damaged: the date code counts from year to year.
+// The save asks it too: a record the load refuses costs the whole store.
+inline bool storableDate(int year, int mon, int mday, int h, int mi, int s) {
+    return year >= 0 && year <= 9999 && mon >= 0 && mon <= 12 && mday >= 0 && mday <= 31 &&
+           h >= 0 && h <= 23 && mi >= 0 && mi <= 59 && s >= 0 && s <= 60;
+}
+
+inline bool storableDate(const std::tm &tm) {
+    return storableDate(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+
 // Date: wall-clock fields, exactly as they are displayed.
 inline void writeDate(Writer &w, const std::tm &tm) {
     w.i32(tm.tm_year + 1900);
@@ -31,8 +42,7 @@ inline bool readDate(Reader &r, std::tm &tm) {
     uint8_t mon = 0, mday = 0, h = 0, mi = 0, s = 0;
     if (!r.i32(year)) return false;
     if (!r.u8(mon) || !r.u8(mday) || !r.u8(h) || !r.u8(mi) || !r.u8(s)) return false;
-    // Beyond any calendar = damaged: the date code counts from year to year.
-    if (year < 0 || year > 9999 || mon > 12 || mday > 31 || h > 23 || mi > 59 || s > 60) return false;
+    if (!storableDate(year, mon, mday, h, mi, s)) return false;
     std::memset(&tm, 0, sizeof(tm));
     tm.tm_year = year - 1900;
     tm.tm_mon = mon - 1;

@@ -500,6 +500,34 @@ void testUnopenableStateIsKept() {
                                  std::filesystem::perms::owner_all);
     CHECK(loaded.saveData(dir));
     CHECK(std::filesystem::exists(dir + "state.damaged") && std::filesystem::file_size(dir + "state.damaged") == size);
+
+    SECTION("load: ... nor after an import put another model in its place");
+    for (const bool wiped: {false, true}) {
+        namespace fs = std::filesystem;
+        const std::string home = freshDir("unopenable_import"), store = home + "save/";
+        const std::vector<std::string> file{CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")};
+        DataHolder::getInstance().resetForTests();
+        CHECK(initWithData(file, 0, "tests.log", 0));
+        CHECK(sheetSet("G;g1;House;500000;-;ASSETS"));
+        CHECK(save(store));
+        const auto stored = fs::file_size(store + "state");
+        DataHolder::getInstance().resetForTests();
+        init("tests.log", "");
+        // For the length of the load it can be neither read, copied nor renamed.
+        fs::permissions(store + "state", fs::perms::none);
+        fs::permissions(store, fs::perms::owner_read | fs::perms::owner_exec);
+        loadData(store);
+        fs::permissions(store, fs::perms::owner_all);
+        fs::permissions(store + "state", fs::perms::owner_all);
+        CHECK(sheetList("G").empty());
+        // A file that is gone by then (a wipe) is nothing to wait for.
+        if (wiped) fs::remove(store + "state");
+        CHECK(initWithData(file, 0, "tests.log", 0));
+        CHECK(save(store));
+        if (wiped) CHECK(fs::exists(store + "state") && !fs::exists(store + "state.damaged"));
+        else CHECK(fs::exists(store + "state.damaged") && fs::file_size(store + "state.damaged") == stored);
+        DataHolder::getInstance().resetForTests();
+    }
 #endif
 }
 
@@ -524,6 +552,24 @@ void testDamagedDateIsUnreadable() {
         TransactionManager loaded;
         CHECK(!loaded.loadData(dir));
     }
+
+    SECTION("save: a date the load would refuse is refused before it replaces a good save");
+    CHECK(tm->saveData(dir));
+    const auto goodSave = std::filesystem::file_size(dir + "wallets");
+    BaseTransaction good = tm->getTransactions().front();
+    TransactionStruct odd = good.getTransactionStruct();
+    odd.transactionDate.tm_mon = 12;
+    BaseTransaction row;
+    row.fromTransactionStruct(odd);
+    std::vector<BaseTransaction> rows{good, row};
+    TransactionManager bad;
+    bad.setTransactions(rows, Mode::CDC);
+    bad.processTransactions();
+    CHECK(!bad.saveData(dir));
+    CHECK(std::filesystem::file_size(dir + "wallets") == goodSave);
+    TransactionManager still;
+    CHECK(still.loadData(dir));
+    CHECK(still.getTransactions().size() == 1);
 }
 
 void testOldTextWithoutItsEnd() {
@@ -595,6 +641,18 @@ void testEntriesNameWhenTheyChanged() {
     CHECK(timeOf("FI;-") == 77);
     CHECK(coreQuery("SHEETPUT;5;G;g2;broken") == std::vector<std::string>{"0"});
     CHECK(!sheetSet("CT;G;g1;5"));
+
+    SECTION("sheet: an entry about a merchant names the key the core matches it by");
+    const auto keyOf = [](const std::string &entry) {
+        for (const auto &l: coreQuery("SHEETOF")) if (l.rfind("MK;" + entry + ";", 0) == 0) return l.substr(entry.size() + 4);
+        return std::string("-");
+    };
+    CHECK(sheetSet("CM;c1;Amazon.de;SHOPPING") && sheetSet("MA;m1;Billa Plus;Billa Shop"));
+    CHECK(keyOf("CM;c1") == Spending::merchantKey("Amazon"));
+    CHECK(keyOf("MA;m1") == Spending::merchantKey("Billa Plus") + ";" + Spending::merchantKey("Billa Shop"));
+    CHECK(keyOf("G;g1") == "-");
+    CHECK(exportCsv().find("MK;") == std::string::npos);
+    CHECK(sheetDelete("CMc1") && sheetDelete("MAm1"));
     CHECK(exportCsv().find("CT;") == std::string::npos);
 
     SECTION("sheet: the entries of a save are read without loading it, the times too");

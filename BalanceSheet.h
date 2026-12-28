@@ -115,6 +115,10 @@ public:
     //! "CT", setLine rejects it), out of the own export; none = changed
     //! before the core kept it.
     int64_t changedAt(const std::string &line) const;
+
+    //! "MK;CM;<id>;<key>" and "MK;MA;<id>;<key>;<key>": the merchant keys (Spending::merchantKey)
+    //! the entries are matched by here, for a reader who compares two sheets. Never stored.
+    std::vector<std::string> merchantKeyLines() const;
     //! [ms] 0 = not known.
     void setChangedAt(const std::string &line, int64_t ms);
     //! The stored line [line] would replace by its id, "" = none.
