@@ -17,6 +17,7 @@
 #include "RowSource.h"
 #include "SheetSerde.h"
 #include "Spending.h"
+#include "Util/Cents.h"
 #include "Util/Date.h"
 #include "Util/Text.h"
 #include "Util/Util.h"
@@ -120,7 +121,7 @@ struct BankRow {
     std::string ownDepot;     // the depot that account belongs to; "" = none known
 };
 
-long long centsOf(long double v) { return std::llround(static_cast<double>(v) * 100.0); }
+long long centsOf(long double v) { return Cents::of(static_cast<double>(v)); }
 
 std::string money(long long cents) { return SheetSerde::formatCents(static_cast<double>(cents) / 100.0); }
 

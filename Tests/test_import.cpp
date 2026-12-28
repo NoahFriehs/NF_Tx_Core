@@ -4,6 +4,7 @@
 #include "../BinaryUtil.h"
 #include "../ExportCsv.h"
 #include "test_util.h"
+#include "../Util/Cents.h"
 
 #include <sstream>
 #include <filesystem>
@@ -1982,6 +1983,15 @@ void testBitpandaCashSetAside() {
         CHECK(counted(*later) == kept);
     }
     checkLedgersSurviveLoad(*later, "bitpanda_set_aside_later");
+
+    SECTION("bitpanda: an amount no money has (a damaged file) is no pair and stops nothing");
+    all.push_back(cash("c9", "2025-08-02T10:00:00", "transfer", false, "999999999999999999999"));
+    all.push_back(cash("d1", "2025-08-03T10:00:00", "transfer", true, "999999999999999999999"));
+    auto damaged = kept;
+    damaged.insert({"bpa:c9", "bpa:d1"});
+    CHECK(counted(*buildTmFromBitpanda(all)) == damaged);
+    CHECK(Cents::of(-1e20) == 0 && Cents::of(std::nan("")) == 0 && Cents::of(1e12) == 100000000000000LL);
+    CHECK(Cents::of(-17.54) == -1754 && Cents::of(0.005L) == 1);
 }
 
 void testBitpandaRenamedCoin() {

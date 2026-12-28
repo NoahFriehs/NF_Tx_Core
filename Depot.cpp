@@ -10,6 +10,7 @@
 #include "FlatexNote.h"
 #include "RowSource.h"
 #include "SheetSerde.h"
+#include "Util/Cents.h"
 #include "Util/Date.h"
 #include "Util/Util.h"
 
@@ -70,13 +71,13 @@ std::optional<Trade> tradeOf(const BaseTransaction &tx, const TransactionData &d
     t.sale = !fromCash && d.amount < 0;
     const std::string code = leadingNotesCurrency(d.notes);
     t.rated = code.empty() || code == "EUR";
-    t.cents = std::llround(std::fabs(static_cast<double>(d.nativeAmount)) * 100.0);
+    t.cents = Cents::of(std::fabs(static_cast<double>(d.nativeAmount)));
     return t;
 }
 
 //! The KESt a flatex note took from the account, whose cash no file books; 0 = another row.
 long long taxCentsOf(const TransactionData &d) {
-    return FlatexNote::isTaxHash(d.transactionHash) ? std::llround(notesWithheld(d.notes) * 100.0) : 0;
+    return FlatexNote::isTaxHash(d.transactionHash) ? Cents::of(notesWithheld(d.notes)) : 0;
 }
 
 std::string eurOf(long long cents) { return SheetSerde::formatCents(static_cast<double>(cents) / 100.0); }

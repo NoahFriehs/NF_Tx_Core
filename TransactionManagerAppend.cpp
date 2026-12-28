@@ -13,6 +13,7 @@
 #include "Transaction/Bitpanda.h"
 #include "FileLog.h"
 #include "ParseBudget.h"
+#include "Util/Cents.h"
 #include <cmath>
 #include <regex>
 #include <cstdlib>
@@ -471,7 +472,7 @@ void TransactionManager::pairSetAsideCash(std::vector<BaseTransaction> &fresh, b
                 tx.isExcludedFromTotals() || !BaseTransaction::isFiatCurrency(tx.getCurrencyType()))
                 continue;
             std::tm date = tx.getTransactionData().transactionDate;
-            moves.push_back({&tx, booked, static_cast<long long>(timegm(&date)), std::llround(tx.getAmount() * 100.0L)});
+            moves.push_back({&tx, booked, static_cast<long long>(timegm(&date)), Cents::of(tx.getAmount())});
         }
     };
     if (withBooked) collect(transactions, true);

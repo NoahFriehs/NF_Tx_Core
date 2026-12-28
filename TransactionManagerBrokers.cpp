@@ -2,6 +2,7 @@
 
 #include "TransactionParser.h"
 #include "RowSource.h"
+#include "Util/Cents.h"
 #include "Util/Ids.h"
 #include <set>
 #include <algorithm>
@@ -121,7 +122,7 @@ std::vector<bool> bookedAfterExport(const std::vector<double> &statement, const 
 std::pair<std::string, long long> trBookingOf(const BaseTransaction &tx) {
     const TransactionData d = tx.getTransactionData();
     const long double eur = d.currencyType == "EUR" ? d.amount : d.nativeAmount;
-    return {d.description, std::llround(std::fabs(eur) * 100.0L)};
+    return {d.description, Cents::of(std::fabs(eur))};
 }
 
 } // namespace
