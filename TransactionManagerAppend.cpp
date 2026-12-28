@@ -257,6 +257,7 @@ public:
         const std::string place = Depot::exchangeOf(Depot::keyOf(tx.getTransactionData()));
         for (const auto &leg: legsOf(tx)) {
             if (!id.empty()) byId[id].push_back(legs.size());
+            byMinute[{leg.coin, minuteOf(leg.time)}].push_back(legs.size());
             legs.push_back({leg, sharedExchange(tx), place, feeIn(tx, leg.coin), tx.getTransactionType()});
         }
     }
@@ -316,10 +317,17 @@ public:
         };
         std::vector<size_t> taken;
         for (const auto &leg: legsOf(tx)) {
-            size_t hit = 0;
-            while (hit < legs.size() && (legs[hit].used || !fits(leg, legs[hit]) ||
-                                         std::find(taken.begin(), taken.end(), hit) != taken.end()))
-                ++hit;
+            // A minute apart at most: the leg's own minute and the two beside it. The first leg added wins.
+            size_t hit = legs.size();
+            for (long long minute = minuteOf(leg.time) - 1; minute <= minuteOf(leg.time) + 1; ++minute) {
+                const auto near = byMinute.find({leg.coin, minute});
+                if (near == byMinute.end()) continue;
+                for (const size_t i: near->second) {
+                    if (i >= hit) break;
+                    if (legs[i].used || !fits(leg, legs[i]) || std::find(taken.begin(), taken.end(), i) != taken.end()) continue;
+                    hit = i;
+                }
+            }
             if (hit == legs.size()) return false;
             taken.push_back(hit);
         }
@@ -415,8 +423,11 @@ private:
         TransactionType type = NONE;
         bool used = false;
     };
+    static long long minuteOf(long long time) { return time >= 0 ? time / 60 : -((59 - time) / 60); }
+
     std::vector<Held> legs;
     std::map<std::string, std::vector<size_t>> byId;
+    std::map<std::pair<std::string, long long>, std::vector<size_t>> byMinute;   // coin + minute -> legs, ascending
     std::map<std::string, std::string> renamed;   // the exchange's ticker -> BlockPit's
     std::set<std::string> sameName;   // tickers an id match found unchanged
 };
