@@ -974,6 +974,13 @@ void testBlockPitSwapCarriesCost() {
     CHECK_NEAR(swappedIn(*tm, "ETH"), 3000.0, 1e-6);
     CHECK_NEAR(swappedIn(*tm, "SOL"), 1000.0, 1e-6);
 
+    // The same through the query the app asks.
+    CHECK(initWithData(lines, Mode::BlockPit, "tests.log", 0));
+    TransactionManager &live = *DataHolder::getInstance().getTransactionManager();
+    CHECK(coreQuery("SWAPIN").size() == 2 && coreQuery("SWAPIN") == live.getSwappedIn());
+    CHECK_NEAR(swappedIn(live, "ETH"), 3000.0, 1e-6);
+    clearAll();
+
     // A save keeps the carried cost and the ledgers agree with it.
     const auto dir = (std::filesystem::temp_directory_path() / "nf_swap_cost").string();
     std::filesystem::remove_all(dir);
@@ -2045,6 +2052,10 @@ void testBitpandaTwoForOneSplit() {
     CHECK(unclear(*none) == 1);
     const auto marked = none->getUnclearSplits();
     CHECK(marked.size() == 1 && marked[0].rfind("SU;", 0) == 0 && marked[0].find(";ACME;2024-02-01") != std::string::npos);
+    CHECK(initWithData({head, buy, row("a2", "2024-02-01", "transfer", "2", "-")}, Mode::BitpandaCsv, "tests.log", 0));
+    const auto asked = coreQuery("SPLITCHECK");
+    CHECK(asked.size() == 1 && asked[0].rfind("SU;", 0) == 0 && asked[0].find(";ACME;2024-02-01") != std::string::npos);
+    clearAll();
 }
 
 static void testBitpandaFeeAndMetals() {

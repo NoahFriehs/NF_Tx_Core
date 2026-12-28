@@ -1,14 +1,17 @@
 // Golden dump: every fixture (or the files given) through its detected
-// import path, then the whole query surface as text - live, after a save +
-// load and after an own-export restore. Two builds' dumps diff to nothing
+// import path, then the whole query surface as text - live, with entries of
+// the user, after a save + load and after an own-export restore. Two builds' dumps diff to nothing
 // when a change moved code without changing behaviour (Tests/golden.sh).
 // Some outputs follow the wall clock (FIRE, the current tax year), so only
 // dumps taken on the same day compare.
 #include "../library.h"
 #include "../MappedCsv.h"
+#include "../SheetSerde.h"
+#include "../Util/Utf16.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -21,7 +24,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const std::string kWork = "/tmp/nf_golden_work";
+// Every dump saves and loads there: two at the same time need a folder each.
+const std::string kWork = std::getenv("NF_GOLDEN_WORK") ? std::getenv("NF_GOLDEN_WORK") : "/tmp/nf_golden_work";
 constexpr int kModeCustom = 3;
 
 // The suite's own mapping profiles for the mapped fixtures (test_mapped.cpp
@@ -37,14 +41,6 @@ std::string profileFor(const std::string &file) {
     return "";
 }
 
-std::vector<std::string> readLines(const std::string &path) {
-    std::ifstream in(path);
-    std::vector<std::string> lines;
-    std::string line;
-    while (std::getline(in, line)) lines.push_back(line);
-    return lines;
-}
-
 std::vector<std::string> splitLines(const std::string &text) {
     std::vector<std::string> lines;
     size_t start = 0;
@@ -55,6 +51,20 @@ std::vector<std::string> splitLines(const std::string &text) {
         start = end + 1;
     }
     return lines;
+}
+
+// The app hands the core UTF-8 whatever the file is in: a UTF-16 bank export (byte order mark) is converted here.
+std::vector<std::string> readLines(const std::string &path) {
+    std::ifstream in(path, std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(in)), {});
+    const bool little = bytes.rfind("\xFF\xFE", 0) == 0;
+    if (!little && bytes.rfind("\xFE\xFF", 0) != 0) return splitLines(bytes);
+    std::u16string units;
+    for (size_t i = 2; i + 1 < bytes.size(); i += 2) {
+        const auto a = static_cast<unsigned char>(bytes[i]), b = static_cast<unsigned char>(bytes[i + 1]);
+        units.push_back(static_cast<char16_t>(little ? a | b << 8 : a << 8 | b));
+    }
+    return splitLines(utf16ToUtf8(units));
 }
 
 std::string num(double v) {
@@ -85,8 +95,45 @@ void section(const std::string &name, const std::vector<std::string> &lines) {
     for (const auto &l: lines) std::cout << l << "\n";
 }
 
-void query(const std::string &q) {
-    section("Q " + q, coreQuery(q));
+std::vector<std::string> query(const std::string &q) {
+    auto lines = coreQuery(q);
+    section("Q " + q, lines);
+    return lines;
+}
+
+// Field [index] of the lines that start with one of [kinds], each once, at most [most], escaped as a query wants it.
+std::vector<std::string> fieldsOf(const std::vector<std::string> &lines, const std::set<std::string> &kinds, size_t index,
+                                  size_t most) {
+    std::vector<std::string> out;
+    std::set<std::string> seen;
+    for (const auto &l: lines) {
+        const auto f = SheetSerde::splitLine(l);
+        if (out.size() == most) break;
+        if (f.size() > index && kinds.count(f[0]) && !f[index].empty() && seen.insert(f[index]).second)
+            out.push_back(SheetSerde::escapeField(f[index]));
+    }
+    return out;
+}
+
+// Entries of the user: without them the budget, merge, override and depot cash views answer nothing. The merchants and
+// depots are the file's own. The time of the change is fixed and the goal out of reach (a reached one is stamped with
+// the clock), or every save would differ.
+void enterSheet() {
+    std::vector<std::string> entries{
+            "BG;gd-b1;GROCERIES;100", "BG;gd-b2;OTHER;50", "A;gd-a;Car;VEHICLE;7000;2026-01-01T12:00:00;-",
+            "L;gd-l;Loan;9000;4;2024-01-01;2029-01-01;150", "G;gd-g;Fund;900000000000;-;ASSETS", "TO;gd-o1;2023",
+            "TO;gd-o2;2025;NEUFIRST", "QW;gd-q;2025;3.5", "DD;gd-d;2025;IE00B4L5Y983;25;2025-07-18",
+            "FI;4;-;-;7.1;15;-;-;2;-;-;-;-", "T;gd-t;2023-06-01T12:00:00;BUY;BTC;0.5;40;dca"};
+    const auto merchants = fieldsOf(coreQuery("MERCHANTS;ALL"), {"MER"}, 1, 3);
+    if (!merchants.empty()) entries.push_back("CM;gd-c;" + merchants[0] + ";SHOPPING");
+    if (merchants.size() > 2) entries.push_back("MA;gd-m;" + merchants[1] + ";" + merchants[2]);
+    size_t n = 0;
+    for (const auto &depot: fieldsOf(coreQuery("DEPOTNAMES"), {"DN"}, 1, 4))
+        entries.push_back("BK;gd-k" + std::to_string(++n) + ";depot:" + depot + ";2025-06-03;800");
+    for (const auto &e: entries) {
+        const auto taken = coreQuery("SHEETPUT;1750000000000;" + e);
+        std::cout << "entry " << e << " -> " << (taken.empty() ? "" : taken.front()) << "\n";
+    }
 }
 
 void dumpAll(const std::string &stage) {
@@ -123,7 +170,8 @@ void dumpAll(const std::string &stage) {
     section("export", exported);
 
     for (const char *q: {"FXNEEDS", "OPEN", "CATEGORIES", "RECURRING", "MERGES", "HISTORY;ALL",
-                         "MERCHANTS;ALL", "FIRE;", "LOOKTHROUGH;REGION;", "LOOKTHROUGH;SECTOR;"})
+                         "SHEETOF", "PAYOUTS", "SPLITCHECK", "SWAPIN", "BANK", "BANKSERIES", "SPENDDAYS", "SPEND;ALL",
+                         "HISTORY;GROCERIES", "FIRE;", "LOOKTHROUGH;REGION;", "LOOKTHROUGH;SECTOR;"})
         query(q);
 
     const auto needs = coreQuery("TAXNEEDS");
@@ -141,6 +189,19 @@ void dumpAll(const std::string &stage) {
     for (const auto &c: currencies) joined += (joined.empty() ? "" : "|") + c;
     query("SPENTBY;" + joined);
     query("SPENTBYSUB;3600;" + joined);
+    query("PAIDIN;" + joined);
+
+    for (const auto &merchant: fieldsOf(query("MERCHANTS;ALL"), {"MER"}, 1, 60)) {
+        query("MERCHANTROWS;" + merchant);
+        query("OVERRIDES;" + merchant);
+    }
+    for (const auto &key: fieldsOf(query("FLOWS"), {"FK", "FO", "FU"}, 1, 60)) query("FLOWCAND;" + key);
+    for (const auto &l: query("DEPOTS")) {
+        const auto f = SheetSerde::splitLine(l);
+        if (f.size() > 2) query("DEPOTROWS;" + SheetSerde::escapeField(f[2]) + ";" + SheetSerde::escapeField(f[1]));
+    }
+    const auto depots = fieldsOf(query("DEPOTNAMES"), {"DN"}, 2, 20);
+    for (const auto &depot: depots) query("FLOWBUYS;2000-01;2099-12;" + depot);
 
     const auto months = coreQuery("MONTHS");
     section("Q MONTHS", months);
@@ -151,7 +212,10 @@ void dumpAll(const std::string &stage) {
         if (!std::regex_search(l, m, monthRe) || !seen.insert(m.str()).second) continue;
         for (const char *verb: {"SPEND;", "MERCHANTS;", "BUDGETS;", "WRAPUP;"})
             query(verb + m.str());
+        for (const auto &depot: depots) query("DEPOTCASH;" + m.str() + ";" + depot);
     }
+    // A file without a card or bank row has no spending month.
+    for (const auto &depot: depots) query("DEPOTCASH;2025-12;" + depot);
 }
 
 void saveSection() {
@@ -168,22 +232,24 @@ void saveSection() {
     std::cout << "--- save files (" << names.size() << ")\n";
     for (const auto &n: names)
         std::cout << n << " " << fs::file_size(dir + n) << " " << std::hex << fnv1a(dir + n) << std::dec << "\n";
+    section("Q SHEETOF;<save>", coreQuery("SHEETOF;" + dir + "state"));
     loadData(dir);
     dumpAll("loaded");
 }
 
-void runFile(const std::string &path) {
-    std::cout << "\n######## " << fs::path(path).filename().string() << "\n";
-    const auto lines = readLines(path);
+void runLines(const std::string &name, const std::vector<std::string> &lines) {
+    std::cout << "\n######## " << name << "\n";
     int mode = detectMode(lines);
     std::cout << "detectMode=" << mode << "\n";
     clearAll();
+    sheetClear();
+    coreQuery("FXSET;");
     bool ok = mode >= 0 && initWithData(lines, mode, kWork + "/core.log", 0);
     if (mode < 0) {
         // No detected source: the fixture's own profile, else the first
         // built-in mapping profile that reads it.
         std::vector<std::string> profiles = mappedBuiltins();
-        const std::string own = profileFor(fs::path(path).filename().string());
+        const std::string own = profileFor(name);
         if (!own.empty()) profiles.insert(profiles.begin(), own);
         for (const auto &profile: profiles) {
             std::vector<std::string> withProfile{profile};
@@ -201,6 +267,8 @@ void runFile(const std::string &path) {
     }
     std::cout << "init: OK cut=" << lastParseBudgetCut() << " unprocessed=" << lastParseUnprocessedRows() << "\n";
     dumpAll("live");
+    enterSheet();
+    dumpAll("with entries");
 
     std::vector<std::string> exportLines = splitLines(exportCsv());
     saveSection();
@@ -211,11 +279,31 @@ void runFile(const std::string &path) {
         std::cout << "restore: FAILED\n";
 }
 
+void runFile(const std::string &path) {
+    runLines(fs::path(path).filename().string(), readLines(path));
+}
+
+// What no fixture holds. Not a fixture of its own: a file in between gives every later one other row ids.
+void runBuiltIn() {
+    runLines("(coin swaps)", {
+            "Date (UTC);Integration Name;Label;Outgoing Asset;Outgoing Amount;Incoming Asset;Incoming Amount;"
+            "Fee Asset (optional);Fee Amount (optional);Comment (optional);Trx. ID (optional);Source Type;Source Name",
+            "20.03.2024 10:00:00;Kraken;Trade;ETH;0.5;SOL;10;;;;s2;API;Kraken",
+            "10.03.2024 10:00:00;Kraken;Trade;BTC;0.1;ETH;1.5;;;;s1;API;Kraken",
+            "01.03.2024 10:00:00;Kraken;Trade;EUR;6000;BTC;0.2;;;;b1;API;Kraken"});
+    runLines("(unclear split)", {
+            "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,"
+            "Asset market price,Asset market price currency,Asset class",
+            "a1,2024-01-10T10:00:00Z,buy,outgoing,200.00,EUR,2,ACME,100,EUR,Stock (derivative)",
+            "a2,2024-02-01T10:00:00Z,transfer,incoming,200.00,EUR,2,ACME,-,EUR,Stock (derivative)"});
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     fs::create_directories(kWork);
     init(kWork + "/core.log", "");
+    query("FXSET;USD;2025-01-02;0.9|CHF;2025-01-02;1.05");
     coreQuery("LOGLEVEL;6");   // errors only: the info lines carry timings
     std::vector<std::string> files;
     for (int i = 1; i < argc; ++i) files.emplace_back(argv[i]);
@@ -228,5 +316,6 @@ int main(int argc, char **argv) {
         std::sort(files.begin(), files.end());
     }
     for (const auto &f: files) runFile(f);
+    if (argc == 1) runBuiltIn();
     return 0;
 }

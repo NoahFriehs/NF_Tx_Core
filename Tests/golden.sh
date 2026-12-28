@@ -15,7 +15,7 @@ mkdir -p "$OUT"
 
 build() {   # <src dir> <build dir>
     "$CM" -S "$1" -B "$2" -DCMAKE_BUILD_TYPE=Debug >/dev/null
-    "$CM" --build "$2" -j8 --target NF_Tx_Core_GoldenDump >/dev/null
+    "$CM" --build "$2" -j4 --target NF_Tx_Core_GoldenDump >/dev/null
 }
 
 rm -rf "$WT"; git -C "$CORE" worktree prune
@@ -38,10 +38,22 @@ target_compile_definitions(NF_Tx_Core_GoldenDump PRIVATE
     NF_TX_CORE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests/fixtures")
 CMAKE
 fi
-build "$WT" "$OUT/base-build"
-build "$CORE" "$OUT/head-build"
-"$OUT/base-build/NF_Tx_Core_GoldenDump" "$@" > "$OUT/base.txt" 2>/dev/null
-"$OUT/head-build/NF_Tx_Core_GoldenDump" "$@" > "$OUT/head.txt" 2>/dev/null
+side() {    # <base|head> <src dir> [files...]
+    build "$2" "$OUT/$1-build"
+    NF_GOLDEN_WORK="$OUT/$1-work" "$OUT/$1-build/NF_Tx_Core_GoldenDump" "${@:3}" > "$OUT/$1.txt" 2>/dev/null
+    rm -rf "$OUT/$1-work"
+}
+# Side by side; a failure of either ends the run before anything is compared.
+rm -f "$OUT/base.txt" "$OUT/head.txt"
+side base "$WT" "$@" & BASE_PID=$!
+side head "$CORE" "$@" & HEAD_PID=$!
+wait "$BASE_PID" || { wait "$HEAD_PID" || true; echo "golden: the base failed to build or run" >&2; exit 2; }
+wait "$HEAD_PID" || { echo "golden: the working tree failed to build or run" >&2; exit 2; }
+# Both sides failing alike compares equal: name what the dump did not reach.
+awk '/^######## /{f=$2} /^init: FAILED/{print "golden: not imported, so not compared: " f}' "$OUT/head.txt"
+for verb in $(sed -n 's/^ *{"\([A-Z0-9]*\)", {&Queries::.*/\1/p' "$CORE/DataHolderQueries.cpp"); do
+    grep -aqE "^--- Q $verb(;.*)? \([1-9][0-9]*\)$" "$OUT/head.txt" || echo "golden: no answer from $verb"
+done
 echo "base $(git -C "$CORE" rev-parse --short "$BASE"): $(wc -l < "$OUT/base.txt") lines"
 if diff -u "$OUT/base.txt" "$OUT/head.txt" > "$OUT/golden.diff"; then
     echo "golden: identical"
