@@ -1276,8 +1276,60 @@ static void testOneBalancePerAccountAndLatches() {
     CHECK(!sheet.pruneBudgetLatches("2026-03"));
 }
 
+//! Every kind the user enters survives a save and a load, beside each other and in order.
+static void testEveryKindIsSaved() {
+    SECTION("sheet save + load: two entries of every kind come back as they were");
+    std::tm asof{};
+    asof.tm_year = 2026 - 1900;
+    asof.tm_mon = 2;
+    asof.tm_mday = 1;
+    const std::vector<std::pair<std::string, std::vector<std::string>>> kinds = {
+            {"L", {"L;l1;Loan;20000;0;2026-01-01;-;-", "L;l2;Car;9000;0;2026-01-01;-;100"}},
+            {"A", {"A;a1;House;REAL_ESTATE;350000;2025-06-15T14:05:09;-", "A;a2;Flat;REAL_ESTATE;5;2025-06-15T14:05:09;-"}},
+            {"G", {"G;g1;Fund;100;-;ASSETS", "G;g2;Net;200;-;NET_WORTH"}},
+            {"AL", {"AL;p1;BTC;ABOVE;100;0;-", "AL;p2;ETH;BELOW;200;0;-"}},
+            {"CM", {"CM;c1;Supermarket;DINING", "CM;c2;Books;SHOPPING"}},
+            {"MA", {"MA;m1;Cafe;Food", "MA;m2;Print;Shops"}},
+            {"BG", {"BG;b1;DINING;100", "BG;b2;SHOPPING;200"}},
+            {"FS", {"FS;f1;LU1681043599;COUNTRY;US=70|DE=30", "FS;f2;IE00B4L5Y983;COUNTRY;US=60"}},
+            {"GI", {"GI;r1;ETH;2024-02-02 10:00;0.25;GIFT;-;-", "GI;r2;BTC;2024-03-02 09:30;0.02;GIFT;-;-"}},
+            {"BK", {"BK;k1;Giro;2024-12-31;10000", "BK;k2;depot:tr;2026-01-05;1000"}},
+            {"DP", {"DP;d1;Bitcoin Cold;Safe", "DP;d2;kraken;My exchange"}},
+            {"OA", {"OA;o1;DE000000000000000099;-", "OA;o2;AT000000000000000088;Broker;INVEST"}},
+            {"TP", {"TP;t1;PX;BTC;2021-05-01;47000", "TP;t2;FX;USD;2022-01-03;0.88"}},
+            {"DD", {"DD;e1;2024;LU1681043599;5", "DD;e2;2023;IE00B4L5Y983;14"}},
+            {"QW", {"QW;q1;2025;3.5", "QW;q2;2024;2"}},
+            {"AK", {"AK;LU1778762911;LU1778762911;SHARE"}},
+            {"W", {"W;w1;SUI;2026-02-02;COIN;Sui;; the coin", "W;w2;EUNL.DE;2026-02-01"}},
+    };
+    BalanceSheet sheet;
+    for (const auto &[kind, lines]: kinds)
+        for (const auto &line: lines) CHECK(sheet.setLine(line));
+    const std::string text = sheet.serialize(asof);
+    BalanceSheet copy;
+    CHECK(copy.parse(text) == 0);
+    for (const auto &[kind, lines]: kinds) {
+        CHECK(sheet.listLines(kind, asof).size() == lines.size());
+        CHECK(copy.listLines(kind, asof) == sheet.listLines(kind, asof));
+    }
+    CHECK(copy.serialize(asof) == text);
+    // One kind alone: no empty line in front, none lost at the end.
+    for (const auto &[kind, lines]: kinds) {
+        BalanceSheet one;
+        for (const auto &line: lines) CHECK(one.setLine(line));
+        const std::string saved = one.serialize(asof, false);
+        CHECK(!saved.empty() && saved.front() != '\n' && saved.find("\n\n") == std::string::npos);
+        BalanceSheet back;
+        CHECK(back.parse(saved) == 0);
+        CHECK(back.listLines(kind, asof) == one.listLines(kind, asof));
+    }
+    // A damaged line is counted, never taken over.
+    CHECK(BalanceSheet().parse("AL;p1;BTC;SIDEWAYS;100;0;-\nMA;m1;Cafe\nBK;k1;Giro;2024-02-31;1\nOA;o1;XX;-") == 4);
+}
+
 void testSheetValues() {
     testExactlyOnTheLine();
+    testEveryKindIsSaved();
     testDeleteTakesOneEntry();
     testOneBalancePerAccountAndLatches();
     SECTION("sheet value per day: upsert, same-day edit, prune, save/load, not exported");
