@@ -619,7 +619,92 @@ void testE1kvColumns() {
     CHECK(any(E1kv::compute({"TK;2024;F;5;0;0;0;0;0;0", "TW;OLDREWARD;2024;1"}), "KN;2024;FREIGRENZE"));
 }
 
+void testSwapsOfOldAndNewCoins() {
+    // 1 old coin for 100, 1 new one for 300; 1.5 of them swapped while ETH stands at 2000: the old one first, half of the new one.
+    const auto swapped = [](const char *when, const std::string &price, const std::set<int> &options) {
+        Lines data{blockPitHeader(), lotRow("01.06.2020 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                   lotRow("01.06.2021 10:00:00", "Kraken", "Trade", "EUR", "300", "ETH", "1"),
+                   lotRow(when, "Kraken", "Trade", "ETH", "1.5", "BTC", "0.1"),
+                   lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "BTC", "0.1", "EUR", "5000")};
+        return Tax::compute(buildTmFromBlockPitLines(data)->getTaxRows(), price, {}, options);
+    };
+    SECTION("tax law: a swap sells its old coins at the market value and carries the cost of the new ones");
+    const auto today = swapped("01.02.2023 10:00:00", "PX;ETH;2023-02-01;2000", {});
+    CHECK(has(today, "TD;2023-02-01;ETH;1;2000;100;1900;ALT"));
+    CHECK(!any(today, "TD;2023-02-01;ETH;0.5"));
+    CHECK(has(today, "TD;2024-06-01;BTC;0.1;5000;2150;2850;NEU"));   // 2000 of the old coin + half of 300
+
+    SECTION("tax law: the same under the 2022 option");
+    const auto option = swapped("01.02.2022 10:00:00", "PX;ETH;2022-02-01;2000", {2022});
+    CHECK(has(option, "TD;2022-02-01;ETH;1;2000;100;1900;ALT"));
+    CHECK(!any(option, "TD;2022-02-01;ETH;0.5"));
+    CHECK(has(option, "TD;2024-06-01;BTC;0.1;5000;2150;2850;NEU"));
+
+    SECTION("tax law: before the reform the whole swap is a sale, the new coin costs its value");
+    const auto before = swapped("01.02.2022 10:00:00", "PX;ETH;2022-02-01;2000", {});
+    CHECK(has(before, "TD;2022-02-01;ETH;1;2000;100;1900;ALT"));
+    CHECK(fieldOf(before, "TY;2022;", 9) == 850.0);                  // 0.5 for 1000, cost 150, held less than a year
+    CHECK(has(before, "TD;2024-06-01;BTC;0.1;5000;3000;2000;NEU"));
+
+    SECTION("tax law: a swap of more than is known names the rest");
+    const auto more = lotTax({lotRow("01.06.2022 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                              lotRow("01.02.2023 10:00:00", "Kraken", "Trade", "ETH", "1.5", "BTC", "0.1")});
+    CHECK(has(more, "TW;UNCOVERED;ETH;0.5"));
+}
+
+void testGiftDay() {
+    SECTION("tax law: a gift keeps the donor's day and cost, on either side of 1 March 2021");
+    const auto sold = [](const char *acquired) {
+        Lines data{blockPitHeader(), lotRow("01.06.2023 10:00:00", "Kraken", "Deposit", "", "", "ETH", "1"),
+                   lotRow("01.06.2024 10:00:00", "Kraken", "Trade", "ETH", "1", "EUR", "200")};
+        Tax::Received gift;
+        gift.coin = "ETH";
+        gift.minute = "2023-06-01 10:00";
+        gift.amount = 1;
+        gift.gift = true;
+        gift.basisEur = 50;
+        gift.acqDay = acquired;
+        return Tax::compute(buildTmFromBlockPitLines(data)->getTaxRows(), "", {}, {}, {gift});
+    };
+    CHECK(has(sold("2021-02-28"), "TD;2024-06-01;ETH;1;200;50;150;ALT"));
+    CHECK(has(sold("2021-03-01"), "TD;2024-06-01;ETH;1;200;50;150;NEU"));
+    CHECK(has(sold("2020-12-31"), "TD;2024-06-01;ETH;1;200;50;150;ALT"));
+}
+
+void testMoveBeyondItsWallet() {
+    SECTION("tax law: a move of more than its wallet holds takes the rest, with its cost, from another one");
+    // Kraken 1 for 100, Bitpanda 1 for 300; 1.5 leave Kraken: 100 + half of 300 go along.
+    const auto lines = lotTax({lotRow("01.01.2023 10:00:00", "Kraken", "Trade", "EUR", "100", "ETH", "1"),
+                               lotRow("02.01.2023 10:00:00", "Bitpanda", "Trade", "EUR", "300", "ETH", "1"),
+                               lotRow("01.06.2023 10:00:00", "Kraken", "Withdrawal", "ETH", "1.5", "", ""),
+                               lotRow("01.06.2023 10:05:00", "Ledger", "Deposit", "", "", "ETH", "1.5"),
+                               lotRow("01.06.2024 10:00:00", "Ledger", "Trade", "ETH", "1.5", "EUR", "900"),
+                               lotRow("02.06.2024 10:00:00", "Bitpanda", "Trade", "ETH", "0.5", "EUR", "300")});
+    CHECK(any(lines, "TD;2024-06-01;ETH;1.5;900;250;650;NEU"));
+    CHECK(any(lines, "TD;2024-06-02;ETH;0.5;300;150;150;NEU"));
+    CHECK(!any(lines, "TW;UNCOVERED"));
+}
+
+void testSharesSoldInParts() {
+    SECTION("tax law: old shares leave first, each part with its share of their cost");
+    // 4 of 2010 for 400, 4 of 2020 for 800.
+    const std::string apple = ";US0378331005;";
+    const auto lines = Tax::compute(depotRows({"2010-01-10;Buy" + apple + "4;400.00;Apple", "2020-01-10;Buy" + apple + "4;800.00;Apple",
+                                               "2024-01-10;Sell" + apple + "1;150.00;Apple", "2024-02-10;Sell" + apple + "5;1000.00;Apple",
+                                               "2024-03-10;Sell" + apple + "3;900.00;Apple"}), "");
+    CHECK(any(lines, "TSD;2024-01-10;US0378331005;1;150;100;50;ALT"));
+    CHECK(any(lines, "TSD;2024-02-10;US0378331005;3;600;300;300;ALT"));
+    CHECK(any(lines, "TSD;2024-02-10;US0378331005;2;400;400;0;"));
+    // Two are left for 400; the third was never bought.
+    CHECK(any(lines, "TSD;2024-03-10;US0378331005;3;900;400;500;"));
+    CHECK(has(lines, "TW;UNCOVERED;US0378331005;1"));
+}
+
 void testTaxLaw() {
+    testSwapsOfOldAndNewCoins();
+    testGiftDay();
+    testMoveBeyondItsWallet();
+    testSharesSoldInParts();
     testE1kvColumns();
     testDeemedDay();
     testDeemedAroundTheSwitch();

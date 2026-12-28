@@ -311,7 +311,40 @@ static void testDepotNamesOfTheUser() {
     DataHolder::getInstance().resetForTests();
 }
 
+static void testMoneyOfTradesAtADepot() {
+    SECTION("depots: what trades did to a place's cash, day by day; without a EUR rate they are named, not guessed");
+    const auto trade = [](int id, const char *when, const char *type, TransactionType kind, double amount, double native, const char *currency) {
+        TransactionStruct s;
+        s.transactionId = id;
+        s.transactionDate = TimestampConverter::stringToTm(when);
+        s.currencyType = "BTC";
+        s.amount = amount;
+        s.nativeAmount = native;
+        s.transactionType = kind;
+        s.transactionTypeString = type;
+        s.source = RowSourceTag::kKraken;
+        if (std::string(currency) != "EUR") s.notes = currency;
+        BaseTransaction tx;
+        tx.fromTransactionStruct(s);
+        return tx;
+    };
+    const std::vector<BaseTransaction> ledger{trade(1, "2025-03-01 10:00:00", "crypto_purchase", crypto_purchase, 1, 100, "EUR"),
+                                              trade(2, "2025-03-01 12:00:00", "crypto_viban_exchange", crypto_viban_exchange, -0.5, -80, "EUR"),
+                                              trade(3, "2025-03-02 10:00:00", "crypto_viban_exchange", crypto_viban_exchange, -0.1, -20.55, "EUR"),
+                                              trade(4, "2025-03-03 10:00:00", "crypto_purchase", crypto_purchase, 1, 0, "EUR"),
+                                              trade(5, "2025-03-04 10:00:00", "crypto_purchase", crypto_purchase, 1, 70, "USD")};
+    const auto days = Depot::tradedByDay(ledger, "kraken");
+    CHECK((days == std::map<std::string, long long>{{"2025-03-01", -2000}, {"2025-03-02", 2055}}));
+    CHECK(Depot::tradedByDay(ledger, "bitpanda").empty());
+    const int march = 2025 * 12 + 2;
+    CHECK((Depot::buys(ledger, "kraken", march, march) == std::vector<std::string>{"FB;BTC;100;100.55;1;2", "FB;-;1"}));
+
+    SECTION("depots: the staking account belongs to its exchange, an unknown name to nobody");
+    CHECK(Depot::exchangeOf("Bitpanda Staking") == Depot::exchangeOf("bitpanda") && Depot::exchangeOf("Bitcoin Cold").empty());
+}
+
 void testDepots() {
+    testMoneyOfTradesAtADepot();
     testDepotNamesOfTheUser();
     testDepotRows();
     testDepotCash();

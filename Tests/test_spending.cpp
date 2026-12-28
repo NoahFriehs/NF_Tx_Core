@@ -646,6 +646,48 @@ static void testMerchantRules() {
     const auto rec = Spending::recurring(ends, {}, DateUtil::epochDay(2027, 3, 2));
     CHECK(rec.size() == 1 && rec.front().find(";2027-02-28;2027-03-31;") != std::string::npos);
 
+    SECTION("spending: a yearly payment is due a year later and weighs a twelfth in the order");
+    std::vector<SpendRow> due{spendRow("Insurance", 2024, 2, 29, 120), spendRow("Insurance", 2025, 2, 28, 120),
+                              spendRow("Paper", 2025, 10, 31, 9), spendRow("Paper", 2025, 11, 30, 9), spendRow("Paper", 2025, 12, 31, 9),
+                              spendRow("Milk", 2025, 12, 10, 3), spendRow("Milk", 2025, 12, 17, 3), spendRow("Milk", 2025, 12, 24, 3)};
+    const auto order = Spending::recurring(due, {}, DateUtil::epochDay(2026, 1, 1));
+    // 3 a week = 13 a month, 120 a year = 10, 9 a month.
+    CHECK(order.size() == 3);
+    if (order.size() == 3) {
+        CHECK(order[0].rfind("REC;Milk;", 0) == 0 && order[0].find(";WEEKLY;2025-12-24;2025-12-31;3;7;0") != std::string::npos);
+        CHECK(order[1].rfind("REC;Insurance;", 0) == 0 && order[1].find(";120;YEARLY;2025-02-28;2026-02-28;2;365;0") != std::string::npos);
+        CHECK(order[2].rfind("REC;Paper;", 0) == 0 && order[2].find(";9;MONTHLY;2025-12-31;2026-01-31;3;30;0") != std::string::npos);
+    }
+    // Every 45 days for 15 = 10.15 a month: between the weekly and the yearly one.
+    for (const auto &[y, m, d]: std::vector<std::array<int, 3>>{{2025, 8, 1}, {2025, 9, 15}, {2025, 10, 30}, {2025, 12, 14}}) due.push_back(spendRow("Coffee", y, m, d, 15));
+    const auto more = Spending::recurring(due, {}, DateUtil::epochDay(2026, 1, 1));
+    CHECK(more.size() == 4 && more[1].rfind("REC;Coffee;", 0) == 0 && more[1].find(";15;DAYS;2025-12-14;2026-01-28;4;45;0") != std::string::npos);
+
+    SECTION("spending: a card top-up, a zero and a row without a date are no spending");
+    {
+        TransactionStruct t;
+        t.transactionDate = TimestampConverter::stringToTm("2025-05-05 10:00:00");
+        t.currencyType = "EUR";
+        t.description = "Top up";
+        t.amount = t.nativeAmount = -50;
+        t.source = RowSourceTag::kCard;
+        const auto rowsOf = [](TransactionStruct x) {
+            BaseTransaction tx;
+            tx.fromTransactionStruct(x);
+            return Spending::rowsFrom({tx}, false).size();
+        };
+        CHECK(rowsOf(t) == 1);
+        TransactionStruct topUp = t, zero = t, undated = t, credit = t;
+        topUp.transactionTypeString = "EUR -> EUR";
+        zero.amount = zero.nativeAmount = 0;
+        undated.transactionDate = std::tm{};
+        credit.amount = credit.nativeAmount = 50;
+        CHECK(rowsOf(topUp) == 0 && rowsOf(zero) == 0 && rowsOf(undated) == 0 && rowsOf(credit) == 0);
+    }
+    int y = 0, m = 0;
+    CHECK(Spending::parseMonth("2025-07", y, m) && y == 2025 && m == 7);
+    for (const char *bad: {"2025-7", "2025/07", "2o25-07", "2025-13", "2025-00", ""}) CHECK(!Spending::parseMonth(bad, y, m));
+
     SECTION("spending: a merge names the merchant that joined, never the group itself");
     DataHolder::getInstance().resetForTests();
     CHECK(initWithData({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "EUR", "-5", "-5", "", "yfood.eu berlin"),
