@@ -36,8 +36,7 @@ bool isFiat(const std::string &c) {
 //! currency code (a manual row's note, a Curve category) mean EUR.
 std::string nativeCurrencyOf(const TransactionData &d) {
     // A manual row's notes are the user's text ("DCA buy"), never a code.
-    if (RowHash::isManual(d.transactionHash)) return "EUR";
-    const std::string code = leadingNotesCurrency(d.notes);
+    const std::string code = rowNotesCurrency(d.transactionHash, d.notes);
     return code.empty() ? "EUR" : code;
 }
 

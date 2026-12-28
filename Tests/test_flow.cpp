@@ -1233,6 +1233,9 @@ static void testFlowAccountPurpose() {
     CHECK(sheetSet("OA;oa-1;" + iban + ";-;OWN"));
     CHECK(sheetList("OA") == std::vector<std::string>{"OA;oa-1;" + iban + ";-"});
     CHECK(!sheetSet("OA;oa-1;" + iban + ";-;SPARE"));
+    // One answer per account, whatever its id: an edited IBAN kept the id of the old one.
+    CHECK(sheetSet("OA;oa-2;" + iban + ";Card;CARD"));
+    CHECK(sheetList("OA") == std::vector<std::string>{"OA;oa-2;" + iban + ";Card;CARD"});
     CHECK(!sheetSet("OA;oa-1;" + iban + ";-;"));
     DataHolder::getInstance().resetForTests();
 }
@@ -1331,6 +1334,15 @@ static void testFlowFoundAccounts() {
     CHECK(coreQuery("BANKSERIES").front() == "BD;2026-03-13;10" && coreQuery("BANKSERIES").size() == days.size() + 1);
     CHECK((coreQuery("DEPOTCASH;2026-03;flatex") == std::vector<std::string>{"DC;bk-f;depot:flatex;2026-03-13;10;10;1"}));
     CHECK((coreQuery("DEPOTCASH;2030-01;flatex") == std::vector<std::string>{"DC;bk-f;depot:flatex;2026-03-13;10;232;1"}));
+    // Whatever the user calls the account when saying it is for investing: the money still goes to that depot.
+    for (const char *label: {"flatex", "Flatex", "Flatex Depot", "-"}) {
+        CHECK(sheetSet("OA;oa-f;" + flatex + ";" + label + ";INVEST"));
+        CHECK((withPrefix(coreQuery("BANK"), "BANK;depot:flatex;") == std::vector<std::string>{"BANK;depot:flatex;232;0;222;0;1;2026-03-13"}));
+        CHECK((withPrefix(coreQuery("FLOWS"), "FD;INVEST;flatex") == std::vector<std::string>{"FD;INVEST;flatex;222;1;2030-01-06;2030-01-06"}));
+    }
+    CHECK(sheetSet("OA;oa-t;" + tr + ";Trade Republic;INVEST"));
+    CHECK((withPrefix(coreQuery("FLOWS"), "FD;INVEST;tr") == std::vector<std::string>{"FD;INVEST;tr;111;1;2030-01-05;2030-01-05"}));
+    CHECK(sheetDelete("OAoa-f") && sheetDelete("OAoa-t"));
     // Trade Republic's statement books its cash.
     CHECK(sheetSet("BK;bk-t;depot:tr;2030-01-05;1000"));
     CHECK_NEAR(net(), before + 232, 0.005);
@@ -1348,6 +1360,25 @@ static void testFlowFoundAccounts() {
     CHECK(rowLine(out, "FD;INVEST;tr", "2030-01-05", "111").empty());
     CHECK(sheetDelete("OAoa-1"));
     CHECK(withPrefix(coreQuery("FLOWS"), "FX;") == both);
+    CHECK(sheetSet("BK;bk-f;depot:flatex;2026-03-13;10"));
+    // Joined with another depot whose balance was entered too: both amounts stay, each payment and trade counts once.
+    CHECK(sheetSet("BK;bk-m;depot:manual;2026-04-01;500"));
+    CHECK(sheetSet("T;m1;2026-04-02T10:00:00;BUY;BTC;0.01;300;"));
+    const double apart = net();
+    const auto daysApart = coreQuery("BANKSERIES");
+    CHECK((withPrefix(coreQuery("BANK"), "BANK;depot:manual;") == std::vector<std::string>{"BANK;depot:manual;200;0;0;300;1;2026-04-01"}));
+    for (const auto &names: {std::vector<std::string>{"DP;d1;manual;flatex"}, {"DP;d1;flatex;manual"},
+                             {"DP;d1;manual;My depot", "DP;d2;flatex;My depot"}}) {
+        for (const auto &line: names) CHECK(sheetSet(line));
+        CHECK_NEAR(net(), apart, 0.005);
+        CHECK(coreQuery("BANKSERIES") == daysApart);
+        CHECK(withPrefix(coreQuery("BANK"), "BANK;depot:").size() == 2);
+        const std::string shown = SheetSerde::splitLine(names.front())[3];
+        CHECK((coreQuery("DEPOTCASH;2030-01;" + shown) == std::vector<std::string>{
+                "DC;bk-f;depot:flatex;2026-03-13;10;232;1", "DC;bk-m;depot:manual;2026-04-01;500;200;1"}));
+        for (const auto &line: names) CHECK(sheetDelete("DP" + SheetSerde::splitLine(line)[1]));
+    }
+    CHECK(sheetDelete("BKbk-m") && sheetDelete("Tm1"));
     // Core-owned: no entry of the user, but kept with the sheet.
     CHECK(!sheetSet("XA;" + other + ";tr"));
     BalanceSheet sheet;
@@ -1508,7 +1539,26 @@ static void testFlowUnexplainedRecipients() {
     DataHolder::getInstance().resetForTests();
 }
 
+static void testFlowManualNote() {
+    SECTION("flows: a hand-entered buy's note is the user's text, no currency");
+    std::vector<std::string> plain;
+    for (const char *note: {"", "Savings", "DCA", "ETF", "USD"}) {
+        DataHolder::getInstance().resetForTests();
+        CHECK(initWithData({kStmkHeader, bankRow("30.04.2026", "Exchange", "AT000000000000000077", "-400,00", "", "N1")},
+                           Mode::Custom, "tests.log", 0));
+        CHECK(sheetSet(std::string("T;m1;2026-04-30T10:00:00;BUY;BTC;0.01;400;") + note));
+        auto lines = withPrefix(coreQuery("FLOWS"), "FM;");
+        lines.push_back(coreQuery("DEPOTROWS;BTC;manual").front());
+        for (const auto &l: coreQuery("FLOWBUYS;2026-04;2026-04;manual")) lines.push_back(l);
+        if (plain.empty()) plain = lines;
+        CHECK(lines == plain);
+    }
+    CHECK(plain.size() >= 3 && plain[1] == "DS;0.01;400;0;0");
+    DataHolder::getInstance().resetForTests();
+}
+
 void testFlows() {
+    testFlowManualNote();
     testFlowUnexplainedRecipients();
     testFlowAccountPurpose();
     testFlowSuggestedAccounts();

@@ -235,6 +235,9 @@ private:
     //! The bank anchors of the sheet in the Bank module's shape.
     std::vector<Bank::Anchor> bankAnchorsLocked() const;
     //! One "depot:" balance entry with what moved its cash; [booked] = a file books that cash already.
+    //! The depots' names without the joins between depots that have an entry each: every entry keeps its amount,
+    //! and every payment and trade moves one of them.
+    std::map<std::string, std::string> cashNamesLocked() const;
     Bank::DepotCash depotCashLocked(const BankBalance &entry, bool &booked) const;
     //! The entered depot balances the net worth counts: no file books that cash, and rows name the depot.
     std::vector<Bank::DepotCash> countedDepotCashLocked() const;

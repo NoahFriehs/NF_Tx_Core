@@ -232,9 +232,9 @@ bool apartBy(long double a, long double b, long double fee) {
     return fee > 0.0L && sameAmount(std::fabs(a - b), fee);
 }
 
-// The fee [tx] paid in [coin]; 0 = none, or none known any more after a load.
+// The fee [tx] paid in [coin]; 0 = none. A loaded or restored row has it in its notes only.
 long double feeIn(const BaseTransaction &tx, const std::string &coin) {
-    return tx.getFeeAsset() == coin ? tx.getFeeAmount() : 0.0L;
+    return tx.getFeeAsset() == coin ? tx.getFeeAmount() : notesOwnFee(tx.getNotes(), coin);
 }
 
 bool sameLeg(const Leg &a, const Leg &b) {

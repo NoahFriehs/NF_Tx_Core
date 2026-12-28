@@ -318,13 +318,29 @@ std::vector<Bank::Anchor> DataHolder::bankAnchorsLocked() const {
     return out;
 }
 
+std::map<std::string, std::string> DataHolder::cashNamesLocked() const {
+    auto names = sheet_.depotNameMap();
+    std::map<std::string, std::vector<std::string>> joined;   // shown name -> depots with an entry
+    for (const auto &entry: sheet_.getBankBalances())
+        if (const auto key = Bank::depotOf(entry.account); !key.empty()) joined[Depot::named(key, names)].push_back(key);
+    for (const auto &[shown, keys]: joined) {
+        if (keys.size() < 2) continue;
+        for (const auto &key: keys) names.erase(key);
+        // What else goes by the name belongs to one of them.
+        if (std::find(keys.begin(), keys.end(), shown) == keys.end()) names[shown] = keys.front();
+    }
+    return names;
+}
+
 Bank::DepotCash DataHolder::depotCashLocked(const BankBalance &entry, bool &booked) const {
-    const auto names = sheet_.depotNameMap();
+    const auto names = cashNamesLocked();
     const std::string depot = Depot::named(Bank::depotOf(entry.account), names);
     Bank::DepotCash cash{entry.account, entry.day, entry.eur, Depot::cashByDay(transactionManager->getWallets(), depot, names)};
     booked = !cash.moves.empty();
     if (booked) return cash;
-    for (const auto &[day, cents]: Flow::investedByDay(flowInputLocked(""), depot))
+    auto input = flowInputLocked("");
+    input.depotNames = names;
+    for (const auto &[day, cents]: Flow::investedByDay(input, depot))
         cash.moves[day] += static_cast<long double>(cents) / 100.0L;
     for (const auto &[day, cents]: Depot::tradedByDay(transactionManager->getTransactions(), depot, names))
         cash.moves[day] += static_cast<long double>(cents) / 100.0L;
@@ -402,8 +418,7 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
         // row in that currency itself needs no rate.
         std::map<std::string, size_t> rows;
         for (const auto &tx: transactionManager->getTransactions()) {
-            if (RowHash::isManual(tx.getTransactionHash())) continue;   // a user's note
-            const std::string code = leadingNotesCurrency(tx.getNotes());
+            const std::string code = rowNotesCurrency(tx.getTransactionHash(), tx.getNotes());
             if (!code.empty() && code != "EUR" && tx.getCurrencyType() != code) ++rows[code];
         }
         // A bank or card row needs its rate too: the amount is no wallet of its own.
@@ -541,22 +556,23 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
                            sheet_.depotNameMap());
     }
     // "DEPOTCASH;<YYYY-MM>;<depot>": the entered balance of a depot and what is there at the month's end ("-" = before
-    // its day), "DC;<id>;<account>;<day>;<eur>;<eur then|->;<counted in the net worth 0|1>".
+    // its day), "DC;<id>;<account>;<day>;<eur>;<eur then|->;<counted in the net worth 0|1>"; one line per entry of a joined depot.
     if (head == "DEPOTCASH") {
         const auto f = SheetSerde::splitLine(arg);
         int y = 0, m = 0;
         if (f.size() != 2 || !Spending::parseMonth(f[0], y, m)) return {};
+        std::vector<std::string> out;
         for (const auto &entry: sheet_.getBankBalances()) {
             const std::string key = Bank::depotOf(entry.account);
             if (key.empty() || Depot::named(key, sheet_.depotNameMap()) != f[1]) continue;
             bool booked = false;
             const auto cash = depotCashLocked(entry, booked);
             const auto then = Bank::cashAt(cash, f[0] + "-31");
-            return {"DC;" + entry.id + ";" + SheetSerde::escapeField(entry.account) + ";" + entry.day + ";" +
+            out.push_back("DC;" + entry.id + ";" + SheetSerde::escapeField(entry.account) + ";" + entry.day + ";" +
                     SheetSerde::formatCents(entry.eur) + ";" + (then ? SheetSerde::formatCents(*then) : "-") + ";" +
-                    (!booked && !cash.moves.empty() ? "1" : "0")};
+                    (!booked && !cash.moves.empty() ? "1" : "0"));
         }
-        return {};
+        return out;
     }
     if (head == "SPLITCHECK") return transactionManager->getUnclearSplits();
     if (head == "SWAPIN") return transactionManager->getSwappedIn();

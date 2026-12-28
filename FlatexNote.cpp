@@ -27,7 +27,7 @@ std::string textOf(const std::vector<std::string> &lines) {
 
 //! "Nr.5110115225 AMUNDI PRIME ALL COUNTRY (IE0003XJA0J9/ETF151)": number, name, ISIN.
 const std::regex &fundPosition() {
-    static const std::regex re(R"(Nr\.\s*([0-9]+)\s+([^\n(]+?)\s*\(([A-Z]{2}[A-Z0-9]{9}[0-9])(/[^)]*)?\))");
+    static const std::regex re(R"(Nr\.\s*([0-9]+)\s+([^\n]+?)\s*\(([A-Z]{2}[A-Z0-9]{9}[0-9])(/[^)]*)?\))");
     return re;
 }
 

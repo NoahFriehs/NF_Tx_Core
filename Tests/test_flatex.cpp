@@ -196,6 +196,16 @@ void testFlatexAccumulation() {
     CHECK(net() == before);
     CHECK(linesOf("DEPOTROWS;" + isin + ";flatex", "DS;") == std::vector<std::string>{"DS;1010.5;86321.29;0;0"});
 
+    SECTION("flatex: a fund's name may hold a bracket of its own");
+    {
+        auto lines = note;
+        for (auto &l: lines)
+            if (l.rfind("Nr.", 0) == 0) l = "Nr.5000000001 XTR.(IE)-MSCI WORLD 1C (IE00B4L5Y983/A0RPWH)";
+        CHECK(TransactionParser::detectMode(lines) == Mode::Flatex);
+        const auto n = FlatexNote::parseAccumulation(lines);
+        CHECK(n && n->isin == isin && n->name == "XTR.(IE)-MSCI WORLD 1C" && n->number == "5000000001");
+    }
+
     SECTION("flatex: ... the tax stands for the income it was taken from, and raises the fund's cost");
     const auto year = [&] { return linesOf("TAX;", "TK;2026;D;"); };
     CHECK(year().size() == 1);

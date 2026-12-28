@@ -3,6 +3,7 @@
 #include "../FileLog.h"
 #include "Text.h"
 #include "../SheetSerde.h"
+#include "../RowSource.h"
 #include <iomanip>
 #include <map>
 #include <algorithm>
@@ -300,6 +301,10 @@ std::string leadingNotesCurrency(const std::string &notes) {
     return isCode ? code : std::string();
 }
 
+std::string rowNotesCurrency(const std::string &hash, const std::string &notes) {
+    return RowHash::isManual(hash) ? std::string() : leadingNotesCurrency(notes);
+}
+
 bool notesConvertedToEur(const std::string &notes) { return notes.rfind("EUR (", 0) == 0; }
 
 namespace {
@@ -307,6 +312,7 @@ const std::string kFeeTag = " | Fee: ";
 const std::string kWithheldTag = " | KESt: ";
 const std::string kAssetClassTag = " | Class: ";
 const std::string kPaidFromTag = " | From: ";
+const std::string kOwnFeeTag = " | Own fee: ";
 
 //! The text behind [tag] in the notes; "" = none.
 std::string taggedText(const std::string &notes, const std::string &tag) {
@@ -338,6 +344,19 @@ std::string withNotesFee(const std::string &notes, double fee) {
 std::string notesAssetClass(const std::string &notes) { return taggedText(notes, kAssetClassTag); }
 
 std::string notesPaidFrom(const std::string &notes) { return taggedText(notes, kPaidFromTag); }
+
+long double notesOwnFee(const std::string &notes, const std::string &coin) {
+    const std::string text = taggedText(notes, kOwnFeeTag);
+    const size_t space = text.rfind(' ');
+    double fee = 0;
+    if (space == std::string::npos || text.substr(0, space) != coin || !SheetSerde::parseDecimal(text.substr(space + 1), fee)) return 0.0L;
+    return std::max(0.0, fee);
+}
+
+std::string withNotesOwnFee(const std::string &notes, const std::string &coin, long double fee) {
+    if (!(fee > 0.0L)) return notes;
+    return notes + kOwnFeeTag + coin + " " + SheetSerde::formatDecimal(static_cast<double>(fee));
+}
 
 std::string withNotesPaidFrom(const std::string &notes, const std::string &place) {
     if (place.empty()) return notes;

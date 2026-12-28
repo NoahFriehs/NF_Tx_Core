@@ -247,7 +247,7 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger, const De
         } else if (!BaseTransaction::isFiatCurrency(d.currencyType)) {
             if (d.transactionTypeOrdinal != crypto_purchase || d.amount <= 0 || d.nativeAmount <= 0) continue;
             if (cashStamps.count(stamp) > 0) continue;   // paid from the broker's cash
-            const std::string native = leadingNotesCurrency(d.notes);
+            const std::string native = rowNotesCurrency(d.transactionHash, d.notes);
             if (!native.empty() && native != "EUR") continue;
             o.role = Role::Buy;
             o.depot = Depot::named(Depot::payerOf(d), names);   // the money's place, not the coin's
@@ -632,7 +632,8 @@ void bookOwnAccounts(Analysis &a) {
         if (r.own == nullptr || !open(r)) continue;
         if (r.own->use == OwnUse::Invest) {
             r.kind = Kind::Invest;
-            r.destination = r.own->label;
+            // The depot, however the user wrote it: a second destination would part these payments from its trades.
+            r.destination = r.ownDepot.empty() ? r.own->label : r.ownDepot;
         } else if (r.own->use == OwnUse::Card && cardMonths.count(monthIndexOfDay(r.day)) == 0) {
             r.kind = Kind::Spend;
             r.refund = r.cents > 0;
@@ -671,17 +672,30 @@ bool ownName(const Analysis &a, const std::string &folded, const std::set<std::s
     return mine > 0 || (notMine == 0 && ibans.size() >= kSuggestIbans);
 }
 
+//! The depot of the account [iban] by what an imported file named; "" = none.
+std::string namedDepot(const std::map<std::string, std::string> &named, const std::string &iban) {
+    const auto it = std::find_if(named.begin(), named.end(), [&](const auto &n) {
+        const std::string &account = n.first;
+        if (std::isalpha(static_cast<unsigned char>(account[0]))) return iban == account;
+        return iban.size() > account.size() && iban.compare(iban.size() - account.size(), account.size(), account) == 0;
+    });
+    return it == named.end() ? std::string{} : it->second;
+}
+
 //! The rows to and from the user's other accounts point at them.
-void markOwnRows(Analysis &a) {
+void markOwnRows(Analysis &a, const std::map<std::string, std::string> &named, const Depot::Names &names) {
     std::map<std::string, std::string> depotOf;   // folded name -> depot
     for (const auto &o: a.others) depotOf.emplace(foldedName(o.depot), o.depot);
     for (auto &r: a.bank) {
         const auto it = a.accounts.find(r.iban);
         if (r.iban.empty() || it == a.accounts.end() || it->second.use == OwnUse::NotMine) continue;
         r.own = &it->second;
-        // The user's label may name the depot too ("Flatex").
-        const auto depot = depotOf.find(foldedName(r.own->label));
-        if (r.own->use != OwnUse::Invest || depot == depotOf.end()) continue;
+        if (r.own->use != OwnUse::Invest) continue;
+        // The user's label may name the depot ("Flatex", "Trade Republic"); else the file that named the account does.
+        auto depot = depotOf.find(foldedName(r.own->label));
+        if (depot == depotOf.end()) depot = depotOf.find(foldedName(Depot::named(Depot::ofIntegration(r.own->label), names)));
+        if (depot == depotOf.end()) depot = depotOf.find(foldedName(namedDepot(named, r.iban)));
+        if (depot == depotOf.end()) continue;
         r.ownDepot = depot->second;
         a.reached.insert(r.ownDepot);
     }
@@ -691,14 +705,9 @@ void markOwnRows(Analysis &a) {
 void addNamedAccounts(Analysis &a, const std::map<std::string, std::string> &named) {
     for (const auto &r: a.bank) {
         if (r.iban.empty() || a.accounts.count(r.iban) > 0) continue;
-        const auto it = std::find_if(named.begin(), named.end(), [&](const auto &n) {
-            const std::string &account = n.first;
-            if (std::isalpha(static_cast<unsigned char>(account[0]))) return r.iban == account;
-            return r.iban.size() > account.size() &&
-                   r.iban.compare(r.iban.size() - account.size(), account.size(), account) == 0;
-        });
-        if (it == named.end()) continue;
-        a.accounts[r.iban] = {OwnUse::Invest, it->second};
+        const std::string depot = namedDepot(named, r.iban);
+        if (depot.empty()) continue;
+        a.accounts[r.iban] = {OwnUse::Invest, depot};
         a.found[r.iban] = "FILE";
     }
 }
@@ -762,11 +771,11 @@ Analysis analyze(const Input &in) {
     a.cardSpend = Spending::rowsFrom(cardOnly);
 
     applyTaught(a, in.taught);
-    markOwnRows(a);
+    markOwnRows(a, named, in.depotNames);
     linkExact(a, false);
     linkExact(a, true);
     addLinkedAccounts(a);
-    markOwnRows(a);
+    markOwnRows(a, named, in.depotNames);
     linkCards(a);
     // Fees and cash by their words (outflows: a refunded fee is income).
     for (auto &r: a.bank) {

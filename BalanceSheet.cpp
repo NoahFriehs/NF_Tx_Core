@@ -294,7 +294,15 @@ bool BalanceSheet::setLine(const std::string &line) {
         upsertById(depotNames_, id, std::move(n));
         return true;
     }
-    if (kind == "OA") return upsertLine(line, ownAccounts_, &parseOwnAccountLine, "setLine rejected an own account line");
+    if (kind == "OA") {
+        if (!upsertLine(line, ownAccounts_, &parseOwnAccountLine, "setLine rejected an own account line")) return false;
+        // One answer per account: an edited one kept the id of its old IBAN.
+        std::string id;
+        OwnAccount entry;
+        parseOwnAccountLine(line, id, entry);
+        std::erase_if(ownAccounts_, [&](const OwnAccount &a) { return a.iban == entry.iban && a.id != id; });
+        return true;
+    }
     if (kind == "QW") return upsertLine(line, foreignTax_, &parseForeignTaxLine, "setLine rejected a foreign tax line");
     if (kind == "TO") return upsertLine(line, taxOptions_, &parseTaxOptionLine, "setLine rejected a tax option line");
     if (kind == "AK")

@@ -69,7 +69,7 @@ std::optional<Trade> tradeOf(const BaseTransaction &tx, const TransactionData &d
     if (t.coin.empty() || BaseTransaction::isFiatCurrency(t.coin)) return std::nullopt;
     // The sources sign a sale's EUR differently; the coins that left tell.
     t.sale = !fromCash && d.amount < 0;
-    const std::string code = leadingNotesCurrency(d.notes);
+    const std::string code = rowNotesCurrency(d.transactionHash, d.notes);
     t.rated = code.empty() || code == "EUR";
     t.cents = Cents::of(std::fabs(static_cast<double>(d.nativeAmount)));
     return t;

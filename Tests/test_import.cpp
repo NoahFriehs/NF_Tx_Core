@@ -850,6 +850,63 @@ void testBlockPitByDepot() {
     CHECK(survivorsNextToBlockPit(fee("Crypto.com App Depot", "0.0021", "0.0002"), cdc, Mode::CDC)[0].size() == 1);
     CHECK(survivorsNextToBlockPit(fee("My coins", "0.002", "0.0001"), cdc, Mode::CDC)[0].size() == 1);
 
+    SECTION("blockpit by depot: ... also on a restored or loaded model, which keeps no fee field");
+    // aa11 stands in the address file too; BlockPit counts bb22's network fee apart.
+    const auto address = loadFixture("onchain_btc.csv");
+    const std::vector<std::string> sent = {header, "08.03.2024 12:30:00;My coins;Withdrawal;BTC;0.000048;;;BTC;0.000004;;bb22;API;x",
+                                           "07.03.2024 09:00:00;My coins;Deposit;;;BTC;0.0002;;;;aa11;API;x"};
+    const struct { std::vector<std::string> blockPit, other; Mode mode; } pairs[] = {
+            {fee("Crypto.com App Depot", "0.002", "0.0001"), cdc, Mode::CDC}, {sent, address, Mode::Custom}};
+    const auto model = [] {
+        auto &tm = *DataHolder::getInstance().getTransactionManager();
+        const Wallet &btc = tm.getWallets().at("BTC");
+        char line[96];
+        std::snprintf(line, sizeof(line), "%.8f;%.4f;%zu", static_cast<double>(btc.getBalance()), static_cast<double>(btc.getMoneySpent()),
+                      tm.getTransactions().size());
+        return std::string(line);
+    };
+    for (const auto &pair: pairs) {
+        for (const bool save: {false, true}) {
+            CHECK(initWithData(pair.blockPit, Mode::BlockPit, "tests.log", 0));
+            CHECK(appendWithData(pair.other, pair.mode, "tests.log", 0));
+            const auto live = model();
+            const std::string dir = (std::filesystem::temp_directory_path() / "nf_fee_apart").string();
+            const auto file = TextUtil::splitRaw(exportCsv(), '\n');
+            std::filesystem::remove_all(dir);
+            std::filesystem::create_directories(dir);
+            CHECK(DataHolder::getInstance().getTransactionManager()->saveData(dir));
+            clearAll();
+            if (save) {
+                auto loaded = std::make_unique<TransactionManager>();
+                loaded->loadData(dir);
+                DataHolder::getInstance().setTransactionManager(std::move(loaded));
+            } else {
+                CHECK(initWithData(file, Mode::OwnExport, "tests.log", 0));
+            }
+            CHECK(appendWithData(pair.other, pair.mode, "tests.log", 0));
+            DataHolder::getInstance().getTransactionManager()->calculateWalletBalances();
+            CHECK(model() == live);
+            if (model() != live) printf("  live %s, again %s\n", live.c_str(), model().c_str());
+            clearAll();
+            std::filesystem::remove_all(dir);
+        }
+    }
+
+    SECTION("own export: a swap's fee in a third coin stays a fee");
+    CHECK(initWithData({header, "01.03.2024 10:00:00;Binance Depot;Trade;EUR;300;BNB;1;;;;s1;API;x",
+                        "02.03.2024 10:00:00;Binance Depot;Trade;EUR;900;ETH;0.5;;;;s2;API;x",
+                        "03.03.2024 10:00:00;Binance Depot;Trade;ETH;0.2;SOL;4;BNB;0.01;;s3;API;x"}, Mode::BlockPit, "tests.log", 0));
+    CHECK(initWithData(TextUtil::splitRaw(exportCsv(), '\n'), Mode::OwnExport, "tests.log", 0));
+    size_t fees = 0;
+    for (const auto &tx: DataHolder::getInstance().getTransactionManager()->getWallets().at("BNB").transactionsView()) {
+        if (tx.getCopyRole() != CopyRole::Fee) continue;
+        ++fees;
+        // No wallet of its own: a real id (0 = the first wallet of a process) can be the fee coin's.
+        CHECK(tx.getFromWalletId() < 0);
+    }
+    CHECK(fees == 1);
+    clearAll();
+
     SECTION("blockpit by depot: one exchange out of two files is one tax pool");
     // 1 ETH in the exchange's own file (its USD cost has no rate here: 0), 1 at 300 in BlockPit's, sold for 250:
     // one pool costs 150 each, a pool of its own 300.

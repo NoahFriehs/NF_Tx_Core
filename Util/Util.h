@@ -69,6 +69,10 @@ std::pair<std::string, std::string> splitKrakenPair(const std::string &pair);
 //! a user's note). Only the text up to " | " counts, and only 3 capitals.
 std::string leadingNotesCurrency(const std::string &notes);
 
+//! leadingNotesCurrency of a row: a hand-entered one has none, its notes are
+//! the user's text ("DCA", "ETF", "USD").
+std::string rowNotesCurrency(const std::string &hash, const std::string &notes);
+
 //! True for the notes of a row converted to EUR at import: "EUR (USD -12.5)".
 bool notesConvertedToEur(const std::string &notes);
 
@@ -87,6 +91,12 @@ std::string withNotesAssetClass(const std::string &notes, const std::string &cls
 //! The place that paid, for a trade whose sides sit at two places
 //! ("| From: Bar"); "" = one place.
 std::string notesPaidFrom(const std::string &notes);
+
+//! The fee a row paid in one of its own coins, " | Own fee: BTC 0.0001": the
+//! save and the export keep no fee field, and matching the exchange's own row
+//! needs it. 0 = none in [coin].
+long double notesOwnFee(const std::string &notes, const std::string &coin);
+std::string withNotesOwnFee(const std::string &notes, const std::string &coin, long double fee);
 //! [notes] with the paying place; unchanged without one.
 std::string withNotesPaidFrom(const std::string &notes, const std::string &place);
 

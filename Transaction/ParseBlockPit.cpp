@@ -229,6 +229,9 @@ void BaseTransaction::parseBlockPit(const std::string &txString) {
         }
     }
 
+    if (feeAmount > 0.0L && !isFiatCurrency(feeAsset) && (feeAsset == outgoingAsset || feeAsset == incomingAsset))
+        notes = withNotesOwnFee(notes, feeAsset, feeAmount);
+
     // Handle edge cases where currencyType ended up empty
     if (currencyType.empty() && !incomingAsset.empty()) {
         currencyType = incomingAsset;

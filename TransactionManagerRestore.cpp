@@ -198,8 +198,9 @@ size_t TransactionManager::restoreOwnExport(const std::vector<std::string> &line
             }
             BaseTransaction tx;
             tx.fromTransactionStruct(v3Struct(row, group.id, card));
-            if (const auto own = rowWallets.find(row.group); own != rowWallets.end())
-                tx.setFromWalletId(walletOf(own->second.first, own->second.second).getWalletId());
+            // A swap's own row stands in no wallet: -1, since the default 0 is the first wallet of the process.
+            const auto own = rowWallets.find(row.group);
+            tx.setFromWalletId(own == rowWallets.end() ? -1 : walletOf(own->second.first, own->second.second).getWalletId());
 
             if (row.walletKind != "unbooked" && row.walletKind != "unbooked-card") {
                 walletOf(row.walletKind, row.wallet).restoreRow(tx, {row.balanceDelta, row.spent, row.bonusDelta}, ownerOf(row));
