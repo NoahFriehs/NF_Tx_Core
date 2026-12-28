@@ -57,6 +57,15 @@ private:
     bool hasData = false;
     size_t failedLines = 0;
 
+    //! Runs every data row through [parseRow] (the cleaned line and the
+    //! transaction to fill; false = the row is not booked). A row that throws
+    //! counts as failed, a spent budget cuts the rest; [what] names a row in the log.
+    template<typename ParseRow>
+    void parseRows(const char *what, ParseRow parseRow);
+
+    //! The summary of a file, whose lines are then dropped.
+    void finishRows();
+
     void parseCDC();
 
     void parseCard();

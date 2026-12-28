@@ -237,6 +237,9 @@ public:
     std::vector<std::string> query(const std::string &q);
 
 private:
+    //! The views of query(), one function per verb (DataHolderQueries.cpp).
+    struct Queries;
+
     //! The bank anchors of the sheet in the Bank module's shape.
     std::vector<Bank::Anchor> bankAnchorsLocked() const;
     //! The depots' names without the joins between depots that have an entry each: every entry keeps its amount,

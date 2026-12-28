@@ -19,6 +19,7 @@ set(NF_TX_CORE_SOURCES
         BalanceSheetLines.cpp
         BinaryStore.cpp
         DataHolder.cpp
+        DataHolderQueries.cpp
         Depot.cpp
         E1kv.cpp
         ExportCsv.cpp

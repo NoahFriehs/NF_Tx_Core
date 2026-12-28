@@ -64,26 +64,53 @@ bool looksLikeCardRow(const std::string &line) {
 bool isBlank(const std::string &line) {
     return line.find_first_not_of(" \t\r\n") == std::string::npos;
 }
+
+// [what] names the rows and the currency they keep.
+void warnUnconverted(size_t rows, const std::string &what) {
+    if (rows > 0) FileLog::w("TransactionParser", std::to_string(rows) + " " + what + ": no EUR rate yet");
+}
 }  // namespace
 
-void TransactionParser::parseKrakenLedgerRows(const BaseTransaction::KrakenLedgerColumns &columns) {
-    int skipped = 0;
+template<typename ParseRow>
+void TransactionParser::parseRows(const char *what, ParseRow parseRow) {
     for (size_t row = 0; row < data.size(); ++row) {
         if (ParseBudget::exceeded()) {
             FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
+            // The cut row itself was never parsed either.
             ParseBudget::markCut(static_cast<int>(data.size() - row));
             break;
         }
         if (isBlank(data[row])) continue;
         BaseTransaction transaction;
         try {
-            if (transaction.parseKrakenLedger(cleanCsvLine(data[row]), columns)) transactions.push_back(transaction);
-            else ++skipped;
+            if (parseRow(cleanCsvLine(data[row]), transaction)) transactions.push_back(transaction);
         } catch (const std::exception &e) {
+            // Skip the broken line, continue with the rest (same behavior
+            // as the Kotlin core's amountTxFailed counter).
             failedLines++;
-            FileLog::w("TransactionParser", "Skipping unparsable ledger line: " + std::string(e.what()));
+            FileLog::w("TransactionParser", "Skipping unparsable " + std::string(what) + ": " + e.what());
         }
     }
+}
+
+void TransactionParser::finishRows() {
+    FileLog::i("TransactionParser",
+               "Parsed " + std::to_string(transactions.size()) + " transactions" +
+                       (failedLines > 0
+                            ? ", " + std::to_string(failedLines) + " line(s) failed"
+                            : ""));
+
+    data.clear();
+    hasData = false;
+}
+
+void TransactionParser::parseKrakenLedgerRows(const BaseTransaction::KrakenLedgerColumns &columns) {
+    int skipped = 0;
+    parseRows("ledger line", [&](const std::string &line, BaseTransaction &transaction) {
+        const bool booked = transaction.parseKrakenLedger(line, columns);
+        if (!booked) ++skipped;
+        return booked;
+    });
     FileLog::i("TransactionParser", "Parsed " + std::to_string(transactions.size()) + " Kraken ledger rows, " +
                                             std::to_string(skipped) + " not booked (trades, internal, fiat)");
 }
@@ -174,79 +201,27 @@ void TransactionParser::parseCDC() {
     if (hasHeader(data[0], kCdcHeader)) data.erase(data.begin());   // remove header row, if needed
 
     size_t unconverted = 0;
-    for (size_t row = 0; row < data.size(); ++row) {
-        const auto &item = data[row];
-        if (ParseBudget::exceeded()) {
-            FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
-            // The cut row itself was never parsed either.
-            ParseBudget::markCut(static_cast<int>(data.size() - row));
-            break;
-        }
-        if (isBlank(item)) continue;
-        BaseTransaction transaction;
-        try {
-            transaction.parseCDC(cleanCsvLine(item));
-            if (!convertNativeToEur(transaction)) ++unconverted;
-            transactions.push_back(transaction);
-        } catch (const std::exception &e) {
-            // Skip the broken line, continue with the rest (same behavior
-            // as the Kotlin core's amountTxFailed counter).
-            failedLines++;
-            FileLog::w("TransactionParser",
-                       "Skipping unparsable line: " + std::string(e.what()));
-        }
-    }
+    parseRows("line", [&](const std::string &line, BaseTransaction &transaction) {
+        transaction.parseCDC(line);
+        if (!convertNativeToEur(transaction)) ++unconverted;
+        return true;
+    });
 
-    if (unconverted > 0) {
-        FileLog::w("TransactionParser", std::to_string(unconverted) +
-                                                " CDC row(s) kept in their native currency: no EUR rate yet");
-    }
-    FileLog::i("TransactionParser",
-               "Parsed " + std::to_string(transactions.size()) + " transactions" +
-                       (failedLines > 0
-                            ? ", " + std::to_string(failedLines) + " line(s) failed"
-                            : ""));
-
-    data.clear();
-    hasData = false;
+    warnUnconverted(unconverted, "CDC row(s) kept in their native currency");
+    finishRows();
 }
 
 void TransactionParser::parseCard() {
 
     if (hasHeader(data[0], kCdcHeader)) data.erase(data.begin());   // remove header row, if needed
 
-    for (size_t row = 0; row < data.size(); ++row) {
-        const auto &item = data[row];
-        if (ParseBudget::exceeded()) {
-            FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
-            // The cut row itself was never parsed either.
-            ParseBudget::markCut(static_cast<int>(data.size() - row));
-            break;
-        }
-        if (isBlank(item)) continue;
-        BaseTransaction transaction;
-        try {
-            transaction.parseCard(cleanCsvLine(item));
-            convertNativeToEur(transaction);   // without a rate yet the row keeps its code (FXNEEDS)
-            transactions.push_back(transaction);
-        } catch (const std::exception &e) {
-            // Skip the broken line, continue with the rest (same behavior
-            // as the Kotlin core's amountTxFailed counter).
-            failedLines++;
-            FileLog::w("TransactionParser",
-                       "Skipping unparsable line: " + std::string(e.what()));
-        }
-    }
+    parseRows("line", [](const std::string &line, BaseTransaction &transaction) {
+        transaction.parseCard(line);
+        convertNativeToEur(transaction);   // without a rate yet the row keeps its code (FXNEEDS)
+        return true;
+    });
 
-    FileLog::i("TransactionParser",
-               "Parsed " + std::to_string(transactions.size()) + " transactions" +
-                       (failedLines > 0
-                            ? ", " + std::to_string(failedLines) + " line(s) failed"
-                            : ""));
-
-    data.clear();
-    hasData = false;
-
+    finishRows();
 }
 
 void TransactionParser::parseCurveCard() {
@@ -256,36 +231,12 @@ void TransactionParser::parseCurveCard() {
     if (BaseTransaction::CurveColumns::fromHeader(cleanCsvLine(data[0]), columns))
         data.erase(data.begin());
 
-    for (size_t row = 0; row < data.size(); ++row) {
-        const auto &item = data[row];
-        if (ParseBudget::exceeded()) {
-            FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
-            // The cut row itself was never parsed either.
-            ParseBudget::markCut(static_cast<int>(data.size() - row));
-            break;
-        }
-        if (isBlank(item)) continue;
-        BaseTransaction transaction;
-        try {
-            transaction.parseCurve(cleanCsvLine(item), columns);
-            transactions.push_back(transaction);
-        } catch (const std::exception &e) {
-            // Skip the broken line, continue with the rest (same behavior
-            // as the Kotlin core's amountTxFailed counter).
-            failedLines++;
-            FileLog::w("TransactionParser",
-                       "Skipping unparsable line: " + std::string(e.what()));
-        }
-    }
+    parseRows("line", [&](const std::string &line, BaseTransaction &transaction) {
+        transaction.parseCurve(line, columns);
+        return true;
+    });
 
-    FileLog::i("TransactionParser",
-               "Parsed " + std::to_string(transactions.size()) + " transactions" +
-                       (failedLines > 0
-                            ? ", " + std::to_string(failedLines) + " line(s) failed"
-                            : ""));
-
-    data.clear();
-    hasData = false;
+    finishRows();
 }
 
 static bool isKrakenCashPair(const std::string &line, int pairColumn) {
@@ -308,44 +259,17 @@ void TransactionParser::parseKraken() {
     }
 
     size_t unconverted = 0;
-    for (size_t row = 0; row < data.size(); ++row) {
-        const auto &item = data[row];
-        if (ParseBudget::exceeded()) {
-            FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
-            // The cut row itself was never parsed either.
-            ParseBudget::markCut(static_cast<int>(data.size() - row));
-            break;
-        }
-        if (isBlank(item)) continue;
-        BaseTransaction transaction;
-        try {
-            // Deposited cash is not tracked, so exchanging it for another
-            // currency moves nothing here either.
-            if (isKrakenCashPair(cleanCsvLine(item), trades.pair)) continue;
-            transaction.parseKraken(cleanCsvLine(item), trades);
-            if (!convertNativeToEur(transaction)) ++unconverted;
-            transactions.push_back(transaction);
-        } catch (const std::exception &e) {
-            // Skip the broken line, continue with the rest (same behavior
-            // as the Kotlin core's amountTxFailed counter).
-            failedLines++;
-            FileLog::w("TransactionParser",
-                       "Skipping unparsable line: " + std::string(e.what()));
-        }
-    }
+    parseRows("line", [&](const std::string &line, BaseTransaction &transaction) {
+        // Deposited cash is not tracked, so exchanging it for another
+        // currency moves nothing here either.
+        if (isKrakenCashPair(line, trades.pair)) return false;
+        transaction.parseKraken(line, trades);
+        if (!convertNativeToEur(transaction)) ++unconverted;
+        return true;
+    });
 
-    if (unconverted > 0) {
-        FileLog::w("TransactionParser", std::to_string(unconverted) +
-                                                " Kraken trade(s) kept in their quote currency: no EUR rate yet");
-    }
-    FileLog::i("TransactionParser",
-               "Parsed " + std::to_string(transactions.size()) + " transactions" +
-                       (failedLines > 0
-                            ? ", " + std::to_string(failedLines) + " line(s) failed"
-                            : ""));
-
-    data.clear();
-    hasData = false;
+    warnUnconverted(unconverted, "Kraken trade(s) kept in their quote currency");
+    finishRows();
 }
 
 namespace {
@@ -424,41 +348,14 @@ void TransactionParser::parseBlockPit() {
     mergeSameSecondTrades(data);
 
     size_t unconverted = 0;
-    for (size_t row = 0; row < data.size(); ++row) {
-        const auto &item = data[row];
-        if (ParseBudget::exceeded()) {
-            FileLog::e("TransactionParser", "Parse budget exceeded: stopping early");
-            // The cut row itself was never parsed either.
-            ParseBudget::markCut(static_cast<int>(data.size() - row));
-            break;
-        }
-        if (isBlank(item)) continue;
-        BaseTransaction transaction;
-        try {
-            transaction.parseBlockPit(cleanCsvLine(item));
-            if (!convertNativeToEur(transaction)) ++unconverted;
-            transactions.push_back(transaction);
-        } catch (const std::exception &e) {
-            // Skip the broken line, continue with the rest (same behavior
-            // as the Kotlin core's amountTxFailed counter).
-            failedLines++;
-            FileLog::w("TransactionParser",
-                       "Skipping unparsable line: " + std::string(e.what()));
-        }
-    }
+    parseRows("line", [&](const std::string &line, BaseTransaction &transaction) {
+        transaction.parseBlockPit(line);
+        if (!convertNativeToEur(transaction)) ++unconverted;
+        return true;
+    });
 
-    if (unconverted > 0) {
-        FileLog::w("TransactionParser", std::to_string(unconverted) +
-                                                " BlockPit trade(s) kept in their fiat currency: no EUR rate yet");
-    }
-    FileLog::i("TransactionParser",
-               "Parsed " + std::to_string(transactions.size()) + " transactions" +
-                       (failedLines > 0
-                            ? ", " + std::to_string(failedLines) + " line(s) failed"
-                            : ""));
-
-    data.clear();
-    hasData = false;
+    warnUnconverted(unconverted, "BlockPit trade(s) kept in their fiat currency");
+    finishRows();
 }
 
 void TransactionParser::parseBitpanda() {
@@ -469,10 +366,7 @@ void TransactionParser::parseBitpanda() {
         if (!convertNativeToEur(tx)) ++unconverted;
         transactions.push_back(std::move(tx));
     }
-    if (unconverted > 0) {
-        FileLog::w("TransactionParser", std::to_string(unconverted) +
-                                                " Bitpanda trade(s) kept in their fiat currency: no EUR rate yet");
-    }
+    warnUnconverted(unconverted, "Bitpanda trade(s) kept in their fiat currency");
     FileLog::i("TransactionParser", "Parsed " + std::to_string(transactions.size()) + " Bitpanda rows, " +
                                             std::to_string(parsed.internal) + " staking move legs not booked, " +
                                             std::to_string(failedLines) + " line(s) failed");
