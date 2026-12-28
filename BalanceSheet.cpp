@@ -206,6 +206,16 @@ std::vector<std::string> BalanceSheet::merchantKeyLines() const {
     return out;
 }
 
+bool BalanceSheet::noteUnwanted(const std::string &kind, const std::string &key, int64_t ms) {
+    const auto word = [](const std::string &s) {
+        return !s.empty() && s.size() <= 64 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '-'; });
+    };
+    if (!word(kind) || !word(key) || ms <= 0) return false;
+    int64_t &at = unwanted_[kind + ";" + key];
+    at = std::max(at, ms);
+    return true;
+}
+
 void BalanceSheet::setChangedAt(const std::string &line, int64_t ms) {
     if (ms > 0) changedAt_[entryKey(line)] = ms;
     else changedAt_.erase(entryKey(line));
@@ -754,6 +764,12 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
         for (const auto &[key, ms]: changedAt_)
             if (there.count(key) > 0) text += "\nCT;" + key + ";" + std::to_string(ms);
     }
+    if (withSheetValues) {
+        for (const auto &[key, ms]: unwanted_) {
+            if (!text.empty()) text += '\n';
+            text += "NW;" + key + ";" + std::to_string(ms);
+        }
+    }
     for (const auto &line: laterLines_) {
         if (!text.empty()) text += '\n';
         text += line;
@@ -838,6 +854,13 @@ bool BalanceSheet::loadLine(const std::string &line) {
         if (read.ec != std::errc() || read.ptr != end || ms <= 0) return false;
         changedAt_[line.substr(3, last - 3)] = ms;
         return true;
+    }
+    if (kind == "NW") {
+        const std::vector<std::string> f = SheetSerde::splitLine(line);
+        int64_t ms = 0;
+        if (f.size() != 4) return false;
+        const auto read = std::from_chars(f[3].data(), f[3].data() + f[3].size(), ms);
+        return read.ec == std::errc() && read.ptr == f[3].data() + f[3].size() && noteUnwanted(f[1], f[2], ms);
     }
     if (kind == "XA") {
         const std::vector<std::string> f = SheetSerde::splitLine(line);

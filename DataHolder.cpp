@@ -274,6 +274,13 @@ bool DataHolder::sheetPut(const std::string &line, int64_t changedMs) {
     return true;
 }
 
+bool DataHolder::sheetUnwanted(const std::string &kind, const std::string &key, int64_t ms) {
+    std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
+    if (!transactionManager || !sheet_.noteUnwanted(kind, key, ms)) return false;
+    sheetAutoSave();
+    return true;
+}
+
 bool DataHolder::sheetDelete(const std::string &kindId) {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     if (!transactionManager) {

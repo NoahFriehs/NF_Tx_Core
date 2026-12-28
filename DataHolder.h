@@ -171,6 +171,8 @@ public:
     //! from the manual rows alone (a manual-only user).
     //! [line] as an edit made at [changedMs]; 0 = not known (an entry of another device from before the times).
     bool sheetPut(const std::string &line, int64_t changedMs);
+    //! BalanceSheet::noteUnwanted, stored at once.
+    bool sheetUnwanted(const std::string &kind, const std::string &key, int64_t ms);
     void syncManual();
 
     //! The user's depot names (BalanceSheet::depotNameMap).

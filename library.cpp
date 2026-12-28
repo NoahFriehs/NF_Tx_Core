@@ -1,3 +1,4 @@
+#include "Util/Text.h"
 #include "library.h"
 #include "FileLog.h"
 #include "FlatexNote.h"
@@ -608,6 +609,12 @@ std::vector<std::string> coreQuery(const std::string &query) {
     if (query == "CONSOLE;0" || query == "CONSOLE;1") {
         FileLog::setToConsole(query.back() == '1');
         return {std::string(1, query.back())};
+    }
+    if (query.rfind("SHEETNOT;", 0) == 0) {
+        // "SHEETNOT;<epoch ms>;<kind>;<key>": the entry is not wanted here; what [key] stands for only the asker knows.
+        const std::vector<std::string> f = TextUtil::splitRaw(query, ';');
+        if (f.size() != 4) return {"0"};
+        return {DataHolder::getInstance().sheetUnwanted(f[2], f[3], std::strtoll(f[1].c_str(), nullptr, 10)) ? "1" : "0"};
     }
     if (query.rfind("SHEETPUT;", 0) == 0) {
         // "SHEETPUT;<epoch ms>;<line>": sheetSet with the time another device changed the entry at, 0 = not known.

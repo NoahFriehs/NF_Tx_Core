@@ -119,6 +119,10 @@ public:
     //! "MK;CM;<id>;<key>" and "MK;MA;<id>;<key>;<key>": the merchant keys (Spending::merchantKey)
     //! the entries are matched by here, for a reader who compares two sheets. Never stored.
     std::vector<std::string> merchantKeyLines() const;
+    //! An entry the user deleted here, or did not take from another device: its kind, a [key] the asker
+    //! makes (opaque here) and when. The later of two times stays. Core-owned like the times (kind "NW"),
+    //! out of the own export. false = no kind, key or time.
+    bool noteUnwanted(const std::string &kind, const std::string &key, int64_t ms);
     //! [ms] 0 = not known.
     void setChangedAt(const std::string &line, int64_t ms);
     //! The stored line [line] would replace by its id, "" = none.
@@ -416,6 +420,7 @@ private:
     std::map<std::string, GoalLatch> goalLatches_;
     std::vector<ManualTx> manualTxs_;
     std::map<std::string, int64_t> changedAt_;
+    std::map<std::string, int64_t> unwanted_;   // "<kind>;<key>" -> epoch ms
     std::vector<CategoryOverride> overrides_;
     std::vector<MerchantAlias> aliases_;
     std::vector<Budget> budgets_;

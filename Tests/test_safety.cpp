@@ -674,6 +674,28 @@ void testEntriesNameWhenTheyChanged() {
     CHECK(sheetList("G").empty());
     BalanceSheet broken;
     CHECK(broken.parse("CT;G;g1\nCT;G;g1;x\nCT;G;g1;-5\nCT;;;5") == 4);
+
+    SECTION("sheet: what is not wanted here is noted, saved, cleared with the rest and in no export");
+    const auto noted = [](const std::string &query) {
+        std::vector<std::string> out;
+        for (const auto &l: coreQuery(query)) if (l.rfind("NW;", 0) == 0) out.push_back(l);
+        return out;
+    };
+    const std::vector<std::string> one{"1"}, none{"0"};
+    CHECK(coreQuery("SHEETNOT;1234;G;ab12") == one && coreQuery("SHEETNOT;5;CM;cd34") == one);
+    CHECK(coreQuery("SHEETNOT;2000;G;ab12") == one);
+    // An older note does not take the place of a later one.
+    CHECK(coreQuery("SHEETNOT;7;G;ab12") == one);
+    CHECK((noted("SHEETOF") == std::vector<std::string>{"NW;CM;cd34;5", "NW;G;ab12;2000"}));
+    for (const char *bad: {"SHEETNOT;0;G;ab12", "SHEETNOT;-1;G;ab12", "SHEETNOT;x;G;ab12", "SHEETNOT;5;G;", "SHEETNOT;5;;ab", "SHEETNOT;5;G;a;b", "SHEETNOT;5;G;a\nb", "SHEETNOT;5"})
+        CHECK(coreQuery(bad) == none);
+    CHECK(!sheetSet("NW;G;ab12;5"));
+    CHECK(exportCsv().find("NW;") == std::string::npos);
+    CHECK(save(dir));
+    CHECK(noted("SHEETOF;" + dir + "state").size() == 2);
+    CHECK(broken.parse("NW;G;ab12\nNW;G;ab12;x\nNW;;ab12;5\nNW;G;;5") == 4);
+    sheetClear();
+    CHECK(noted("SHEETOF").empty());
     clearAll();
     sheetClear();
 }
