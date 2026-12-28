@@ -23,6 +23,12 @@ namespace BinaryUtil {
 
 namespace {
 
+#ifdef _WIN32
+// A virus scanner or a backup holds a new file for a moment: worth a short wait.
+constexpr int kTries = 20;
+constexpr DWORD kPauseMs = 50;
+#endif
+
 // Without it a power loss after the rename can leave an empty file.
 bool syncToDisk(const std::string &path) {
 #ifndef _WIN32
@@ -32,8 +38,12 @@ bool syncToDisk(const std::string &path) {
     ::close(fd);
     return ok;
 #else
-    const HANDLE file = ::CreateFileW(FileUtil::pathOf(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE file = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < kTries && file == INVALID_HANDLE_VALUE; i++) {
+        if (i > 0) ::Sleep(kPauseMs);
+        file = ::CreateFileW(FileUtil::pathOf(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    }
     if (file == INVALID_HANDLE_VALUE) return false;
     const bool ok = ::FlushFileBuffers(file) != 0;
     ::CloseHandle(file);
@@ -42,10 +52,6 @@ bool syncToDisk(const std::string &path) {
 }
 
 #ifdef _WIN32
-// A virus scanner or a backup holds a new file for a moment: worth a short wait.
-constexpr int kTries = 20;
-constexpr DWORD kPauseMs = 50;
-
 // Whether [path] can be replaced: it does not exist, or nobody holds it.
 bool replaceable(const std::string &path) {
     for (int i = 0; i < kTries; i++) {
@@ -306,11 +312,11 @@ int readStateFile(const std::string &path, TransactionManagerState &st) {
         st.walletIdCounter = v.walletIdCounter;
         for (int i = 0; i < V2::kMaxWallets; i++) {
             if (v.currencies[i][0] == '\0') break;
-            st.currencies.emplace_back(v.currencies[i]);
+            st.currencies.push_back(V2::textOf(v.currencies[i]));
         }
         for (int i = 0; i < V2::kMaxWallets; i++) {
             if (v.cardTxTypes[i][0] == '\0') break;
-            st.cardTxTypes.emplace_back(v.cardTxTypes[i]);
+            st.cardTxTypes.push_back(V2::textOf(v.cardTxTypes[i]));
         }
     }
     return version;

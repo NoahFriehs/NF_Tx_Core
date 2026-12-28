@@ -31,6 +31,8 @@ inline bool readDate(Reader &r, std::tm &tm) {
     uint8_t mon = 0, mday = 0, h = 0, mi = 0, s = 0;
     if (!r.i32(year)) return false;
     if (!r.u8(mon) || !r.u8(mday) || !r.u8(h) || !r.u8(mi) || !r.u8(s)) return false;
+    // Beyond any calendar = damaged: the date code counts from year to year.
+    if (year < 0 || year > 9999 || mon > 12 || mday > 31 || h > 23 || mi > 59 || s > 60) return false;
     std::memset(&tm, 0, sizeof(tm));
     tm.tm_year = year - 1900;
     tm.tm_mon = mon - 1;

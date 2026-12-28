@@ -1040,11 +1040,12 @@ void testSpending() {
             if (!reached) std::cerr << "keyword '" << word << "' is shadowed or never matches\n";
             CHECK(reached);
         }
-        // A card row with an empty date (it parses as 1900) is left out, so
-        // the history is one month, not a century of empty ones.
+        // A card row without a date (1900, from a save of an earlier build) is
+        // left out, so the history is one month, not a century of empty ones.
         {
             BaseTransaction undated, dated;
-            undated.parseCard(",coffee,EUR,-3.20,EUR,-3.20,EUR,-3.20,-3.20,card_purchase,");
+            undated.parseCard("2026-02-01 09:00:00,coffee,EUR,-3.20,EUR,-3.20,EUR,-3.20,-3.20,card_purchase,");
+            undated.setTransactionDate(std::tm{});
             dated.parseCard("2026-03-01 09:00:00,bakery,EUR,-2.50,EUR,-2.50,EUR,-2.50,-2.50,card_purchase,");
             const auto cardRows = Spending::rowsFrom({undated, dated});
             CHECK(cardRows.size() == 1);

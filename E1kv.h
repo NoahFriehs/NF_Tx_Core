@@ -2,7 +2,8 @@
 // Kapitalvermögen): the Kennzahlen the tax overview's figures go into, per
 // tax year. Informational, not tax advice. The table follows the official
 // BMF forms (formulare.bmf.gv.at): E1kv 2021 (Version vom 27.10.2021), 2022
-// (12.04.2023), 2023 (11.03.2024), 2024 (02.10.2024), 2025 (27.06.2025) -
+// (12.04.2023), 2023 (11.03.2024), 2024 (02.10.2024), 2025 (27.06.2025),
+// 2026 (26.06.2026) -
 // the same Kennzahlen for every figure this app computes, except that 2021
 // has no crypto point (1.3.5). The old regime's crypto speculation income
 // goes on the E1 (2021 / 2022: point 20.2, KZ 801), listed here too.
@@ -22,7 +23,9 @@ constexpr int kFirstFormYear = 2021;
 constexpr int kFirstCryptoFormYear = 2022;
 //! § 31 Abs. 3 EStG: speculation income of a year up to this is tax-free.
 constexpr double kSpeculationFreigrenze = 440.0;
-constexpr int kLastFormYear = 2025;
+constexpr int kLastFormYear = 2026;
+//! The first form with the box under 1.3.4 for deemed distributions the OeKB did not publish.
+constexpr int kFirstOwnProofYear = 2026;
 
 //! The usual treaty rate of creditable foreign withholding tax on dividends.
 constexpr double kCreditableWhtRate = 0.15;
@@ -56,6 +59,8 @@ constexpr double kCreditableWhtRate = 0.15;
 //!       SPEC_LOSS (a net speculation loss: not offsettable, <arg> = it),
 //!       and the Tax warnings OPT2022 / OPT2022ON / OLDREWARD /
 //!       LEFTOUT (then never FREIGRENZE: the income is not known in full).
+//!       OWN_PROOF (deemed distributions are on the form: from 2026 on it asks
+//!       whether they rest on proofs the OeKB did not publish),
 //!       NOTAXROW (<arg> = gains at a withholding provider whose file names no
 //!       KESt: KZ 899 lacks it).
 //!   "KZ;<year>;801;..." the E1 line (speculation income), a positive net.

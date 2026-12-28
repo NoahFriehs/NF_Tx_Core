@@ -22,6 +22,7 @@ static void testE1kvTable() {
             "TK;2024;F;200;50;40;60;10;12;0",
             "TK;2025;D;80;0;30;0;5;0;31.5",
             "TY;2026;40;0;0;40;11;1;0",
+            "TY;2027;40;0;0;40;11;1;0",
             "TW;INCOMPLETE;2024;2",
             "TW;UNCOVERED;BTC;0.1",
     };
@@ -56,7 +57,8 @@ static void testE1kvTable() {
     CHECK(has(out, "KN;2025;WITHHELD;1.25"));        // 25 % of the 5 of bank interest
     CHECK(!has(out, "KN;2025;FOREIGN_WHT;-"));
     // Past the newest checked form: placed per that form, said so.
-    CHECK(has(out, "KN;2026;FORM;2025"));
+    CHECK(countPrefix(out, "KN;2026;FORM") == 0);
+    CHECK(has(out, "KN;2027;FORM;2026"));
     CHECK(has(out, "KZ;2026;174;40.00;SELL:2026"));
     // Coin warnings carry no year: the overview shows them.
     CHECK(countPrefix(out, "KN;2024;UNCOVERED") == 0);

@@ -706,6 +706,10 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
             text += "SV;" + day + ";" + SheetSerde::formatDecimalSigned(eur);
         }
     }
+    for (const auto &line: laterLines_) {
+        if (!text.empty()) text += '\n';
+        text += line;
+    }
     // The goal latches: emitted ONLY while latched (the fired state is
     // the only non-default state; absence = disarmed).
     for (const auto &entry: goalLatches_) {
@@ -826,6 +830,11 @@ bool BalanceSheet::loadLine(const std::string &line) {
         goalLatches_[goalId] = latch;
         return true;
     }
-    return false;
+    // A kind of a later build (a copy goes from device to device): kept as it is.
+    const auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+    if (kind.empty() || kind.size() > 3 || kind.size() == line.size() || !std::all_of(kind.begin(), kind.end(), upper)) return false;
+    FileLog::w("BalanceSheet", "Sheet line of an unknown kind kept: " + kind);
+    laterLines_.push_back(line);
+    return true;
 }
 

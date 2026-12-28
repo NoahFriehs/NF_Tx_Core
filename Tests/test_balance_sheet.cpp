@@ -796,6 +796,26 @@ void testNetWorthSnapshot() {
         CHECK_NEAR(tm->getTotalValueOfAssets(), 30.0, 1e-9);
         CHECK_NEAR(tm->getTotalValueOfAssetsIncludingBuffer(), 30.0, 1e-9);
     }
+
+    SECTION("snapshot: USD below zero counts as 0 too, above zero at its rate");
+    for (const bool deposited: {false, true}) {
+        std::vector<std::string> data{blockPitHeader()};
+        if (deposited)
+            data.push_back(bpLine("01.01.2026 10:00:00", "Kraken", "Deposit", "", "", "USD", "11000"));
+        data.push_back(bpLine("02.01.2026 21:30:23", "Kraken", "Trade", "USD", "10000", "BTC", "0.2"));
+        auto tm = buildTmFromBlockPitLines(data);
+        // A cash wallet is among the priced currencies only after a first pass.
+        tm->calculateWalletBalances();
+        const auto &curs = tm->getCurrencies();
+        std::vector<double> prices(curs.size(), 0.0);
+        for (size_t i = 0; i < curs.size(); i++) prices[i] = curs[i] == "BTC" ? 60000.0 : curs[i] == "USD" ? 0.9 : 1.0;
+        tm->setPrices(prices);
+        tm->calculateWalletBalances();
+        CHECK_NEAR(static_cast<double>(tm->getWallets().at("USD").getBalance()), deposited ? 1000.0 : -10000.0, 1e-9);
+        CHECK_NEAR(tm->getTotalValueOfAssetsIncludingBuffer(), deposited ? 12900.0 : 12000.0, 1e-6);
+        const auto values = tm->getWalletValues();
+        CHECK(values.count("USD") == (deposited ? 1u : 0u));
+    }
 }
 
 // ---------------------------------------------------------- alert tests ---

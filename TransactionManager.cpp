@@ -85,14 +85,19 @@ double TransactionManager::getTotalValueOfAssets() const {
     return walletsBalance.nativeBalance;
 }
 
+template <typename Balance>
+static bool isUncoveredCash(const std::string &currency, const Balance &balance) {
+    return balance.nativeBalance < 0 && BaseTransaction::isFiatCurrency(currency);
+}
+
 double TransactionManager::getTotalValueOfAssetsIncludingBuffer() const {
     // The SAME priced wallet state as walletsBalance, minus the "EUR"
     // skip: the buffer is tracked cash, part of the net worth. A NEGATIVE
-    // buffer is EUR the export shows spent but never arriving (funded
-    // from outside the export) - not a debt, so it counts as 0.
+    // buffer is cash the export shows spent but never arriving (funded
+    // from outside the export) - not a debt, so it counts as 0, in any currency.
     long double sum = 0.0;
     for (const auto &pair: walletBalanceMap) {
-        if (pair.first == "EUR" && pair.second.nativeBalance < 0) continue;
+        if (isUncoveredCash(pair.first, pair.second)) continue;
         sum += pair.second.nativeBalance;
     }
     return static_cast<double>(sum);
@@ -101,7 +106,7 @@ double TransactionManager::getTotalValueOfAssetsIncludingBuffer() const {
 std::map<std::string, double> TransactionManager::getWalletValues() const {
     std::map<std::string, double> out;
     for (const auto &[currency, balance]: walletBalanceMap) {
-        if (currency == "EUR" && balance.nativeBalance < 0) continue;
+        if (isUncoveredCash(currency, balance)) continue;
         out[currency] = balance.nativeBalance;
     }
     return out;

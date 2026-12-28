@@ -413,6 +413,7 @@ private:
     std::vector<FlowMark> flowMarks_;
     std::vector<OwnAccount> ownAccounts_;
     std::vector<DepotName> depotNames_;
+    std::vector<std::string> laterLines_;   // of kinds only a later build knows
     std::vector<ReceivedMark> receivedMarks_;
     std::vector<FundSplit> fundSplits_;
     //! The user's mapping profiles (kind "MP"), stored as their normalized

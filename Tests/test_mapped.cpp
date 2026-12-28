@@ -359,6 +359,31 @@ static void testMappedForeignCurrency() {
     checkLedgersSurviveLoad(tm, "mapped-trades");
 }
 
+static void testMappedCardRowTakesItsRate() {
+    SECTION("mapped: read again with a rate, the card half of a CARD row is converted too");
+    MappedCsv::Profile p = exchangeProfile();
+    p.currency = "USD";
+    std::vector<std::string> lines = loadFixture("mapped_exchange.csv");
+    if (lines.empty()) return;
+    size_t cards = 0;
+    for (auto &[word, kind]: p.kinds)
+        if (kind == Kind::Withdrawal) { kind = Kind::Card; ++cards; }
+    CHECK(cards == 1);
+    TransactionManager tm;
+    CHECK(tm.importMapped(lines, p) == 6);
+    CHECK(tm.getCardTransactions().size() == 1);
+    CHECK_NEAR(static_cast<double>(tm.getCardTransactions().at(0).getNativeAmount()), -100.0, 1e-9);
+    std::vector<std::string> rates;
+    for (int d = 1; d <= 28; ++d) rates.push_back("USD;2025-02-" + std::string(d < 10 ? "0" : "") + std::to_string(d) + ";0.9");
+    TransactionParser::setFxRates(rates);
+    tm.importMapped(lines, p);
+    TransactionParser::setFxRates({});
+    CHECK(tm.getCardTransactions().size() == 1);
+    CHECK_NEAR(static_cast<double>(tm.getCardTransactions().at(0).getNativeAmount()), -90.0, 1e-9);
+    tm.calculateWalletBalances();
+    checkLedgersSurviveLoad(tm, "mapped-card-rate");
+}
+
 static void testMappedBank() {
     SECTION("mapped: bank file - title block, card target, a summary row fails");
     const auto lines = loadFixture("mapped_bank.csv");
@@ -707,6 +732,7 @@ void testMappedCsv() {
     testMappedBroker();
     testMappedExchange();
     testMappedForeignCurrency();
+    testMappedCardRowTakesItsRate();
     testMappedBank();
     testMappedPreview();
     testMappedFlatex();

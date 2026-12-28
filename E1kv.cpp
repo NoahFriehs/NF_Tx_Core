@@ -174,6 +174,7 @@ std::vector<std::string> compute(const std::vector<std::string> &taxLines, const
         kz(862, d.dividends, "DIV:" + y4);
         kz(897, d.fund, "DIV:" + y4);
         kz(936, d.deemed, "-");
+        if (year >= kFirstOwnProofYear && (std::fabs(fo.deemed) >= 0.005 || std::fabs(d.deemed) >= 0.005)) kn("OWN_PROOF", "-");
         kz(860, d.interest, "INT:" + y4);
         // The entered foreign tax belongs to both columns by their dividends.
         // A statement's net dividend hides it in the KESt grossed up from it:

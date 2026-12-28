@@ -199,6 +199,11 @@ std::tm TimestampConverter::stringToTm(const std::string &timestamp_str) {
     return timestamp_tm;
 }
 
+std::tm TimestampConverter::stringToTmOrThrow(const std::string &timestamp_str) {
+    if (timestamp_str.empty()) throw std::runtime_error("Empty timestamp string.");
+    return stringToTm(timestamp_str);
+}
+
 std::tm TimestampConverter::stringToTmBlockPit(const std::string &timestamp_str) {
     std::tm timestamp_tm = {};
     if (timestamp_str.empty()) {

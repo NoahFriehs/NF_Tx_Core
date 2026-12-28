@@ -792,6 +792,13 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
             fee.setParty(row.party);
             return fee;
         };
+        auto cardRow = [&] {
+            BaseTransaction card = mappedRow(row.date, row.currency, row.cash, row.cash, 0.0L, profile.name, STRING,
+                                             row.description, hash, row.currency);
+            card.setParty(row.party);
+            if (profile.target == MappedCsv::Target::Bank) card.setSource(RowSourceTag::kBank);
+            return card;
+        };
         auto cardFeeRow = [&] {
             BaseTransaction fee = mappedRow(row.date, row.currency, -row.fee, -row.fee, 0.0L, profile.name, STRING,
                                             row.description, feeHash, row.currency);
@@ -825,6 +832,12 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
                         changed = refresh(false, *asset) || changed;
                     }
                 }
+                if (row.kind == Kind::Card) {
+                    BaseTransaction card = cardRow();
+                    TransactionParser::convertNativeToEur(card);
+                    changed = refresh(true, card) || changed;
+                    if (ownFee) changed = refresh(true, cardFeeRow()) || changed;
+                }
                 if (changed) ++updated;
                 else ++duplicates;
                 continue;
@@ -849,10 +862,7 @@ size_t TransactionManager::importMapped(const std::vector<std::string> &lines, c
         }
 
         if (row.kind == Kind::Card || cardLedger) {
-            BaseTransaction card = mappedRow(row.date, row.currency, row.cash, row.cash, 0.0L, profile.name, STRING,
-                                             row.description, hash, row.currency);
-            card.setParty(row.party);
-            if (profile.target == MappedCsv::Target::Bank) card.setSource(RowSourceTag::kBank);
+            BaseTransaction card = cardRow();
             // Only the EUR value is converted; the amount, which the
             // duplicate and taught-link keys read, stays the file's.
             if (!TransactionParser::convertNativeToEur(card)) ++unconverted;

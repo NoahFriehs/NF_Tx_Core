@@ -3,6 +3,9 @@
 #ifndef NF_TX_CORE_BINARYLEGACYV2_H
 #define NF_TX_CORE_BINARYLEGACYV2_H
 
+#include <algorithm>
+#include <string>
+
 #include "Enums.h"
 #include "FileLog.h"
 #include "Structs.h"
@@ -67,37 +70,43 @@ struct State {
     char cardTxTypes[kMaxWallets][kMaxString] = {};
 };
 
+//! A field's text; a full or damaged one has no NUL.
+template <size_t N>
+std::string textOf(const char (&field)[N]) {
+    return std::string(field, std::find(field, field + N, '\0'));
+}
+
 inline TransactionStruct convertTransaction(const V2::Transaction &t) {
     TransactionStruct s;
     s.transactionId = t.transactionId;
     s.walletId = t.walletId;
     s.fromWalletId = t.fromWalletId;
-    s.description = t.description;
-    s.transactionDate = TimestampConverter::stringToTm(t.dateTimeStr);
-    s.currencyType = t.currencyType;
-    s.toCurrencyType = t.toCurrencyType;
+    s.description = textOf(t.description);
+    s.transactionDate = TimestampConverter::stringToTm(textOf(t.dateTimeStr));
+    s.currencyType = textOf(t.currencyType);
+    s.toCurrencyType = textOf(t.toCurrencyType);
     s.amount = t.amount;
     s.toAmount = t.toAmount;
     s.nativeAmount = t.nativeAmount;
     s.amountBonus = t.amountBonus;
     s.transactionType = t.transactionType;
-    s.transactionTypeString = t.transactionTypeString;
-    s.transactionHash = t.transactionHash;
+    s.transactionTypeString = textOf(t.transactionTypeString);
+    s.transactionHash = textOf(t.transactionHash);
     s.isOutsideTransaction = t.isOutsideTransaction;
-    s.notes = t.notes;
+    s.notes = textOf(t.notes);
     return s;
 }
 
 inline WalletStruct convertWallet(const V2::Wallet &v) {
     WalletStruct w;
     w.walletId = v.walletId;
-    w.currencyType = v.currencyType;
+    w.currencyType = textOf(v.currencyType);
     w.balance = v.balance;
     w.nativeBalance = v.nativeBalance;
     w.bonusBalance = v.bonusBalance;
     w.moneySpent = v.moneySpent;
     w.isOutsideWallet = v.isOutsideWallet;
-    w.notes = v.notes;
+    w.notes = textOf(v.notes);
     int n = v.numTransactions;
     if (n < 0) n = 0;
     if (n > kMaxTxs) {

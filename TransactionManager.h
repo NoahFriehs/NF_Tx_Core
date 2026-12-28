@@ -487,6 +487,8 @@ private:
     // file). clearAll() must not touch it (user data, not import state).
     std::string balanceSheetText_;
     std::string saveDir_;
+    std::string stateToKeep_;   // a save dir whose state file could be neither read nor set aside: nothing may replace it
+    static bool setStateAside(const std::string &dirPath);
     static std::atomic<bool> keepOnDisk_;
 
     //! Get the currencies from the transactions

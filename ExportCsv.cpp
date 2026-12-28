@@ -125,6 +125,10 @@ std::string encodeText(const std::string &s) {
     return s[0] == '\n' || s[0] == '\r' ? out : first + out.substr(1);
 }
 
+//! A wallet can have no name (a card payment without a description): "-",
+//! which encodeText never writes for a name.
+constexpr const char *kNoName = "-";
+
 std::string decodeText(const std::string &s) {
     for (const char c: {'=', '+', '-', '@', '"', '%'}) {
         char code[4];
@@ -159,7 +163,7 @@ std::string headColumns(const TransactionData &d, const std::string &txKind,
     std::replace(currency.begin(), currency.end(), ';', ',');
     const std::string symbol = BaseTransaction::isFiatCurrency(currency) ? std::string() : currency;
 
-    return std::string(dateBuf) + ";" + timeBuf + ";" + SheetSerde::escapeField(encodeText(walletName)) + ";" +
+    return std::string(dateBuf) + ";" + timeBuf + ";" + (walletName.empty() ? kNoName : SheetSerde::escapeField(encodeText(walletName))) + ";" +
            kind + ";" + SheetSerde::escapeField(encodeText(txKind)) + ";" +
            SheetSerde::formatDecimalSigned(static_cast<double>(d.amount)) + ";" + currency + ";" +
            symbol + ";" + SheetSerde::escapeField(encodeText(d.description)) + ";" + formatExact(delta.balance) + ";" +
@@ -461,12 +465,14 @@ bool parseRow(const std::string &line, Row &out, bool withTail) {
     out.date.tm_hour = hh;
     out.date.tm_min = mm;
     out.date.tm_sec = ss;
-    out.wallet = decodeText(joinUnescaped(t, 2, k));
+    // An empty column is how earlier builds wrote the wallet without a name.
+    const std::string wallet = joinUnescaped(t, 2, k);
+    out.wallet = wallet == kNoName ? std::string() : decodeText(wallet);
     out.walletKind = t[k];
     out.txKind = decodeText(joinUnescaped(t, k + 1, m));
     out.currency = t[m + 1];
     out.description = decodeText(joinUnescaped(t, m + 3, n - 3));
-    return !out.wallet.empty();
+    return true;
 }
 
 } // namespace CsvExport

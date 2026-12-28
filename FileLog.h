@@ -20,6 +20,7 @@ private:
     static std::string LOG_FILENAME;
     static int maxLogLevel;
     static bool toFile;
+    static bool toConsole;
 
     static std::string dateTimeFormatter() {
         auto now = std::chrono::system_clock::now();
@@ -109,6 +110,9 @@ public:
     //! false = the lines go to the console only, no file is written.
     static void setToFile(bool on) { toFile = on; }
 
+    //! false = nothing goes to the console: where that is no terminal a system may store it (the lines name rows).
+    static void setToConsole(bool on) { toConsole = on; }
+
     static int getMaxLogLevel() {
         return maxLogLevel;
     }
@@ -141,7 +145,7 @@ public:
     static void v(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
         if (kVerbose < maxLogLevel) return;
-        std::cout << "VERBOSE " << tag << ": " << message << std::endl;
+        if (toConsole) std::cout << "VERBOSE " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
         writeToFile(kVerbose, tag, message);
     }
@@ -150,7 +154,7 @@ public:
     static void d(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
         if (kDebug < maxLogLevel) return;
-        std::cout << "DEBUG " << tag << ": " << message << std::endl;
+        if (toConsole) std::cout << "DEBUG " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
         writeToFile(kDebug, tag, message);
     }
@@ -159,7 +163,7 @@ public:
     static void i(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
         if (kInfo < maxLogLevel) return;
-        std::cout << "INFO " << tag << ": " << message << std::endl;
+        if (toConsole) std::cout << "INFO " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
         writeToFile(kInfo, tag, "Info: " + message);
     }
@@ -168,7 +172,7 @@ public:
     static void w(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
         if (kWarn < maxLogLevel) return;
-        std::cerr << "WARNING " << tag << ": " << message << std::endl;
+        if (toConsole) std::cerr << "WARNING " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
         writeToFile(kWarn, tag, "Warning: " + message);
     }
@@ -177,7 +181,7 @@ public:
     static void e(const std::string &tag, const std::string &message) {
         if (!logIsEnabled) return;
         if (kError < maxLogLevel) return;
-        std::cerr << "ERROR " << tag << ": " << message << std::endl;
+        if (toConsole) std::cerr << "ERROR " << tag << ": " << message << std::endl;
         if (!isInitialized) return;
         writeToFile(kError, tag, "Error: " + message);
     }

@@ -35,7 +35,7 @@ void BaseTransaction::parseKraken(const std::string &txString, const KrakenTrade
     if (!margin.empty() && std::stold(margin) > 0.0L)
         throw std::invalid_argument("Kraken margin trade: not booked");
     transactionId = nextTransactionId();
-    transactionDate = TimestampConverter::stringToTm(col(c.time));
+    transactionDate = TimestampConverter::stringToTmOrThrow(col(c.time));
     description = pair + "   " + col(c.misc);
     transactionTypeString = type;
     feeAmount = fee;
@@ -172,7 +172,7 @@ bool BaseTransaction::parseKrakenLedger(const std::string &txString, const Krake
     const bool move = (type == "deposit" || type == "withdrawal") && !isFiatCurrency(asset);
     if (!reward && !move) return false;
     transactionId = nextTransactionId();
-    transactionDate = TimestampConverter::stringToTm(col(c.time));
+    transactionDate = TimestampConverter::stringToTmOrThrow(col(c.time));
     transactionHash = "krl:" + col(c.txid);
     description = "Kraken " + type + (subtype.empty() ? "" : " " + subtype);
     transactionTypeString = type;

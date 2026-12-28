@@ -40,6 +40,9 @@ public:
     //! Convert a string to a tm struct (YYYY-MM-DD HH:MM:SS)
     static std::tm stringToTm(const std::string &timestamp_str);
 
+    //! A file row: without a time it is a failed line, not a booking of the year 1900.
+    static std::tm stringToTmOrThrow(const std::string &timestamp_str);
+
     //! Convert a string to a tm struct (DD.MM.YYYY HH:MM:SS for BlockPit)
     static std::tm stringToTmBlockPit(const std::string &timestamp_str);
 

@@ -1,6 +1,8 @@
 // TransactionManager: save / load, the state blob and the restore-from-data setters.
 
 #include <unordered_set>
+#include <chrono>
+#include <thread>
 #include <filesystem>
 #include <system_error>
 #include <unordered_map>
@@ -68,6 +70,14 @@ bool TransactionManager::saveData(const std::string &dirPath) {
         return false;
     }
 
+    if (!stateToKeep_.empty() && stateToKeep_ == dirPath) {
+        if (!setStateAside(dirPath)) {
+            FileLog::e("TransactionManager", "Saving data failed: the state file there was never read");
+            return false;
+        }
+        stateToKeep_.clear();
+    }
+
     // The three files are one save: all are staged before the first rename.
     const std::string walletsPath = dirPath + "wallets";
     const std::string cardWalletsPath = dirPath + "cardWallets";
@@ -91,12 +101,39 @@ bool TransactionManager::saveData(const std::string &dirPath) {
     return true;
 }
 
+namespace {
+
+// Another program (a scanner, a backup) can hold a file for a moment.
+void waitUntilReadable(const std::string &path) {
+    std::error_code ec;
+    for (int i = 0; i < 10; ++i) {
+        if (std::ifstream(FileUtil::pathOf(path)).good() || !std::filesystem::exists(FileUtil::pathOf(path), ec)) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+}
+
+} // namespace
+
+bool TransactionManager::setStateAside(const std::string &dirPath) {
+    // The next save writes over it: keep what a later build may read.
+    const auto from = FileUtil::pathOf(dirPath + "state"), to = FileUtil::pathOf(dirPath + "state.damaged");
+    std::error_code ec;
+    std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, ec);
+    // A file that cannot be read can still be renamed.
+    if (ec) std::filesystem::rename(from, to, ec);
+    FileLog::e("TransactionManager", ec ? "The unreadable state file could not be set aside: " + ec.message()
+                                        : std::string("The unreadable state file is kept as state.damaged"));
+    return !ec;
+}
+
 bool TransactionManager::loadData(const std::string &dirPath) {
     std::lock_guard<std::mutex> lock(mutex);
     FileLog::i("TransactionManager", "Loading data from dir: " + dirPath);
     saveDir_ = dirPath;   // a loaded store becomes the auto-save target
     clearAll();           // resets import state; the sheet transport survives it
     upgradedLegacy_ = false;
+    stateToKeep_.clear();
+    waitUntilReadable(dirPath + "state");
 
     std::vector<WalletStruct> walletStructVector;
     std::vector<WalletStruct> cardWalletStructVector;
@@ -130,12 +167,7 @@ bool TransactionManager::loadData(const std::string &dirPath) {
             kept.txIdCounter = state.txIdCounter;
             kept.walletIdCounter = state.walletIdCounter;
         } else if (checkIfFileExists(dirPath + "state")) {
-            // The next save writes over it: keep what a later build may read.
-            std::error_code ec;
-            std::filesystem::copy_file(FileUtil::pathOf(dirPath + "state"), FileUtil::pathOf(dirPath + "state.damaged"),
-                                       std::filesystem::copy_options::overwrite_existing, ec);
-            FileLog::e("TransactionManager", ec ? "The unreadable state file could not be set aside: " + ec.message()
-                                                : std::string("The unreadable state file is kept as state.damaged"));
+            stateToKeep_ = setStateAside(dirPath) ? "" : dirPath;
         }
         setTransactionManagerState(kept);
         FileLog::i("TransactionManager", "No usable save store; continuing without its rows");
@@ -296,8 +328,9 @@ bool TransactionManager::checkSavedData(const std::string &dirPath) {
 }
 
 bool TransactionManager::checkIfFileExists(const std::string &file) {
-    std::ifstream f(FileUtil::pathOf(file));
-    return f.good();
+    // "Cannot be opened now" is not "is not there": the user's entries are in it.
+    std::error_code ec;
+    return std::filesystem::exists(FileUtil::pathOf(file), ec) || ec;
 }
 
 void TransactionManager::clearAll() {

@@ -603,6 +603,11 @@ std::vector<std::string> coreQuery(const std::string &query) {
         FileLog::setToFile(on);
         return {on ? "1" : "0"};
     }
+    // "CONSOLE;0" = no log line to standard output, "CONSOLE;1" = again.
+    if (query == "CONSOLE;0" || query == "CONSOLE;1") {
+        FileLog::setToConsole(query.back() == '1');
+        return {std::string(1, query.back())};
+    }
     return DataHolder::getInstance().query(query);
 }
 

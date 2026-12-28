@@ -15,7 +15,7 @@ void BaseTransaction::parseCDC(const std::string &txString) {
                 "CDC line needs at least 10 columns, got " + std::to_string(tx.size()));
     }
     transactionId = nextTransactionId();
-    transactionDate = TimestampConverter::stringToTm(tx[0]);
+    transactionDate = TimestampConverter::stringToTmOrThrow(tx[0]);
     description = tx[1];
     currencyType = tx[2];
     amount = std::stold(tx[3]);
@@ -61,7 +61,7 @@ void BaseTransaction::parseCard(const std::string &txString) {
                 "Card line needs at least 8 columns, got " + std::to_string(tx.size()));
     }
     transactionId = nextTransactionId();
-    transactionDate = TimestampConverter::stringToTm(tx[0]);
+    transactionDate = TimestampConverter::stringToTmOrThrow(tx[0]);
     description = tx[1];
     currencyType = tx[2];
     amount = std::stold(tx[3]);

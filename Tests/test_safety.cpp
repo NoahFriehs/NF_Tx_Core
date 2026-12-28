@@ -68,6 +68,29 @@ void testDamagedSaveKeepsSheet() {
     CHECK(std::filesystem::exists(dir + "state.damaged") && std::filesystem::file_size(dir + "state.damaged") == size);
 }
 
+void testConsoleCanBeSilent() {
+    SECTION("log: with the console off a line goes to the file only");
+    const std::string log = freshDir("console") + "core.log";
+    FileLog::init(log, true, FileLog::kInfo);
+    std::ostringstream out;
+    auto *const before = std::cout.rdbuf(out.rdbuf());
+    auto *const errBefore = std::cerr.rdbuf(out.rdbuf());
+    CHECK((coreQuery("CONSOLE;0") == std::vector<std::string>{"0"}));
+    FileLog::i("Test", "a row text");
+    FileLog::e("Test", "another row text");
+    const std::string silent = out.str();
+    CHECK((coreQuery("CONSOLE;1") == std::vector<std::string>{"1"}));
+    FileLog::i("Test", "a row text");
+    std::cout.rdbuf(before);
+    std::cerr.rdbuf(errBefore);
+    CHECK(silent.empty());
+    CHECK(out.str().find("a row text") != std::string::npos);
+    std::ifstream in(log);
+    const std::string file((std::istreambuf_iterator<char>(in)), {});
+    CHECK(file.find("another row text") != std::string::npos);
+    FileLog::init("tests.log", true, FileLog::kError);
+}
+
 void testCutParseKeepsRows() {
     SECTION("budget: a file cut while parsing books the rows it read and reports the rest");
     std::vector<std::string> data{CDC_HEADER};
@@ -459,6 +482,111 @@ void testHeldFileLeavesTheOldSave() {
 }
 #endif
 
+//! A state file nobody may read for now (on Windows another program's lock) is no missing one.
+void testUnopenableStateIsKept() {
+#ifndef _WIN32
+    SECTION("load: a state file that is there but cannot be opened is never saved over");
+    const std::string dir = freshDir("unopenable");
+    auto tm = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")});
+    tm->setBalanceSheetText(kNote);
+    CHECK(tm->saveData(dir));
+    const auto size = std::filesystem::file_size(dir + "state");
+    std::filesystem::permissions(dir + "state", std::filesystem::perms::none);
+    if (std::ifstream(dir + "state").good()) return;   // root reads everything
+    TransactionManager loaded;
+    CHECK(loaded.checkSavedData(dir));
+    CHECK(!loaded.loadData(dir));
+    std::filesystem::permissions(dir + (std::filesystem::exists(dir + "state") ? "state" : "state.damaged"),
+                                 std::filesystem::perms::owner_all);
+    CHECK(loaded.saveData(dir));
+    CHECK(std::filesystem::exists(dir + "state.damaged") && std::filesystem::file_size(dir + "state.damaged") == size);
+#endif
+}
+
+void testDamagedDateIsUnreadable() {
+    SECTION("load: a record with a date no calendar has makes the store unreadable");
+    const std::string dir = freshDir("date");
+    auto tm = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")});
+    CHECK(tm->saveData(dir));
+    std::string bytes;
+    {
+        std::ifstream in(dir + "wallets", std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    const std::string stored("\xE8\x07\x00\x00\x01\x01\x0A", 7);   // 2024, January, the 1st, 10 h
+    const size_t at = bytes.find(stored);
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    for (const std::string &bad: {std::string("\x00\x00\x00\x80\x01\x01\x0A", 7), std::string("\xE8\x07\x00\x00\xFF\x01\x0A", 7)}) {
+        std::string patched = bytes;
+        patched.replace(at, bad.size(), bad);
+        std::ofstream(dir + "wallets", std::ios::binary | std::ios::trunc) << patched;
+        TransactionManager loaded;
+        CHECK(!loaded.loadData(dir));
+    }
+}
+
+void testOldTextWithoutItsEnd() {
+    SECTION("legacy v2: a text that fills its field to the last byte ends there");
+    auto w = std::make_unique<BinaryUtil::V2::Wallet>();
+    std::memset(w->currencyType, 'A', sizeof w->currencyType);
+    std::memset(w->notes, 'N', sizeof w->notes);
+    CHECK(BinaryUtil::V2::convertWallet(*w).currencyType == std::string(BinaryUtil::V2::kMaxString, 'A'));
+    CHECK(BinaryUtil::V2::convertWallet(*w).notes == std::string(BinaryUtil::V2::kMaxString, 'N'));
+}
+
+void testNamelessCardPaymentRestores() {
+    SECTION("own export: a card payment without a description comes back");
+    const std::string header = "Timestamp (UTC),Transaction Description,Currency,Amount,To Currency,To Amount,"
+                               "Native Currency,Native Amount,Native Amount (in USD),Transaction Kind,Transaction Hash";
+    TransactionParser parser(std::vector<std::string>{header, "2024-01-01 10:00:00,Shop,EUR,-20,,,EUR,-20,-22,,",
+                                                      "2024-01-02 10:00:00,,EUR,-30,,,EUR,-30,-33,,"});
+    parser.parseFromCsv(Mode::Card);
+    TransactionManager tm;
+    tm.setTransactions(parser.getTransactions(), Mode::Card);
+    tm.processTransactions();
+    CHECK(tm.getCardTransactions().size() == 2);
+    const std::string file = CsvExport::buildCsvFile(tm, BalanceSheet(), SheetSerde::todayWallClock());
+    // As written now, and as earlier builds wrote it: an empty column.
+    std::string old = file;
+    const size_t marker = old.find(";-;card;");
+    CHECK(marker != std::string::npos);
+    if (marker != std::string::npos) old.replace(marker, 8, ";;card;");
+    for (const std::string &text: {file, old}) {
+        TransactionManager restored;
+        std::string sheet;
+        restored.restoreOwnExport(linesOf(text), sheet);
+        CHECK(restored.getFailedLines() == 0);
+        CHECK(restored.getCardTransactions().size() == 2);
+        double spent = 0.0;
+        for (const auto &tx: restored.getCardTransactions()) spent += static_cast<double>(tx.getAmount());
+        CHECK_NEAR(spent, -50.0, 1e-9);
+        CHECK(CsvExport::buildCsvFile(restored, BalanceSheet(), SheetSerde::todayWallClock()).substr(0, 400) == file.substr(0, 400));
+    }
+
+    SECTION("crypto.com: a row without a timestamp is a failed line, not a booking of the year 1900");
+    TransactionParser undated(std::vector<std::string>{CDC_HEADER, cdcLine("", "BTC", "1", "100", "crypto_purchase"),
+                                                       cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")});
+    undated.parseFromCsv(Mode::CDC);
+    CHECK(undated.getTransactions().size() == 1);
+    BaseTransaction card;
+    checkThrows([&] { card.parseCard(",Shop,EUR,-20,,,EUR,-20,-22,,"); });
+}
+
+void testUnknownSheetKindSurvives() {
+    SECTION("sheet: a line of a kind only a later build knows is kept and written back");
+    BalanceSheet sheet;
+    CHECK(sheet.parse("ZZ;1;x\nL;broken") == 1);   // a known kind with a broken line stays refused
+    const std::string text = sheet.serialize(SheetSerde::todayWallClock());
+    CHECK(text.find("ZZ;1;x") != std::string::npos);
+    BalanceSheet again;
+    CHECK(again.parse(text) == 0);
+    CHECK(again.serialize(SheetSerde::todayWallClock()) == text);
+    CHECK(again.parse("") == 0);
+    CHECK(again.serialize(SheetSerde::todayWallClock()).empty());
+    CHECK(sheet.parse("no kind at all\n;x\nlower;1") == 3);
+}
+
 } // namespace
 
 void testSafety() {
@@ -472,9 +600,15 @@ void testSafety() {
     testCutStoreIsUnreadable();
     testTaxOptionKeepsManualRows();
     testKeepNothing();
+    testConsoleCanBeSilent();
     testAlertsWithoutPrice();
     testNegativeBalanceHasAPrice();
     testDamagedSaveKeepsSheet();
+    testUnopenableStateIsKept();
+    testDamagedDateIsUnreadable();
+    testOldTextWithoutItsEnd();
+    testNamelessCardPaymentRestores();
+    testUnknownSheetKindSurvives();
     testTradeWithoutSides();
     testSheetTextsSurviveLoad();
     testOwnExportRestore();
