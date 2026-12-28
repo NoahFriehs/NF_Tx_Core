@@ -2190,6 +2190,28 @@ void testFire() {
         CHECK(paths > 10);
     }
 
+    SECTION("fire: the simulated spread is the one the volatility means");
+    {
+        // 100,000 without saving at 7 % and 15 % volatility: the pot after y years is lognormal, its percentiles are known exactly.
+        FireSettings s;
+        s.returnPct = 7;
+        s.inflationPct = 0;
+        s.volatilityPct = 15;
+        s.savingsMonthly = 0;
+        const auto out = Fire::compute(s, 100000, {}, "", today);
+        const double variance = std::log(1.0 + (0.15 / 1.07) * (0.15 / 1.07));
+        for (const int y: {1, 4, 10}) {
+            const auto f = SheetSerde::splitLine(firstWithPrefix(out, "PJ;" + std::to_string(y) + ";"));
+            const double spread = std::sqrt(variance * y);
+            const double median = 100000 * std::exp(y * (std::log(1.07) - variance / 2.0));
+            CHECK_NEAR(std::stod(f[2]), 100000 * std::pow(1.07, y), 1.0);
+            // 1000 paths: a fifth of the spread is four to five standard errors.
+            CHECK_NEAR(std::stod(f[3]) / (median * std::exp(-1.28155 * spread)), 1.0, spread / 5);
+            CHECK_NEAR(std::stod(f[4]) / median, 1.0, spread / 5);
+            CHECK_NEAR(std::stod(f[5]) / (median * std::exp(1.28155 * spread)), 1.0, spread / 5);
+        }
+    }
+
     SECTION("fire: the way there, Coast FIRE and the history");
     {
         FireSettings s;
