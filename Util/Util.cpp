@@ -1,6 +1,7 @@
 
 #include "Util.h"
 #include "../FileLog.h"
+#include "Date.h"
 #include "Text.h"
 #include "../SheetSerde.h"
 #include "../RowSource.h"
@@ -199,9 +200,20 @@ std::tm TimestampConverter::stringToTm(const std::string &timestamp_str) {
     return timestamp_tm;
 }
 
+namespace {
+
+//! [t] of a file row; get_time takes 31 February, and the row would be booked on a day that is none.
+std::tm realDay(const std::tm &t) {
+    if (t.tm_mday < 1 || t.tm_mday > DateUtil::daysInMonth(t.tm_year + 1900, t.tm_mon + 1))
+        throw std::runtime_error("No calendar has that day.");
+    return t;
+}
+
+} // namespace
+
 std::tm TimestampConverter::stringToTmOrThrow(const std::string &timestamp_str) {
     if (timestamp_str.empty()) throw std::runtime_error("Empty timestamp string.");
-    return stringToTm(timestamp_str);
+    return realDay(stringToTm(timestamp_str));
 }
 
 std::tm TimestampConverter::stringToTmBlockPit(const std::string &timestamp_str) {
@@ -215,7 +227,7 @@ std::tm TimestampConverter::stringToTmBlockPit(const std::string &timestamp_str)
     if (ss.fail()) {
         throw std::runtime_error("Failed to parse BlockPit timestamp.");
     }
-    return timestamp_tm;
+    return realDay(timestamp_tm);
 }
 
 std::tm TimestampConverter::stringToTmCurve(const std::string &timestamp_str) {
@@ -228,7 +240,7 @@ std::tm TimestampConverter::stringToTmCurve(const std::string &timestamp_str) {
     std::tm timestamp_tm = {};
     std::istringstream ss(timestamp_str);
     ss >> std::get_time(&timestamp_tm, "%Y-%m-%d %H:%M:%S");
-    if (!ss.fail()) return timestamp_tm;
+    if (!ss.fail()) return realDay(timestamp_tm);
 
     timestamp_tm = {};   // reset the half-parsed full-form attempt
     std::istringstream ssDateOnly(timestamp_str);
@@ -236,7 +248,7 @@ std::tm TimestampConverter::stringToTmCurve(const std::string &timestamp_str) {
     if (ssDateOnly.fail()) {
         throw std::runtime_error("Failed to parse Curve timestamp.");
     }
-    return timestamp_tm;
+    return realDay(timestamp_tm);
 }
 
 std::string TimestampConverter::tmToString(const std::tm &timestamp_tm) {

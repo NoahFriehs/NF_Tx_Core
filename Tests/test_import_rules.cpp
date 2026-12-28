@@ -227,6 +227,23 @@ void testBrokenBrokerRows() {
     CHECK(booked == 16);
     CHECK(tm.getFailedLines() == 1);
 
+    SECTION("import: a day or time no calendar has is a failed row, in every reader of a file");
+    for (const char *when: {"2024-02-30 10:00:00", "2023-02-29 10:00:00", "2024-04-31 10:00:00", "2024-00-10 10:00:00", "2024-01-00 10:00:00"}) {
+        checkThrows([&] { (void) TimestampConverter::stringToTmOrThrow(when); });
+        checkThrows([&] { (void) TimestampConverter::stringToTmCurve(when); });
+        checkThrows([&] { (void) TimestampConverter::stringToTmCurve(std::string(when).substr(0, 10)); });
+    }
+    checkThrows([&] { (void) TimestampConverter::stringToTmBlockPit("30.02.2024 10:00:00"); });
+    CHECK(TimestampConverter::stringToTmOrThrow("2024-02-29 23:59:59").tm_mday == 29);
+    CHECK(TimestampConverter::stringToTmBlockPit("29.02.2024 00:00:00").tm_mday == 29);
+    CHECK(TimestampConverter::stringToTmCurve("2024-12-31").tm_mon == 11);
+    // A row stored by an earlier build still loads.
+    CHECK(TimestampConverter::stringToTm("2024-02-30 10:00:00").tm_mday == 30);
+    start({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "0.1", "100", "crypto_purchase"),
+           cdcLine("2024-02-31 10:00:00", "BTC", "0.2", "200", "crypto_purchase")}, Mode::CDC);
+    CHECK(live().getTransactions().size() == 1);
+    CHECK(live().getFailedLines() == 1);
+
     SECTION("flatex: a bank file that only mentions both words is no trade note");
     const std::vector<std::string> bankFile{"Datum;Text;Betrag", "02.01.2025;Überweisung flatexDEGIRO Bank;-100,00",
                                             "03.01.2025;Gebühr Wertpapierabrechnung;-1,00"};
