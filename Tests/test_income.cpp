@@ -3,7 +3,9 @@
 
 #include "test_util.h"
 #include <algorithm>
+#include <array>
 #include "../Income.h"
+#include "../Util/Date.h"
 #include "../Spending.h"
 #include "../MappedCsv.h"
 
@@ -221,7 +223,55 @@ static void testIncomeSameDayAndReversal() {
     CHECK(std::any_of(out.begin(), out.end(), [](const std::string &l) { return l.rfind("IS;US0378331005;9;9;2;", 0) == 0 && l.substr(l.rfind(';')) == ";9"; }));
 }
 
+static void testIncomeRhythm() {
+    const long long today = DateUtil::epochDay(dateOf(2026, 1, 1));
+    const auto rhythm = [&](const std::vector<std::array<int, 3>> &days) {
+        Tax::IncomeData data;
+        data.held["US0378331005"] = 2;
+        int id = 0;
+        for (const auto &[y, m, d]: days) data.rows.push_back(pay(++id, y, m, d, "US0378331005", 1, 2));
+        for (const auto &l: Income::compute(data, today))
+            if (l.rfind("IS;", 0) == 0) return TextUtil::splitRaw(l, ';')[5];
+        return std::string("none");
+    };
+    SECTION("income: the rhythm is the middle gap of the last two years");
+    CHECK(rhythm({{2024, 7, 1}, {2025, 1, 1}, {2025, 7, 1}}) == "SEMIANNUAL");
+    CHECK(rhythm({{2024, 6, 1}, {2025, 6, 1}}) == "ANNUAL");
+    // Gaps of 200, 30, 31, 30 and 31 days, the long one first: monthly, whatever the order.
+    CHECK(rhythm({{2025, 1, 12}, {2025, 7, 31}, {2025, 8, 30}, {2025, 9, 30}, {2025, 10, 30}, {2025, 11, 30}}) == "MONTHLY");
+    CHECK(rhythm({{2025, 6, 1}, {2025, 6, 1}}) == "IRREGULAR");
+    // Older than two years: no second payment to measure from.
+    CHECK(rhythm({{2023, 6, 1}, {2025, 6, 1}}) == "IRREGULAR");
+
+    SECTION("income: a payment booked ahead counts from its day on");
+    Tax::IncomeData ahead;
+    ahead.held["US0378331005"] = 2;
+    ahead.rows = {pay(1, 2025, 12, 1, "US0378331005", 3, 2), pay(2, 2026, 1, 2, "US0378331005", 5, 2)};
+    CHECK(has(Income::compute(ahead, today), "IT;3;3;3"));
+    CHECK(has(Income::compute(ahead, today + 1), "IT;8;8;8"));
+
+    SECTION("income: a payout taken back lowers its own source's forecast, the newest first");
+    Tax::IncomeData back;
+    back.held = {{"US0378331005", 2}, {"IE00B3XXRP09", 2}};
+    back.rows = {pay(1, 2025, 3, 1, "US0378331005", 4, 2), pay(2, 2025, 6, 1, "US0378331005", 4, 2),
+                 pay(3, 2025, 7, 1, "IE00B3XXRP09", 9, 2), pay(4, 2025, 8, 1, "US0378331005", -6, 2)};
+    const auto lines = Income::compute(back, today);
+    CHECK(has(lines, "IX;2026-03-01;US0378331005;2"));
+    CHECK(has(lines, "IX;2026-07-01;IE00B3XXRP09;9"));
+    CHECK(countPrefix(lines, "IX;") == 2);
+    CHECK(has(lines, "IT;11;11;11"));
+
+    SECTION("income: the calendar is in the order of the days, whatever the file's");
+    Tax::IncomeData mixed;
+    mixed.held = {{"US0378331005", 2}, {"IE00B3XXRP09", 2}};
+    mixed.rows = {pay(1, 2025, 9, 1, "US0378331005", 1, 2), pay(2, 2025, 2, 1, "IE00B3XXRP09", 1, 2)};
+    std::vector<std::string> calendar;
+    for (const auto &l: Income::compute(mixed, today)) if (l.rfind("IX;", 0) == 0) calendar.push_back(l);
+    CHECK((calendar == std::vector<std::string>{"IX;2026-02-01;IE00B3XXRP09;1", "IX;2026-09-01;US0378331005;1"}));
+}
+
 void testIncome() {
+    testIncomeRhythm();
     testIncomeSameDayAndReversal();
     testIncomeForeignRate();
     testIncomeFlags();

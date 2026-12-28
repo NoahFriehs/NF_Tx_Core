@@ -566,7 +566,61 @@ void testEnteredKind() {
 
 } // namespace
 
+void testE1kvColumns() {
+    SECTION("e1kv law: income the KESt was withheld on fills its own boxes, derivatives beside shares");
+    // Gains 300 (80 of them derivatives), losses 120 (50 derivatives), dividends 40, fund 30, interest 20, deemed 10.
+    const Lines held{"TK;2025;D;300;120;40;30;20;10;77.5;80;50;0"};
+    const auto withheld = E1kv::compute(held);
+    CHECK(has(withheld, "KZ;2025;981;220.00;SSELL:2025"));
+    CHECK(has(withheld, "KZ;2025;891;70.00;SSELL:2025"));
+    CHECK(has(withheld, "KZ;2025;982;80.00;SSELL:2025"));
+    CHECK(has(withheld, "KZ;2025;895;50.00;SSELL:2025"));
+    CHECK(has(withheld, "KZ;2025;862;40.00;DIV:2025"));
+    CHECK(has(withheld, "KZ;2025;897;30.00;DIV:2025"));
+    CHECK(has(withheld, "KZ;2025;936;10.00;-"));
+    CHECK(has(withheld, "KZ;2025;860;20.00;INT:2025"));
+    CHECK(has(withheld, "KZ;2025;899;77.50;TAXPAID:2025"));
+    CHECK(has(withheld, "KN;2025;WITHHELD;5.00"));
+    const auto own = E1kv::compute({"TK;2025;F;300;120;40;30;20;10;0;80;50;0"});
+    CHECK(has(own, "KZ;2025;994;220.00;SSELL:2025"));
+    CHECK(has(own, "KZ;2025;892;70.00;SSELL:2025"));
+    CHECK(has(own, "KZ;2025;995;80.00;SSELL:2025"));
+    CHECK(has(own, "KZ;2025;896;50.00;SSELL:2025"));
+
+    SECTION("e1kv law: an entered foreign tax is split by the dividends of both columns");
+    // 60 of 100 dividends were withheld on, 40 of those shown net: 10 entered = 6 there (4 inside the KESt, 2 in no box) and 4 here.
+    const auto split = E1kv::compute({"TK;2025;D;0;0;60;0;0;0;16.5;0;0;40", "TK;2025;F;0;0;40;0;0;0;0"}, {{2025, 10.0}});
+    CHECK(has(split, "KZ;2025;984;4.00;-"));
+    CHECK(has(split, "KN;2025;WHT_GROSS;2.00"));
+    CHECK(has(split, "KZ;2025;899;12.50;TAXPAID:2025"));
+    CHECK(has(split, "KZ;2025;998;4.00;-"));
+
+    SECTION("e1kv law: the limits hold up to the cent");
+    CHECK(has(E1kv::compute({"TK;2025;F;22;0;0;0;0;0;0"}), "KN;2025;FREIGRENZE;22.00"));
+    CHECK(!any(E1kv::compute({"TK;2025;F;22.01;0;0;0;0;0;0"}), "KN;2025;FREIGRENZE"));
+    const auto spec = [](const char *gain) { return E1kv::compute({std::string("TY;2022;0;0;0;0;0;1;0;") + gain + ";0;0"}); };
+    CHECK(has(spec("440"), "KN;2022;SPEC_FREI;440.00"));
+    CHECK(!any(spec("440.01"), "KN;2022;SPEC_FREI") && has(spec("440.01"), "KZ;2022;801;440.01;SELL:2022"));
+    // Gains and losses that cancel out: neither a loss nor a tax-free gain.
+    const auto even = E1kv::compute({"TY;2022;0;0;0;0;0;2;0;50;50;0"});
+    CHECK(has(even, "KN;2022;SPEC;-") && !any(even, "KN;2022;SPEC_FREI") && !any(even, "KN;2022;SPEC_LOSS"));
+
+    SECTION("e1kv law: crypto declares nothing in the 2021 form, and before 2021 there is none");
+    CHECK(!any(E1kv::compute({"TY;2021;5;0;0;5;1.38;1;0;0;0;0"}), "KN;2021;FREIGRENZE"));
+    CHECK(has(E1kv::compute({"TY;2022;5;0;0;5;1.38;1;0;0;0;0"}), "KN;2022;FREIGRENZE;5.00"));
+    CHECK(E1kv::securitySaleKennzahl(2020, false, false, 1) == 0 && E1kv::securitySaleKennzahl(2021, false, false, 1) == 994);
+    CHECK(E1kv::securitySaleKennzahl(2025, true, true, 0) == 982 && E1kv::securitySaleKennzahl(2025, true, true, -1) == 895);
+
+    SECTION("e1kv law: what a year does not know keeps it from \"nothing to declare\", one by one");
+    for (const char *code: {"LEFTOUT", "INCOMPLETE", "DEEMED", "NETSALE"})
+        CHECK(!any(E1kv::compute({"TK;2024;F;5;0;0;0;0;0;0", std::string("TW;") + code + ";2024;1"}), "KN;2024;FREIGRENZE"));
+    // Another year's warning, and one that changes no figure of the year.
+    CHECK(any(E1kv::compute({"TK;2024;F;5;0;0;0;0;0;0", "TW;INCOMPLETE;2023;1"}), "KN;2024;FREIGRENZE"));
+    CHECK(any(E1kv::compute({"TK;2024;F;5;0;0;0;0;0;0", "TW;OLDREWARD;2024;1"}), "KN;2024;FREIGRENZE"));
+}
+
 void testTaxLaw() {
+    testE1kvColumns();
     testDeemedDay();
     testDeemedAroundTheSwitch();
     testDeemedTable();
