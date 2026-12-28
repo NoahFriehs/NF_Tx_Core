@@ -136,7 +136,21 @@ static void testLookThroughStockSplit() {
     CHECK_NEAR(slice(LookThrough::compute("HOLDING", values, {}, manual), "US0378331005"), 200, 1e-9);
 }
 
+static void testLookThroughUnknownFunds() {
+    SECTION("look-through: a fund without a split is unknown, a position below zero is no part of the whole");
+    // An Irish fund nobody has data for, and a US fund with sectors but no countries: neither is a stock of its country.
+    const std::map<std::string, double> values = {{"IE00B4L5Y983", 300}, {"US9229087690", 100}, {"BTC", 100}, {"ETH", -50}};
+    const auto fetched = LookThrough::parseFetched("FC;US9229087690;SECTOR;IT;100");
+    const auto lines = LookThrough::compute("COUNTRY", values, fetched, {});
+    CHECK_NEAR(slice(lines, "UNKNOWN"), 400, 1e-9);
+    CHECK_NEAR(slice(lines, "CRYPTO"), 100, 1e-9);
+    CHECK(lines.back() == "LTOT;500");
+    CHECK(std::count(lines.begin(), lines.end(), "LF;IE00B4L5Y983;300;NONE") == 1);
+    CHECK(std::count(lines.begin(), lines.end(), "LF;US9229087690;100;NONE") == 1);
+}
+
 void testLookThrough() {
+    testLookThroughUnknownFunds();
     testLookThroughRawFields();
     testLookThroughSlices();
     testLookThroughScaling();

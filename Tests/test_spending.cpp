@@ -221,7 +221,20 @@ static void testExportTextIsNoFormula() {
     }
 }
 
+static void testReturnEdges() {
+    SECTION("returns: a total loss, the 30-day limit, Windows line ends");
+    // 100, 50 more after 30 days, worthless after 60: no yearly rate explains it for the money.
+    const std::string loss = "R;2025-01-01;100;0\nR;2025-01-31;150;50\nR;2025-03-02;0;0";
+    CHECK(ReturnMetrics::compute(loss) == "TWR;-1.0000;-1.0000;2;0\nMWR;INSUFFICIENT;60\nPNL;-150.00");
+    CHECK(ReturnMetrics::compute("R;2025-01-01;100;0\r\nR;2025-01-31;150;50\r\n\r\nR;2025-03-02;0;0\r\n") == ReturnMetrics::compute(loss));
+    CHECK(ReturnMetrics::compute("R;2025-01-01;100;0\nR;2025-01-31;110;0").rfind("TWR;0.1000;", 0) == 0);
+    CHECK(ReturnMetrics::compute("R;2025-01-01;100;0\nR;2025-01-30;110;0") == "TWR;INSUFFICIENT;1;0\nMWR;INSUFFICIENT;29\nPNL;10.00");
+    // A flow in 30 days exactly: 100 + 100 after 15 days, 210 at the end.
+    CHECK(ReturnMetrics::compute("R;2025-01-01;100;0\nR;2025-01-16;200;100\nR;2025-01-31;210;0").find("MWR;INSUFFICIENT") == std::string::npos);
+}
+
 void testReturnMetrics() {
+    testReturnEdges();
     testReturnsWithNegativeDust();
     testExportTextIsNoFormula();
     SECTION("portfolio-return metric: hand-computed TWR + MWR/IRR fixtures");

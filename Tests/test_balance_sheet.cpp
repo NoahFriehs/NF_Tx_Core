@@ -1183,7 +1183,37 @@ void testAlerts() {
     }
 }
 
+static void testExactlyOnTheLine() {
+    SECTION("alerts and goals: exactly on the line, and which figure a goal reads");
+    std::tm asof{};
+    asof.tm_year = 2026 - 1900;
+    asof.tm_mon = 2;
+    asof.tm_mday = 1;
+    asof.tm_hour = 12;
+    const auto at100 = [](const std::string &, double &p) { p = 100.0; return true; };
+    const auto noPrice = [](const std::string &, double &) { return false; };
+    bool changed = false;
+    BalanceSheet alerts;
+    CHECK(alerts.setLine("AL;p1;BTC;ABOVE;100;0;-"));
+    CHECK(alerts.setLine("AL;p2;BTC;BELOW;100;0;-"));
+    CHECK(alerts.listLines("AL", asof).size() == 2);
+    CHECK(alerts.alertCheck(0.0, at100, asof, changed).empty() && !changed);
+
+    // 60 tracked and a house of 40: the net worth has the 100, the assets have not.
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("A;h;House;REAL_ESTATE;40;2025-06-15T14:05:09;-"));
+    CHECK(sheet.setLine("G;n;Net;100;-;NET_WORTH"));
+    CHECK(sheet.setLine("G;a;Assets;100;-;ASSETS"));
+    const auto lines = sheet.snapshot(60.0, asof);
+    CHECK(lines.size() >= 3 && lines[1] == "GP;n;100;100;1;reached" && lines[2] == "GP;a;60;100;0.6;-");
+    const auto fired = sheet.alertCheck(60.0, noPrice, asof, changed);
+    CHECK(fired == std::vector<std::string>{"FIRED;GOAL;n;Net;NET_WORTH;100;100"});
+    CHECK(changed);
+    CHECK(sheet.getGoalLatches().size() == 1 && sheet.getGoalLatches().at("n").fired);
+}
+
 void testSheetValues() {
+    testExactlyOnTheLine();
     SECTION("sheet value per day: upsert, same-day edit, prune, save/load, not exported");
     auto dayOf = [](int year, int month, int day) {
         std::tm t{};
