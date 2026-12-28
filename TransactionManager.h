@@ -14,6 +14,7 @@
 #include "Price/AssetValue.h"
 #include "Enums.h"
 #include "MappedCsv.h"
+#include "Transaction/Bitpanda.h"
 
 namespace TrStatement { struct Row; }
 
@@ -98,6 +99,18 @@ public:
     //! BlockPit next to an exchange export: the exchange rows BlockPit
     //! already holds (see the definition). Returns the rows dropped.
     size_t dropBlockPitOverlaps(std::vector<BaseTransaction> &fresh, bool freshIsBlockPit);
+
+    //! Booked Bitpanda gifts that all rows together show to be a split of the
+    //! shares held: another file held those. [known] = what the rows booked
+    //! before this import showed, [file] = the rows of its export.
+    void settleGivenShares(const std::map<std::string, Bitpanda::GivenShares> &known, const std::vector<BaseTransaction> &file);
+
+    //! The fee of a Trade Republic private-market order, booked with its cash,
+    //! joins the cost of the shares it paid for when another file held them.
+    void settleOrderFees();
+
+    //! Changes a booked row of [transactions] and its copy in the wallet.
+    void rebook(BaseTransaction &row, const std::function<void(TransactionStruct &)> &change);
 
     //! The same for rows an import booked by itself (mapped, Trade
     //! Republic): those from the id [firstNewId] on that BlockPit holds.

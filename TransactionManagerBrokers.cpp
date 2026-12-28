@@ -2,6 +2,7 @@
 
 #include "TransactionParser.h"
 #include "RowSource.h"
+#include "Util/Date.h"
 #include "Util/Cents.h"
 #include "Util/Ids.h"
 #include <set>
@@ -317,8 +318,16 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         if (row.cashLeg) {
             BaseTransaction cash = make(row.date, "EUR", row.amount, earning ? 0.0 : row.amount, kind,
                                         row.description);
+            cash.setNotes(withNotesOrderFee(cash.getNotes(), row.orderedIsin, row.fee));
             if (before.count(appendKeyOf(cash, restoredBase_)) > 0) {
                 ++duplicates;
+                // Booked before the fee was kept with the order.
+                for (auto &tx: transactions) {
+                    if (row.orderedIsin.empty() || tx.getTransactionHash() != hash || tx.getCurrencyType() != "EUR" ||
+                        tx.getNotes() == cash.getNotes())
+                        continue;
+                    rebook(tx, [&](TransactionStruct &s) { s.notes = cash.getNotes(); });
+                }
                 continue;
             }
             getOrCreateWallet(wallets, "EUR").addTransaction(cash);
@@ -406,6 +415,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
         if (std::find(currencies.begin(), currencies.end(), asset) == currencies.end()) currencies.push_back(asset);
     }
 
+    if (csv) settleOrderFees();
     if (dropRepeatedTrOpenings(openingId)) --booked;
     if (const size_t dropped = dropBookedBlockPitOverlaps(firstNewId); dropped > 0) {
         booked -= std::min(booked, dropped);
@@ -426,6 +436,44 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
                                              std::to_string(covered) + " covered by the export, " +
                                              std::to_string(st.failed) + " unreadable");
     return booked;
+}
+
+void TransactionManager::rebook(BaseTransaction &row, const std::function<void(TransactionStruct &)> &change) {
+    const auto wallet = wallets.find(row.getCurrencyType());
+    const bool held = wallet != wallets.end() && wallet->second.removeTransaction(row);
+    TransactionStruct s = row.getTransactionStruct();
+    change(s);
+    row.fromTransactionStruct(s);
+    if (held) wallet->second.addTransaction(row);
+}
+
+void TransactionManager::settleOrderFees() {
+    constexpr const char *kPrivateFund = "PRIVATE_FUND";
+    std::vector<std::pair<long long, BaseTransaction *>> rows;
+    for (auto &tx: transactions) {
+        if (!hasTag(tx, TrStatement::kExportTag)) continue;
+        const bool shares = tx.getTransactionType() == crypto_purchase && notesAssetClass(tx.getNotes()) == kPrivateFund;
+        if (!shares && notesOrderFee(tx.getNotes()).first.empty()) continue;
+        std::tm date = tx.getTransactionData().transactionDate;
+        rows.emplace_back(DateUtil::utcSeconds(date), &tx);
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    std::map<std::string, double> open;
+    for (const auto &[time, tx]: rows) {
+        if (const auto [isin, fee] = notesOrderFee(tx->getNotes()); !isin.empty()) {
+            open[isin] += fee;
+            continue;
+        }
+        const auto paid = open.find(tx->getCurrencyType());
+        if (paid == open.end()) continue;
+        const double fee = paid->second;
+        open.erase(paid);
+        if (notesFee(tx->getNotes()) > 0) continue;   // its own file held the order
+        rebook(*tx, [&](TransactionStruct &s) {
+            s.nativeAmount += fee;
+            s.notes = withNotesAssetClass(withNotesFee("EUR", fee), notesAssetClass(s.notes));
+        });
+    }
 }
 
 size_t TransactionManager::importFlatex(const std::vector<std::string> &lines) {

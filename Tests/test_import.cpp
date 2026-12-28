@@ -2391,6 +2391,128 @@ void testBlockPitNextToOwnWalletAndBroker() {
     }
 }
 
+namespace {
+void bookBlockPit(TransactionManager &tm, std::vector<std::string> rows) {
+    rows.insert(rows.begin(), blockPitHeader());
+    TransactionParser parser(rows);
+    parser.parseFromCsv(Mode::BlockPit);
+    tm.appendTransactions(parser.getTransactions(), Mode::BlockPit);
+}
+
+void bookBitpanda(TransactionManager &tm, std::vector<std::string> lines) {
+    TransactionParser parser(lines);
+    parser.parseFromCsv(Mode::BitpandaCsv);
+    if (tm.getTransactions().empty()) {
+        tm.setTransactions(parser.getTransactions(), Mode::BitpandaCsv);
+        tm.processTransactions();
+    } else {
+        tm.appendTransactions(parser.getTransactions(), Mode::BitpandaCsv);
+    }
+}
+}
+
+void testBrokerFilesInParts() {
+    const std::string head = "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,"
+                             "Asset market price,Asset market price currency,Asset class";
+    SECTION("bitpanda in parts: a collective staking row covers payouts of earlier imports too");
+    const auto payout = [](const char *id, const char *day, const char *qty) {
+        return std::string(id) + "," + day + "T10:00:00Z,reward,incoming,0.10,EUR," + qty + ",ETH,-,-,Cryptocurrency";
+    };
+    const std::string p0 = payout("p0", "2024-01-05", "0.0007"), p1 = payout("p1", "2024-02-01", "0.0001"),
+                      p2 = payout("p2", "2024-03-01", "0.0002"), p3 = payout("p3", "2024-04-01", "0.0003"),
+                      p4 = payout("p4", "2024-05-01", "0.0005");
+    const std::string one = bpLine("05.01.2024 10:00:00", "Bitpanda", "Staking", "", "", "ETH", "0.0007", "", "", "", "p0");
+    const std::string all = bpLine("02.04.2024 10:00:00", "Bitpanda", "Staking", "", "", "ETH", "0.0006", "", "", "", "c1");
+    for (const bool wholeFile: {true, false}) {
+        TransactionManager tm;
+        bookBitpanda(tm, {head, p0, p1, p2});
+        bookBlockPit(tm, {one, all});
+        bookBitpanda(tm, wholeFile ? std::vector<std::string>{head, p0, p1, p2, p3, p4} : std::vector<std::string>{head, p3, p4});
+        CHECK_NEAR(heldOf(tm, "ETH"), 0.0007 + 0.0006 + 0.0005, 1e-12);
+        CHECK(tm.getTransactions().size() == 3);
+        checkLedgersSurviveLoad(tm, "bitpanda_collective_parts");
+        // Nothing more goes with the next import.
+        bookBitpanda(tm, {head, p0, p1, p2, p3, p4});
+        CHECK_NEAR(heldOf(tm, "ETH"), 0.0018, 1e-12);
+    }
+
+    SECTION("bitpanda in parts: a split is one whichever file holds the shares before it");
+    const auto share = [](const char *id, const char *day, const char *type, const char *qty) {
+        return std::string(id) + "," + day + "T10:00:00Z," + type + (std::string(type) == "transfer" ? ",incoming" : ",outgoing") +
+               ",1000.00,EUR," + qty + ",ACME,-,-,Stock (derivative)";
+    };
+    const std::string buy = share("s1", "2022-01-03", "buy", "0.5"), split = share("s2", "2022-06-03", "transfer", "9"),
+                      rest = share("s3", "2022-06-08", "transfer", "0.5"), same = share("s4", "2022-09-08", "transfer", "10");
+    const auto typeOf = [](TransactionManager &tm, const std::string &id) {
+        for (const auto &tx: tm.getTransactions()) if (tx.getTransactionHash() == "bpa:" + id) return tx.getTransactionType();
+        return NONE;
+    };
+    const std::vector<std::vector<std::vector<std::string>>> orders{
+            {{head, buy, split, rest}}, {{head, buy}, {head, split, rest}}, {{head, split, rest}, {head, buy}},
+            {{head, buy, split}, {head, rest}}, {{head, rest}, {head, split}, {head, buy}}};
+    for (const auto &files: orders) {
+        TransactionManager tm;
+        for (const auto &file: files) bookBitpanda(tm, file);
+        CHECK(typeOf(tm, "s2") == stock_split && typeOf(tm, "s3") == stock_split);
+        const auto &w = tm.getWallets().at("ACME");
+        CHECK_NEAR(static_cast<double>(w.getBalance()), 10.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(w.getBonusBalance()), 0.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(w.getMoneySpent()), 1000.0, 1e-9);
+        CHECK(tm.getUnclearSplits().empty());
+        checkLedgersSurviveLoad(tm, "bitpanda_split_parts");
+    }
+    // As many as held: without the prices of both files only the user can say.
+    TransactionManager twice;
+    bookBitpanda(twice, {head, buy, split, rest});
+    bookBitpanda(twice, {head, same});
+    CHECK(typeOf(twice, "s4") == crypto_airdrop_credited);
+    CHECK(twice.getUnclearSplits().size() == 1);
+    // A later file with the prices of both sides settles it.
+    const std::string tail = ",EUR,Stock (derivative)", before = "g1,2024-01-10T10:00:00Z,buy,outgoing,200.00,EUR,2,ACME,100" + tail,
+                      gift = "g2,2024-02-01T10:00:00Z,transfer,incoming,200.00,EUR,2,ACME,102" + tail;
+    TransactionManager proven;
+    bookBitpanda(proven, {head, before});
+    bookBitpanda(proven, {head, gift});
+    CHECK(proven.getUnclearSplits().size() == 1);
+    bookBitpanda(proven, {head, before, gift, "g3,2024-02-20T10:00:00Z,buy,outgoing,50.00,EUR,1,ACME,50" + tail});
+    CHECK(typeOf(proven, "g2") == stock_split && proven.getUnclearSplits().empty());
+    CHECK_NEAR(static_cast<double>(proven.getWallets().at("ACME").getBonusBalance()), 0.0, 1e-9);
+    // A gift one file has judged by its prices stays judged.
+    TransactionManager judged;
+    const std::string after = "g3,2024-02-20T10:00:00Z,buy,outgoing,99.00,EUR,1,ACME,99" + tail;
+    bookBitpanda(judged, {head, before, gift, after});
+    bookBitpanda(judged, {head, before, gift, after, payout("p9", "2024-05-01", "0.0005")});
+    CHECK(typeOf(judged, "g2") == crypto_airdrop_credited && judged.getUnclearSplits().empty());
+
+    SECTION("trade republic in parts: a private-market order's fee reaches the shares it paid for");
+    const auto tr = loadFixture("tr_transactions.csv");
+    CHECK(tr.size() == 14);
+    if (tr.size() != 14) return;
+    // Newest first: the shares are line 6, the order that paid them line 8.
+    const std::vector<std::string> newer(tr.begin(), tr.begin() + 7);
+    std::vector<std::string> older{tr[0]};
+    older.insert(older.end(), tr.begin() + 7, tr.end());
+    const auto figures = [](TransactionManager &tm) {
+        double spent = 0, fee = 0;
+        for (const auto &tx: tm.getTransactions()) {
+            if (tx.getCurrencyType() != "LU3176111881" || tx.getAmount() < 0.0L) continue;
+            spent += static_cast<double>(tx.getNativeAmount());
+            fee += notesFee(tx.getNotes());
+        }
+        return std::make_pair(spent, fee);
+    };
+    for (const auto &files: std::vector<std::vector<std::vector<std::string>>>{
+                 {tr}, {older, newer}, {newer, older}, {newer, tr}, {older, tr}, {tr, tr}}) {
+        TransactionManager tm;
+        for (const auto &file: files) tm.importTradeRepublic(file);
+        const auto [spent, fee] = figures(tm);
+        CHECK_NEAR(spent, 101.0, 1e-9);
+        CHECK_NEAR(fee, 1.0, 1e-9);
+        CHECK_NEAR(static_cast<double>(tm.getWallets().at("LU3176111881").getMoneySpent()), 101.0 - 110.0 + 1.0, 1e-9);
+        checkLedgersSurviveLoad(tm, "tr_private_parts");
+    }
+}
+
 void testKrakenOlderFileAfterNewer() {
     SECTION("kraken: an older file imported after a newer one pays nothing with later sales");
     const auto lines = loadFixture("kraken_trades.csv");

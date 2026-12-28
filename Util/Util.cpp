@@ -330,6 +330,7 @@ const std::string kWithheldTag = " | KESt: ";
 const std::string kAssetClassTag = " | Class: ";
 const std::string kPaidFromTag = " | From: ";
 const std::string kOwnFeeTag = " | Own fee: ";
+const std::string kOrderFeeTag = " | Order fee: ";
 
 //! The text behind [tag] in the notes; "" = none.
 std::string taggedText(const std::string &notes, const std::string &tag) {
@@ -356,6 +357,19 @@ double notesFee(const std::string &notes) { return std::max(0.0, taggedNumber(no
 std::string withNotesFee(const std::string &notes, double fee) {
     if (!(fee > 0.0005)) return notes;
     return notes + kFeeTag + SheetSerde::formatDecimal(fee);
+}
+
+std::string withNotesOrderFee(const std::string &notes, const std::string &isin, double fee) {
+    if (isin.empty() || !(fee > 0.0005)) return notes;
+    return notes + kOrderFeeTag + isin + " " + SheetSerde::formatDecimal(fee);
+}
+
+std::pair<std::string, double> notesOrderFee(const std::string &notes) {
+    const std::string text = taggedText(notes, kOrderFeeTag);
+    const size_t space = text.rfind(' ');
+    double fee = 0;
+    if (space == std::string::npos || !SheetSerde::parseDecimal(text.substr(space + 1), fee) || !(fee > 0)) return {"", 0.0};
+    return {text.substr(0, space), fee};
 }
 
 std::string notesAssetClass(const std::string &notes) { return taggedText(notes, kAssetClassTag); }

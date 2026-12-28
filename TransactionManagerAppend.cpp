@@ -110,6 +110,7 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
     std::lock_guard<std::mutex> lock(mutex);
     if (txs.empty()) return 0;
     if (mode == Mode::Custom) throw std::invalid_argument("Custom mode not implemented");
+    const auto givenBefore = mode == Mode::BitpandaCsv ? Bitpanda::splitsIn(transactions) : std::map<std::string, Bitpanda::GivenShares>{};
     // Checked before the bucket changes: rows added but never booked would
     // still count as duplicates on the next import of the same file.
     if (ParseBudget::exceeded()) {
@@ -138,6 +139,7 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
         FileLog::i("TransactionManager",
                    "Append: all " + std::to_string(duplicates) +
                    " row(s) are duplicates of existing rows, nothing added");
+        if (mode == Mode::BitpandaCsv) settleGivenShares(givenBefore, txs);
         return 0;
     }
 
@@ -165,6 +167,7 @@ size_t TransactionManager::appendTransactions(std::vector<BaseTransaction> &txs,
     } else {
         addCDCTransactionsToWallets(begin, fresh.size());
     }
+    if (mode == Mode::BitpandaCsv) settleGivenShares(givenBefore, txs);
     if (!card) redrawSwapCosts();
     removeEmptyWallets();
     FileLog::i("TransactionManager", "Append: added " + std::to_string(fresh.size()) +
@@ -432,8 +435,11 @@ private:
     std::set<std::string> sameName;   // tickers an id match found unchanged
 };
 
-// The ids of [rows] BlockPit holds too.
-std::set<int> heldByBlockPit(BlockPitLegs &blockPit, const std::vector<const BaseTransaction *> &rows) {
+// The ids of [rows] BlockPit holds too. [booked] = rows of earlier imports no
+// BlockPit row matched one by one: a collective row may cover some of them
+// together with new ones.
+std::set<int> heldByBlockPit(BlockPitLegs &blockPit, std::vector<const BaseTransaction *> rows,
+                             const std::vector<const BaseTransaction *> &booked = {}) {
     // The ids first: a match by amount must not take a leg an id names.
     std::vector<bool> gone(rows.size(), false);
     for (size_t i = 0; i < rows.size(); ++i) gone[i] = blockPit.takeById(*rows[i]) || blockPit.takeByChainId(*rows[i]);
@@ -444,6 +450,8 @@ std::set<int> heldByBlockPit(BlockPitLegs &blockPit, const std::vector<const Bas
     for (size_t i = 0; i < rows.size(); ++i)
         if (!gone[i]) gone[i] = blockPit.takeSplit(*rows[i]);
     blockPit.takeRenames(rows, gone);
+    rows.insert(rows.end(), booked.begin(), booked.end());
+    gone.resize(rows.size(), false);
     blockPit.takeCollected(rows, gone);
     std::set<int> ids;
     std::map<int, const BaseTransaction *> byId;
@@ -527,6 +535,33 @@ void TransactionManager::pairSetAsideCash(std::vector<BaseTransaction> &fresh, b
     }
 }
 
+void TransactionManager::settleGivenShares(const std::map<std::string, Bitpanda::GivenShares> &known,
+                                           const std::vector<BaseTransaction> &file) {
+    auto now = Bitpanda::splitsIn(transactions);
+    const auto inFile = Bitpanda::splitsIn(file);
+    // A split this file proves by its prices, booked as a gift before.
+    for (const auto &tx: file)
+        if (tx.getTransactionType() == stock_split) now[tx.getTransactionHash()] = Bitpanda::GivenShares::Split;
+    if (now.empty()) return;
+    const std::string mark = std::string(" | ") + Bitpanda::kUnclearSplit;
+    for (auto &tx: transactions) {
+        const auto hit = tx.getTransactionType() == crypto_airdrop_credited ? now.find(tx.getTransactionHash()) : now.end();
+        if (hit == now.end()) continue;
+        const size_t marked = tx.getNotes().find(mark);
+        if (hit->second == Bitpanda::GivenShares::Split) {
+            rebook(tx, [&](TransactionStruct &s) {
+                s.transactionTypeString = "stock_split";
+                s.transactionType = stock_split;
+                s.amountBonus = 0.0L;
+                if (marked != std::string::npos) s.notes.erase(marked, mark.size());
+            });
+        } else if (marked == std::string::npos && known.count(hit->first) == 0 && inFile.count(hit->first) == 0) {
+            // No file held both the shares and the gift: its parser could not judge it.
+            rebook(tx, [&](TransactionStruct &s) { s.notes += mark; });
+        }
+    }
+}
+
 size_t TransactionManager::dropBookedBlockPitOverlaps(int firstNewId) {
     BlockPitLegs blockPit;
     std::vector<const BaseTransaction *> rows;
@@ -557,7 +592,10 @@ size_t TransactionManager::dropBlockPitOverlaps(std::vector<BaseTransaction> &fr
     std::vector<const BaseTransaction *> rows;
     for (const auto &tx: freshIsBlockPit ? transactions : fresh)
         if (!freshIsBlockPit || !isBlockPitRow(tx)) rows.push_back(&tx);
-    const std::set<int> ids = heldByBlockPit(blockPit, rows);
+    std::vector<const BaseTransaction *> booked;
+    if (!freshIsBlockPit)
+        for (const auto &tx: transactions) if (!isBlockPitRow(tx)) booked.push_back(&tx);
+    const std::set<int> ids = heldByBlockPit(blockPit, rows, booked);
     const auto matched = [&](const BaseTransaction &tx) { return ids.count(tx.getTransactionId()) > 0; };
     size_t dropped = 0;
     if (freshIsBlockPit) {
@@ -577,6 +615,8 @@ size_t TransactionManager::dropBlockPitOverlaps(std::vector<BaseTransaction> &fr
             fresh.insert(fresh.end(), moved.begin(), moved.end());
         }
     } else {
+        const bool bookedGo = std::any_of(booked.begin(), booked.end(), [&](const BaseTransaction *tx) { return matched(*tx); });
+        if (bookedGo) dropped = removeTransactionsWhere(matched, "already in the BlockPit export");
         const auto before = fresh.size();
         fresh.erase(std::remove_if(fresh.begin(), fresh.end(), matched), fresh.end());
         for (auto it = fresh.begin(); it != fresh.end();) {
@@ -584,7 +624,7 @@ size_t TransactionManager::dropBlockPitOverlaps(std::vector<BaseTransaction> &fr
             if (blockPit.rename(*it) && hasAppendKey(false, *it)) it = fresh.erase(it);
             else ++it;
         }
-        dropped = before - fresh.size();
+        dropped += before - fresh.size();
     }
     if (dropped > 0) {
         FileLog::i("TransactionManager", std::to_string(dropped) +

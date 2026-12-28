@@ -1,6 +1,7 @@
 #ifndef NF_TX_CORE_BITPANDA_H
 #define NF_TX_CORE_BITPANDA_H
 
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -43,6 +44,15 @@ Result parse(const std::vector<std::string> &lines);
 
 //! True for a row of a Bitpanda account: its own export, or BlockPit's copy.
 bool holdsRow(const TransactionData &d);
+
+//! Shares given ("bpa:" hash -> kind) that are a split of those held before
+//! them, by all of [rows]: one export may hold the split and an earlier one
+//! the shares.
+enum class GivenShares {
+    Split,        //!< a whole multiple of those held, two or more
+    AsManyAsHeld  //!< a 2:1 split or a gift: only the price could tell, no row keeps it
+};
+std::map<std::string, GivenShares> splitsIn(const std::vector<BaseTransaction> &rows);
 
 //! The tickers in [rows] that are shares, ETFs or metals at Bitpanda and no
 //! coins: by the asset class its export names (kept in the row's notes), a

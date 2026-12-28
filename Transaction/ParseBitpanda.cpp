@@ -19,6 +19,7 @@ namespace {
 
 constexpr size_t kMaxHeaderLine = 20;
 constexpr const char *kClassTag = "Asset class: ";   // in the notes of a row that is no coin
+constexpr const char *kDerivative = "(derivative)";   // the class of a share
 constexpr long long kSplitDays = 30;   // a split may arrive in several rows
 
 struct Columns {
@@ -176,6 +177,25 @@ Halved priceHalved(const std::vector<Row> &rows, size_t at) {
     return Halved::Unknown;
 }
 
+//! The shares held of one asset, and the split that is arriving.
+struct Holding {
+    long double held = 0.0L, base = 0.0L;
+    long long splitTime = 0;
+
+    [[nodiscard]] bool splitRunning(long long time) const { return base > 0.0L && time - splitTime <= kSplitDays * 86400LL; }
+    //! How many times the shares held before the split [quantity] is; 0 = no whole number of times.
+    [[nodiscard]] long double wholeRatio(long double quantity, long long time) const {
+        const long double before = splitRunning(time) ? base : held;
+        const long double ratio = before > 0.0L ? std::round(quantity / before) : 0.0L;
+        return ratio >= 1.0L && near(quantity, ratio * before) ? ratio : 0.0L;
+    }
+    void noteSplit(long long time) {
+        if (splitRunning(time)) return;
+        base = held;
+        splitTime = time;
+    }
+};
+
 //! Pairs the rows that only make sense together ([rows] in time order).
 void assignRoles(std::vector<Row> &rows) {
     // The rows around i no further than [seconds] away.
@@ -231,29 +251,21 @@ void assignRoles(std::vector<Row> &rows) {
             break;
         }
     }
-    struct Holding {
-        long double held = 0.0L, base = 0.0L;
-        long long splitTime = 0;
-    };
     std::map<std::string, Holding> shares;
     for (size_t i = 0; i < rows.size(); ++i) {
         Row &r = rows[i];
-        if (r.role == Role::Internal || r.assetClass.find("(derivative)") == std::string::npos) continue;
+        if (r.role == Role::Internal || r.assetClass.find(kDerivative) == std::string::npos) continue;
         Holding &h = shares[r.asset];
         if (r.role == Role::Plain && r.isTransfer() && r.incoming) {
-            const bool running = h.base > 0.0L && r.time - h.splitTime <= kSplitDays * 86400LL;
-            const long double base = running ? h.base : h.held;
-            const long double ratio = base > 0.0L ? std::round(r.quantity / base) : 0.0L;
-            const bool whole = ratio >= 1.0L && near(r.quantity, ratio * base);
+            const bool running = h.splitRunning(r.time);
+            const long double ratio = h.wholeRatio(r.quantity, r.time);
+            const bool whole = ratio >= 1.0L;
             // A second gift of the same size looks like a 2:1 split: the price tells.
             const Halved halved = whole && ratio < 2.0L && !running ? priceHalved(rows, i) : Halved::Yes;
             r.unclearSplit = halved == Halved::Unknown;
             if (whole && halved == Halved::Yes) {
                 r.role = Role::Split;
-                if (!running) {
-                    h.base = base;
-                    h.splitTime = r.time;
-                }
+                h.noteSplit(r.time);
             }
         }
         h.held += r.change();
@@ -328,6 +340,42 @@ bool holdsRow(const TransactionData &d) {
     if (d.source != RowSourceTag::kBlockPit) return false;
     // A row entered by hand in BlockPit names no source, only its account.
     return d.notes.find("Source: Bitpanda") != std::string::npos || d.description.find("Bitpanda") != std::string::npos;
+}
+
+std::map<std::string, GivenShares> splitsIn(const std::vector<BaseTransaction> &rows) {
+    std::set<std::string> shares;
+    std::vector<std::pair<long long, const BaseTransaction *>> moves;
+    for (const auto &tx: rows) {
+        if (tx.getSource() == RowSourceTag::kBitpanda && tx.getNotes().find(kDerivative) != std::string::npos)
+            shares.insert(tx.getCurrencyType());
+    }
+    if (shares.empty()) return {};
+    for (const auto &tx: rows) {
+        if (shares.count(tx.getCurrencyType()) == 0 || !holdsRow(tx.getTransactionData())) continue;
+        std::tm date = tx.getTransactionData().transactionDate;
+        moves.emplace_back(DateUtil::utcSeconds(date), &tx);
+    }
+    std::stable_sort(moves.begin(), moves.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    std::map<std::string, GivenShares> out;
+    std::map<std::string, Holding> holdings;
+    for (const auto &[time, tx]: moves) {
+        Holding &h = holdings[tx->getCurrencyType()];
+        const bool split = tx->getTransactionType() == stock_split;
+        if (split) {
+            h.noteSplit(time);
+        } else if (tx->getTransactionType() == crypto_airdrop_credited && tx->getAmount() > 0.0L) {
+            const bool running = h.splitRunning(time);
+            const long double ratio = h.wholeRatio(tx->getAmount(), time);
+            if (ratio >= 2.0L || (running && ratio >= 1.0L)) {
+                out[tx->getTransactionHash()] = GivenShares::Split;
+                h.noteSplit(time);
+            } else if (ratio >= 1.0L) {
+                out[tx->getTransactionHash()] = GivenShares::AsManyAsHeld;
+            }
+        }
+        h.held += tx->getAmount();
+    }
+    return out;
 }
 
 std::set<std::string> nonCoins(const std::vector<BaseTransaction> &rows) {

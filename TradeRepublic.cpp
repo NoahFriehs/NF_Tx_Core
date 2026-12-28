@@ -162,7 +162,9 @@ Statement parseCsv(const std::vector<std::string> &lines) {
             push("Bonus", amount + fee + tax, base.description);
         } else if (type == "PRIVATE_MARKET_BUY") {
             orderFees[isin] += -fee;
-            push("Handel", amount + fee, base.description);
+            Row *order = push("Handel", amount + fee, base.description);
+            order->orderedIsin = isin;
+            order->fee = std::max(0.0, -fee);
         } else if ((type == "BUY" || type == "SELL") && !isin.empty() && shares != 0) {
             Trade trade;
             trade.buy = type == "BUY";

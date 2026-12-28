@@ -79,6 +79,11 @@ std::string rowNotesCurrency(const std::string &hash, const std::string &notes);
 //! True for the notes of a row converted to EUR at import: "EUR (USD -12.5)".
 bool notesConvertedToEur(const std::string &notes);
 
+//! The fee of an order that paid for shares booked later, kept with its cash
+//! ("EUR | Order fee: LU3176111881 1"); a fee of 0 / "" = none.
+std::string withNotesOrderFee(const std::string &notes, const std::string &isin, double fee);
+std::pair<std::string, double> notesOrderFee(const std::string &notes);
+
 //! A broker trade's order fee kept in its notes ("EUR | Fee: 1"): the tax
 //! pass leaves it out of a security's cost and proceeds. 0 = none kept.
 double notesFee(const std::string &notes);

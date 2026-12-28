@@ -91,6 +91,7 @@ void testBitpandaCashSetAside();
 void testDomesticCryptoOnTheE1kv();
 void testBlockPitNextToOwnWalletAndBroker();
 void testKrakenOlderFileAfterNewer();
+void testBrokerFilesInParts();
 void testCdcUnknownKindsMoveTheirCoin();
 void testSwapRowsKeepTheirParsedValue();
 void testKrakenCashReinvested();
@@ -237,6 +238,7 @@ int main() {
     testDomesticCryptoOnTheE1kv();
     testBlockPitNextToOwnWalletAndBroker();
     testKrakenOlderFileAfterNewer();
+    testBrokerFilesInParts();
     testCdcUnknownKindsMoveTheirCoin();
     testSwapRowsKeepTheirParsedValue();
     testKrakenCashReinvested();

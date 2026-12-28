@@ -55,6 +55,9 @@ struct Row {
     double value = -1;
     //! The export's order fee in EUR, inside [value] (0 = none shown).
     double fee = 0;
+    //! The shares a private-market order paid for ("" = no such order): its
+    //! [fee] belongs to their cost, which another export may hold.
+    std::string orderedIsin;
 };
 
 struct Statement {
