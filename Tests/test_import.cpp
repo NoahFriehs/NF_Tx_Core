@@ -583,7 +583,10 @@ void testKrakenColumnsByName() {
     CHECK(TransactionParser::detectMode({R"raw("txid","pair","time","type","cost","fee","vol")raw"}) != Mode::Kraken);
 }
 
+static void testMappedSigns();
+
 void testKrakenCashReinvested() {
+    testMappedSigns();
     SECTION("kraken: a buy pays from the cash its sales left, the rest is new money");
     auto lines = loadFixture("kraken_trades.csv");
     if (lines.empty()) return;
@@ -649,6 +652,49 @@ void testKrakenCashIsKrakensOwn() {
     // Only the 30 Kraken left pay; 20 of the 50 are new money.
     CHECK_NEAR(static_cast<double>(loaded.getWallets().at("EUR").getBalance()), 500.0, 1e-9);
     checkLedgersSurviveLoad(loaded, "kraken-own-cash");
+
+    SECTION("kraken: a sale's cash pays once, the next buy finds only the rest");
+    auto once = buildTmFromCdcLines({
+            CDC_HEADER,
+            "2024-02-01 10:00:00,x,BTC,1,,,EUR,40000,40000,crypto_purchase,",
+            "2024-02-02 10:00:00,x,BTC,-0.5,EUR,500,EUR,500,500,crypto_viban_exchange,",
+    });
+    auto spree = kraken({
+            R"("T1","O1","XETHZEUR","2024-03-01 10:00:00","buy","limit",3000.0,300.0,0.0,0.1,0.0,"x","L1")",
+            R"("T2","O2","XETHZEUR","2024-03-02 10:00:00","sell","limit",3000.0,100.0,0.0,0.033,0.0,"x","L2")",
+            R"("T3","O3","XETHZEUR","2024-03-03 10:00:00","buy","limit",3000.0,80.0,0.0,0.026,0.0,"x","L3")",
+            R"("T4","O4","XETHZEUR","2024-03-04 10:00:00","buy","limit",3000.0,80.0,0.0,0.026,0.0,"x","L4")",
+    });
+    once->appendTransactions(spree, Mode::Kraken);
+    once->calculateWalletBalances();
+    // 80 and the last 20 of Kraken's 100; the 500 of the other exchange stay.
+    CHECK_NEAR(static_cast<double>(once->getWallets().at("EUR").getBalance()), 500.0, 1e-9);
+    checkLedgersSurviveLoad(*once, "kraken-cash-once");
+}
+
+static void testMappedSigns() {
+    SECTION("mapped csv: a file that writes what left as positive, and trades signed either way");
+    const auto rowsOf = [](const char *sign, const std::vector<std::string> &lines) {
+        MappedCsv::Profile p;
+        CHECK(MappedCsv::fromLine(std::string("MP;u-s;S;d=%3B|dc=.|c.date=Date|c.kind=Kind|c.asset=Asset|c.quantity=Qty|c.amount=Amount|"
+                                              "k.Buy=BUY|k.Sell=SELL|k.Move=DEPOSIT|kd=IGNORE|sg=") + sign + "|cu=EUR|t=crypto|cl=1", p));
+        const auto parsed = MappedCsv::parse(lines, p);
+        CHECK(parsed.errors.empty());
+        return parsed.rows;
+    };
+    const std::string head = "Date;Kind;Asset;Qty;Amount";
+    const auto negated = rowsOf("negate", {head, "2024-02-01 10:00:00;Move;;;300", "2024-02-02 10:00:00;Move;;;-50",
+                                           "2024-02-03 10:00:00;Buy;BTC;0.01;300", "2024-02-04 10:00:00;Sell;BTC;0.02;-500"});
+    CHECK(negated.size() == 4);
+    if (negated.size() == 4) {
+        CHECK(negated[0].kind == MappedCsv::Kind::Withdrawal && negated[0].cash == -300.0);
+        CHECK(negated[1].kind == MappedCsv::Kind::Deposit && negated[1].cash == 50.0);
+        CHECK(negated[2].cash == -300.0 && negated[2].quantity == 0.01);
+        CHECK(negated[3].cash == 500.0 && negated[3].quantity == -0.02);
+    }
+    const auto asIs = rowsOf("asis", {head, "2024-02-01 10:00:00;Move;;;300", "2024-02-03 10:00:00;Buy;BTC;0.01;-300"});
+    CHECK(asIs.size() == 2 && asIs[0].kind == MappedCsv::Kind::Deposit && asIs[0].cash == 300.0);
+    CHECK(asIs.size() == 2 && asIs[1].cash == -300.0 && asIs[1].quantity == 0.01);
 }
 
 // The outside wallet mirrors what left the inner wallets: a transfer out
@@ -1942,7 +1988,29 @@ void testBitpandaTwoForOneSplit() {
     CHECK(marked.size() == 1 && marked[0].rfind("SU;", 0) == 0 && marked[0].find(";ACME;2024-02-01") != std::string::npos);
 }
 
+static void testBitpandaFeeAndMetals() {
+    const std::string head = "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,Asset class,Fee,Fee asset";
+    SECTION("bitpanda: the fee is inside the amount, whatever its cell holds");
+    auto tm = buildTmFromBitpanda({head, "f0,2025-04-01T10:00:00Z,deposit,incoming,50.00,EUR,-,EUR,Fiat,-,-",
+                                   "f1,2025-04-28T10:00:00Z,buy,outgoing,21.00,EUR,0.00024985,BTC,Cryptocurrency,0.21,EUR",
+                                   "f2,2025-04-29T10:00:00Z,buy,outgoing,9.00,EUR,0.0001,BTC,Cryptocurrency,n/a,EUR"});
+    CHECK(tm->getTransactions().size() == 3);
+    CHECK_NEAR(heldOf(*tm, "EUR"), 20.0, 1e-9);
+    CHECK_NEAR(heldOf(*tm, "BTC"), 0.00034985, 1e-12);
+
+    SECTION("bitpanda: metals under the symbol their price has");
+    auto metals = buildTmFromBitpanda({head, "m1,2025-04-01T10:00:00Z,buy,outgoing,100.00,EUR,1,Gold,Metal,-,-",
+                                       "m2,2025-04-02T10:00:00Z,buy,outgoing,30.00,EUR,20,Silver,Metal,-,-",
+                                       "m3,2025-04-03T10:00:00Z,buy,outgoing,40.00,EUR,2,Platinum,Metal,-,-",
+                                       "m4,2025-04-04T10:00:00Z,buy,outgoing,50.00,EUR,3,Palladium,Metal,-,-"});
+    CHECK_NEAR(heldOf(*metals, "XAU"), 1.0, 1e-12);
+    CHECK_NEAR(heldOf(*metals, "XAG"), 20.0, 1e-12);
+    CHECK_NEAR(heldOf(*metals, "XPT"), 2.0, 1e-12);
+    CHECK_NEAR(heldOf(*metals, "XPD"), 3.0, 1e-12);
+}
+
 void testBitpandaCashSetAside() {
+    testBitpandaFeeAndMetals();
     const std::string head = "Transaction ID,Timestamp,Transaction Type,In/Out,Amount Fiat,Fiat,Amount Asset,Asset,Asset class";
     const auto cash = [](const char *id, const char *time, const char *type, bool in, const char *eur) {
         return std::string(id) + "," + time + "Z," + type + (in ? ",incoming," : ",outgoing,") + eur + ",EUR,-,EUR,Fiat";

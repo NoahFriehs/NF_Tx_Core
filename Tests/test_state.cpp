@@ -2212,6 +2212,36 @@ void testFire() {
         }
     }
 
+    SECTION("fire: the withdrawal phase grows by the month, its simulation without a spread is the same line");
+    {
+        // 250,000 at 7 %, 1000 a month from now on, taken at each month's end.
+        FireSettings s;
+        s.expensesMonthly = 1000;
+        s.savingsMonthly = 0;
+        s.returnPct = 7;
+        s.inflationPct = 0;
+        s.volatilityPct = 0;
+        s.stopYear = 2026;
+        s.stopMonth = 3;
+        const auto out = Fire::compute(s, 250000, {}, "", today);
+        const double g = std::pow(1.07, 1.0 / 12.0);
+        for (const int y: {1, 5, 12}) {
+            const auto f = SheetSerde::splitLine(firstWithPrefix(out, "WP;" + std::to_string(y) + ";"));
+            const double grown = std::pow(1.07, y);
+            const double expected = 250000 * grown - 1000 * (grown - 1.0) / (g - 1.0);
+            for (int i = 2; i <= 5; ++i) CHECK_NEAR(std::stod(f[static_cast<size_t>(i)]), expected, 0.5);
+        }
+        // Years before the withdrawals, with a spread: the lognormal pot again, from this simulation's own yearly steps.
+        s.stopYear = 2036;
+        s.volatilityPct = 15;
+        const double variance = std::log(1.0 + (0.15 / 1.07) * (0.15 / 1.07));
+        const auto f = SheetSerde::splitLine(firstWithPrefix(Fire::compute(s, 100000, {}, "", today), "WP;4;"));
+        const double spread = std::sqrt(variance * 4), median = 100000 * std::exp(4 * (std::log(1.07) - variance / 2.0));
+        CHECK_NEAR(std::stod(f[3]) / (median * std::exp(-1.28155 * spread)), 1.0, spread / 5);
+        CHECK_NEAR(std::stod(f[4]) / median, 1.0, spread / 5);
+        CHECK_NEAR(std::stod(f[5]) / (median * std::exp(1.28155 * spread)), 1.0, spread / 5);
+    }
+
     SECTION("fire: the way there, Coast FIRE and the history");
     {
         FireSettings s;

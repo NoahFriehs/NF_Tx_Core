@@ -23,16 +23,16 @@ constexpr long long kSplitDays = 30;   // a split may arrive in several rows
 
 struct Columns {
     int id = -1, time = -1, type = -1, direction = -1, fiatAmount = -1, fiat = -1, quantity = -1, asset = -1,
-        assetClass = -1, fee = -1, feeAsset = -1, tax = -1, price = -1, priceCur = -1;
+        assetClass = -1, tax = -1, price = -1, priceCur = -1;
 };
 
 enum class Role { Plain, Internal, Migration, Split, Fee, Swap, SwapSale };
 
 struct Row {
-    std::string id, type, fiat, asset, assetClass, feeAsset;
+    std::string id, type, fiat, asset, assetClass;
     bool incoming = false;
     long long time = 0;   // UTC seconds
-    long double cash = 0.0L, quantity = 0.0L, fee = 0.0L;
+    long double cash = 0.0L, quantity = 0.0L;
     long double price = 0.0L;   // of one unit in [priceCur]; 0 = none named
     std::string priceCur;
     bool unclearSplit = false;
@@ -69,7 +69,7 @@ bool readHeader(const std::string &line, Columns &out) {
         return it == f.end() ? -1 : static_cast<int>(it - f.begin());
     };
     out = {at("Transaction ID"), at("Timestamp"), at("Transaction Type"), at("In/Out"), at("Amount Fiat"), at("Fiat"),
-           at("Amount Asset"), at("Asset"), at("Asset class"), at("Fee"), at("Fee asset"), at("Tax Fiat"),
+           at("Amount Asset"), at("Asset"), at("Asset class"), at("Tax Fiat"),
            at("Asset market price"), at("Asset market price currency")};
     return std::min({out.id, out.time, out.type, out.direction, out.fiatAmount, out.fiat, out.quantity, out.asset,
                      out.assetClass}) >= 0;
@@ -137,8 +137,7 @@ Row readRow(const std::string &line, const Columns &c) {
     r.quantity = amountOf(col(c.quantity));
     r.asset = symbolOf(col(c.asset));
     r.assetClass = col(c.assetClass);
-    r.fee = amountOf(col(c.fee));
-    r.feeAsset = col(c.feeAsset);
+    // The "Fee" column is not read: the amount holds it, and one paid in another coin has a row of its own.
     // Only a hint for splits: an unreadable one is none.
     double price = 0.0;
     if (SheetSerde::parseDecimal(col(c.price), price) && price > 0.0) r.price = price;
