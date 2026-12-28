@@ -12,6 +12,7 @@
 #include "TradeRepublic.h"
 #include "Transaction/Bitpanda.h"
 #include "FileLog.h"
+#include "Util/Date.h"
 #include "ParseBudget.h"
 #include "Util/Cents.h"
 #include <cmath>
@@ -207,7 +208,7 @@ std::string sharedExchange(const BaseTransaction &tx) {
 // row that moves nothing but cash is a leg of its exchange.
 std::vector<Leg> legsOf(const BaseTransaction &tx) {
     std::tm date = tx.getTransactionData().transactionDate;
-    const long long time = static_cast<long long>(timegm(&date));
+    const long long time = DateUtil::utcSeconds(date);
     std::vector<Leg> legs;
     if (!BaseTransaction::isFiatCurrency(tx.getCurrencyType()) && tx.getAmount() != 0.0L)
         legs.push_back({laterTicker(tx.getCurrencyType(), time), tx.getAmount(), time});
@@ -449,7 +450,7 @@ std::set<int> heldByBlockPit(BlockPitLegs &blockPit, const std::vector<const Bas
             !BaseTransaction::isFiatCurrency(cash->second->getCurrencyType()))
             continue;
         std::tm a = tx.getTransactionData().transactionDate, b = cash->second->getTransactionData().transactionDate;
-        if (timegm(&a) == timegm(&b)) ids.insert(cash->first);
+        if (DateUtil::utcSeconds(a) == DateUtil::utcSeconds(b)) ids.insert(cash->first);
     }
     return ids;
 }
@@ -472,7 +473,7 @@ void TransactionManager::pairSetAsideCash(std::vector<BaseTransaction> &fresh, b
                 tx.isExcludedFromTotals() || !BaseTransaction::isFiatCurrency(tx.getCurrencyType()))
                 continue;
             std::tm date = tx.getTransactionData().transactionDate;
-            moves.push_back({&tx, booked, static_cast<long long>(timegm(&date)), Cents::of(tx.getAmount())});
+            moves.push_back({&tx, booked, DateUtil::utcSeconds(date), Cents::of(tx.getAmount())});
         }
     };
     if (withBooked) collect(transactions, true);

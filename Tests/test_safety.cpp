@@ -5,6 +5,12 @@
 
 #include <chrono>
 #include <sstream>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -279,8 +285,6 @@ void testKeepNothing() {
     FileLog::init("tests.log", true, FileLog::kError);
 }
 
-bool holds(const std::string &text, const std::string &part) { return text.find(part) != std::string::npos; }
-
 void testBudgetLatchFollowsTheBudget() {
     const std::tm asOf = SheetSerde::todayWallClock();
     BalanceSheet sheet;
@@ -378,9 +382,91 @@ void testTaxOptionKeepsManualRows() {
     holder.resetForTests();
 }
 
+void testUtcSecondsAreTheLibrarys() {
+    SECTION("time: UTC seconds and parts, there and back, parts out of range carry over");
+    auto parts = [](int y, int mo, int d, int h, int mi, int s) {
+        std::tm t{};
+        t.tm_year = y - 1900; t.tm_mon = mo - 1; t.tm_mday = d; t.tm_hour = h; t.tm_min = mi; t.tm_sec = s;
+        return t;
+    };
+    CHECK(DateUtil::utcSeconds(parts(1970, 1, 1, 0, 0, 0)) == 0);
+    CHECK(DateUtil::utcSeconds(parts(2024, 2, 29, 12, 30, 5)) == 1709209805);
+    CHECK(DateUtil::utcSeconds(parts(2024, 14, 1, 0, 0, 0)) == DateUtil::utcSeconds(parts(2025, 2, 1, 0, 0, 0)));
+    CHECK(DateUtil::utcSeconds(parts(2024, 3, 0, 0, 0, 0)) == DateUtil::utcSeconds(parts(2024, 2, 29, 0, 0, 0)));
+    CHECK(DateUtil::utcSeconds(parts(2024, 1, 1, -1, 0, 0)) == DateUtil::utcSeconds(parts(2023, 12, 31, 23, 0, 0)));
+    const std::tm before = DateUtil::utcFromSeconds(-1);
+    CHECK(before.tm_year == 69 && before.tm_mon == 11 && before.tm_mday == 31 && before.tm_sec == 59 && before.tm_wday == 3 && before.tm_yday == 364);
+    bool same = true;
+    unsigned long long seed = 7;
+    for (int i = 0; i < 20000; i++) {
+        seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+        const long long at = static_cast<long long>(seed >> 31) - 4000000000LL;   // about 1843 .. 2115
+        const std::tm utc = DateUtil::utcFromSeconds(at);
+        same = same && DateUtil::utcSeconds(utc) == at;
+#ifndef _WIN32
+        const auto t = static_cast<time_t>(at);
+        std::tm lib{};
+        gmtime_r(&t, &lib);
+        same = same && lib.tm_year == utc.tm_year && lib.tm_mon == utc.tm_mon && lib.tm_mday == utc.tm_mday && lib.tm_hour == utc.tm_hour &&
+               lib.tm_min == utc.tm_min && lib.tm_sec == utc.tm_sec && lib.tm_wday == utc.tm_wday && lib.tm_yday == utc.tm_yday;
+        std::tm odd = utc;
+        odd.tm_mon += static_cast<int>(seed % 40) - 20;
+        odd.tm_mday += static_cast<int>(seed % 90) - 45;
+        std::tm copy = odd;
+        same = same && static_cast<long long>(timegm(&copy)) == DateUtil::utcSeconds(odd);
+#endif
+    }
+    CHECK(same);
+}
+
+void testFolderWithAnUmlaut() {
+    SECTION("save: a folder with an umlaut and a space is written, replaced and read");
+    const std::string dir = freshDir("umlaut") + "Bücher für mich/save/";
+    auto tm = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")});
+    CHECK(tm->saveData(dir));
+    tm->setBalanceSheetText(kNote);
+    CHECK(tm->saveData(dir));
+    CHECK(std::filesystem::exists(FileUtil::pathOf(dir) / "state"));
+    TransactionManager loaded;
+    CHECK(loaded.checkSavedData(dir));
+    CHECK(loaded.loadData(dir));
+    CHECK(loaded.getTransactions().size() == 1);
+    CHECK(loaded.getBalanceSheetText().find("mine") != std::string::npos);
+}
+
+#ifdef _WIN32
+void testHeldFileLeavesTheOldSave() {
+    SECTION("save: a file another program holds leaves all three old ones");
+    const std::string dir = freshDir("held");
+    auto tm = buildTmFromCdcLines({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")});
+    CHECK(tm->saveData(dir));
+    auto bytes = [&](const char *name) {
+        std::ifstream f(FileUtil::pathOf(dir + name), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    for (const char *held: {"wallets", "cardWallets", "state"}) {
+        const std::string wallets = bytes("wallets"), cards = bytes("cardWallets"), state = bytes("state");
+        const HANDLE file = ::CreateFileW(FileUtil::pathOf(dir + held).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(file != INVALID_HANDLE_VALUE);
+        tm->setBalanceSheetText(std::string(kNote) + held);
+        CHECK(!tm->saveData(dir));
+        CHECK(bytes("wallets") == wallets && bytes("cardWallets") == cards && bytes("state") == state);
+        CHECK(!std::filesystem::exists(FileUtil::pathOf(dir + held + ".tmp")));
+        ::CloseHandle(file);
+        CHECK(tm->saveData(dir));
+        CHECK(bytes("state") != state);
+    }
+}
+#endif
+
 } // namespace
 
 void testSafety() {
+    testUtcSecondsAreTheLibrarys();
+    testFolderWithAnUmlaut();
+#ifdef _WIN32
+    testHeldFileLeavesTheOldSave();
+#endif
     testBudgetLatchFollowsTheBudget();
     testTextsStartingWithTheSeparator();
     testCutStoreIsUnreadable();

@@ -7,7 +7,12 @@
 #include <functional>
 #include <fstream>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -18,17 +23,52 @@ namespace BinaryUtil {
 
 namespace {
 
+// Without it a power loss after the rename can leave an empty file.
 bool syncToDisk(const std::string &path) {
 #ifndef _WIN32
-    // Without it a power loss after the rename can leave an empty file.
     const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
     const bool ok = ::fsync(fd) == 0;
     ::close(fd);
     return ok;
 #else
-    (void) path;
-    return true;
+    const HANDLE file = ::CreateFileW(FileUtil::pathOf(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    const bool ok = ::FlushFileBuffers(file) != 0;
+    ::CloseHandle(file);
+    return ok;
+#endif
+}
+
+#ifdef _WIN32
+// A virus scanner or a backup holds a new file for a moment: worth a short wait.
+constexpr int kTries = 20;
+constexpr DWORD kPauseMs = 50;
+
+// Whether [path] can be replaced: it does not exist, or nobody holds it.
+bool replaceable(const std::string &path) {
+    for (int i = 0; i < kTries; i++) {
+        const HANDLE file = ::CreateFileW(FileUtil::pathOf(path).c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            ::CloseHandle(file);
+            return true;
+        }
+        if (::GetLastError() == ERROR_FILE_NOT_FOUND) return true;
+        ::Sleep(kPauseMs);
+    }
+    return false;
+}
+#endif
+
+void renameStaged(const std::string &path, std::error_code &ec) {
+    std::filesystem::rename(FileUtil::pathOf(path + ".tmp"), FileUtil::pathOf(path), ec);
+#ifdef _WIN32
+    for (int i = 1; ec && i < kTries; i++) {
+        ::Sleep(kPauseMs);
+        std::filesystem::rename(FileUtil::pathOf(path + ".tmp"), FileUtil::pathOf(path), ec);
+    }
 #endif
 }
 
@@ -38,7 +78,7 @@ bool writeFileCurrent(const std::string &path, const std::function<bool(Writer &
                       bool stageOnly = false) {
     const std::string tmpPath = path + ".tmp";
     {
-        std::ofstream f(tmpPath, std::ios::binary | std::ios::trunc);
+        std::ofstream f(FileUtil::pathOf(tmpPath), std::ios::binary | std::ios::trunc);
         if (!f.is_open()) {
             FileLog::e("BinaryUtil", "Error opening file for serialization: " + path);
             return false;
@@ -72,13 +112,22 @@ bool writeFileCurrent(const std::string &path, const std::function<bool(Writer &
 } // namespace
 
 bool commitStaged(std::initializer_list<std::string> paths) {
+#ifdef _WIN32
+    // Asked before the first rename: one held file would leave new files beside old ones.
+    for (const auto &path: paths) {
+        if (replaceable(path)) continue;
+        FileLog::e("BinaryUtil", "Another program holds " + path + ": nothing is replaced");
+        discardStaged(paths);
+        return false;
+    }
+#endif
     bool ok = true;
     for (const auto &path: paths) {
         std::error_code ec;
-        std::filesystem::rename(path + ".tmp", path, ec);
+        renameStaged(path, ec);
         if (ec) {
             FileLog::e("BinaryUtil", "Rename failed for " + path + ": " + ec.message());
-            std::filesystem::remove(path + ".tmp", ec);
+            std::filesystem::remove(FileUtil::pathOf(path + ".tmp"), ec);
             ok = false;
         }
     }
@@ -88,7 +137,7 @@ bool commitStaged(std::initializer_list<std::string> paths) {
 void discardStaged(std::initializer_list<std::string> paths) {
     for (const auto &path: paths) {
         std::error_code ec;
-        std::filesystem::remove(path + ".tmp", ec);
+        std::filesystem::remove(FileUtil::pathOf(path + ".tmp"), ec);
     }
 }
 

@@ -30,6 +30,43 @@ void civilFromEpochDay(long long z, int &year, int &month, int &dayOfMonth) {
     year = static_cast<int>(yoe) + static_cast<int>(era * 400) + (month <= 2);
 }
 
+long long utcSeconds(const std::tm &utc) {
+    // The month carries into the year first: days and seconds then only add up.
+    const long long months = (utc.tm_year + 1900LL) * 12 + utc.tm_mon;
+    const long long year = months >= 0 ? months / 12 : (months - 11) / 12;
+    const long long day = epochDay(static_cast<int>(year), static_cast<int>(months - year * 12) + 1, 1) + utc.tm_mday - 1;
+    return day * 86400 + utc.tm_hour * 3600LL + utc.tm_min * 60LL + utc.tm_sec;
+}
+
+std::tm utcFromSeconds(long long seconds) {
+    const long long day = seconds >= 0 ? seconds / 86400 : (seconds - 86399) / 86400;
+    const auto rest = static_cast<int>(seconds - day * 86400);
+    int y = 0, m = 0, d = 0;
+    civilFromEpochDay(day, y, m, d);
+    std::tm out{};
+    out.tm_year = y - 1900;
+    out.tm_mon = m - 1;
+    out.tm_mday = d;
+    out.tm_hour = rest / 3600;
+    out.tm_min = rest / 60 % 60;
+    out.tm_sec = rest % 60;
+    // Day 0 was a Thursday.
+    out.tm_wday = static_cast<int>(((day + 4) % 7 + 7) % 7);
+    out.tm_yday = static_cast<int>(day - epochDay(y, 1, 1));
+    return out;
+}
+
+std::tm localNow() {
+    const std::time_t t = std::time(nullptr);
+    std::tm out{};
+#ifdef _WIN32
+    localtime_s(&out, &t);
+#else
+    localtime_r(&t, &out);
+#endif
+    return out;
+}
+
 std::tm viennaFromUtc(const std::tm &utc) {
     const int year = utc.tm_year + 1900;
     // 01:00 UTC on the month's last Sunday, in hours since the epoch (day 0 was a Thursday).

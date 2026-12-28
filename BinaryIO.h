@@ -104,7 +104,7 @@ public:
 class Reader {
 public:
     bool open(const std::string &path) {
-        f_.open(path, std::ios::binary);
+        f_.open(FileUtil::pathOf(path), std::ios::binary);
         if (!f_.is_open()) {
             FileLog::e("BinaryUtil", "Cannot open " + path);
             return false;

@@ -1007,7 +1007,7 @@ void testSubDailySeries() {
         std::tm cut = {};
         cut.tm_year = 2023 - 1900; cut.tm_mon = 3; cut.tm_mday = 1;
         cut.tm_hour = 12; cut.tm_min = 0; cut.tm_sec = 0;
-        const long long from = timegm(&cut);
+        const long long from = DateUtil::utcSeconds(cut);
         auto spent = tm->getSubDailySpentSeries(6 * 3600, from);
         CHECK(spent.size() == 1);
         CHECK(spent[0] == "2023-04-01 12:00;50.000000");
@@ -1046,7 +1046,7 @@ void testSubDailyOpeningLine() {
         std::tm cut = {};
         cut.tm_year = year - 1900; cut.tm_mon = month - 1; cut.tm_mday = day;
         cut.tm_hour = 0; cut.tm_min = 0; cut.tm_sec = 0;
-        return timegm(&cut);
+        return DateUtil::utcSeconds(cut);
     };
     const long long march15 = cutAt(2023, 3, 15);
     const long long march01 = cutAt(2023, 3, 1);

@@ -9,6 +9,7 @@
 #include "TransactionManager.h"
 #include "RowSource.h"
 #include "FileLog.h"
+#include "Util/Date.h"
 #include "ParseBudget.h"
 #include <cmath>
 #include <cstdio>
@@ -326,7 +327,7 @@ bool TransactionManager::krakenRowsOlderThan(size_t begin, size_t end) const {
     for (size_t i = 0; i < end; ++i) {
         if (!isKrakenSale(transactions[i]) && !isKrakenBuy(transactions[i])) continue;
         std::tm t = transactions[i].getTransactionData().transactionDate;
-        const long long at = static_cast<long long>(timegm(&t));
+        const long long at = DateUtil::utcSeconds(t);
         if (i < begin) newestBooked = std::max(newestBooked, at);
         else oldestNew = std::min(oldestNew, at);
     }
@@ -764,7 +765,7 @@ void TransactionManager::redrawSwapCosts() {
                 if (credit->second.first != w && tx.getCopyRole() == CopyRole::SwapDebit) phase = Step::Swap;
             }
             std::tm date = tx.getTransactionDate();
-            steps.push_back({static_cast<long long>(timegm(&date)), phase, id, w, i});
+            steps.push_back({DateUtil::utcSeconds(date), phase, id, w, i});
         }
     }
     std::sort(steps.begin(), steps.end());

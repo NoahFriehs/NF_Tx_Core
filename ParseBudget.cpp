@@ -32,7 +32,8 @@ void setMs(long long ms) {
 }
 
 bool exceeded() {
-    return t_budgetMs != 0 && std::chrono::steady_clock::now() > t_deadline;
+    // A negative budget is over at once, whatever the clock's step.
+    return t_budgetMs < 0 || (t_budgetMs != 0 && std::chrono::steady_clock::now() > t_deadline);
 }
 
 void markCut(int unprocessedRows) {

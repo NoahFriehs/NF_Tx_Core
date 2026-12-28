@@ -15,6 +15,16 @@ long long epochDay(int year, int month, int day);
 //! The day number of a tm's calendar date (the time of day is ignored).
 long long epochDay(const std::tm &t);
 
+//! The seconds since the epoch of UTC parts; parts out of range carry over
+//! (timegm, which Windows lacks; it changes nothing in [utc]).
+long long utcSeconds(const std::tm &utc);
+
+//! The UTC parts of seconds since the epoch, weekday and day of the year included.
+std::tm utcFromSeconds(long long seconds);
+
+//! The device's wall clock now.
+std::tm localNow();
+
 //! The civil date of a day number (civil_from_days).
 void civilFromEpochDay(long long day, int &year, int &month, int &dayOfMonth);
 

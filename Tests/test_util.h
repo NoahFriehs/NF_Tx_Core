@@ -159,7 +159,7 @@ inline std::unique_ptr<TransactionManager> buildTmFromBlockPitLines(
 // synthetic values - the real data files stay out of git.
 inline std::vector<std::string> loadFixture(const char *name) {
     std::vector<std::string> lines;
-    std::ifstream f(std::filesystem::path(NF_TX_CORE_TEST_DATA_DIR) / name);
+    std::ifstream f(std::filesystem::path(NF_TX_CORE_TEST_DATA_DIR) / name, std::ios::binary);
     CHECK(f.good());
     std::string line;
     while (std::getline(f, line)) lines.push_back(line);

@@ -152,10 +152,7 @@ bool parseIntIn(const std::string &s, int lo, int hi, int &out) {
 }
 
 std::tm todayWallClock() {
-    std::time_t t = std::time(nullptr);
-    std::tm tm{};
-    localtime_r(&t, &tm);
-    return tm;
+    return DateUtil::localNow();
 }
 
 } // namespace SheetSerde

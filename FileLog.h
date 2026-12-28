@@ -11,6 +11,8 @@
 #include <string>
 #include <sstream>
 
+#include "Util/Files.h"
+
 class FileLog {
 private:
     static bool logIsEnabled;
@@ -37,10 +39,10 @@ private:
 
 
     static void createLogFileIfNeeded() {
-        std::ifstream logFile(LOG_FILENAME);
+        std::ifstream logFile(FileUtil::pathOf(LOG_FILENAME));
         if (!logFile) {
             // File does not exist, create it.
-            std::ofstream createFile(LOG_FILENAME);
+            std::ofstream createFile(FileUtil::pathOf(LOG_FILENAME));
             createFile.close();
         } else {
             std::vector<std::string> lines;
@@ -52,7 +54,7 @@ private:
 
             if (lines.size() > 1000) {
                 // Truncate the file by keeping the most recent 500 lines.
-                std::ofstream logFileOut(LOG_FILENAME, std::ios::trunc);
+                std::ofstream logFileOut(FileUtil::pathOf(LOG_FILENAME), std::ios::trunc);
                 if (logFileOut) {
                     for (std::size_t i = lines.size() - 500; i < lines.size(); ++i) {
                         logFileOut << lines[i] << std::endl;
@@ -124,7 +126,7 @@ public:
 
     static void writeToFile(int logLevel, const std::string &tag, const std::string &message) {
         if (!toFile) return;
-        std::ofstream logFile(LOG_FILENAME, std::ios::app);
+        std::ofstream logFile(FileUtil::pathOf(LOG_FILENAME), std::ios::app);
         if (!logFile) {
             std::cerr << "Error: Could not open log file" << std::endl;
             return;

@@ -13,6 +13,7 @@
 #include "Transaction/Bitpanda.h"
 #include "RowSource.h"
 #include "FileLog.h"
+#include "Util/Date.h"
 #include "Util/Util.h"
 #include <map>
 
@@ -116,14 +117,13 @@ struct DayState {
 //! Fixed-slot key for sub-daily series: "YYYY-MM-DD HH:MM" (UTC) of the
 //! slot START, the epoch of the transaction floored to [windowSeconds].
 //! The fields of [date] are UTC wall-clock parts (the CSV timestamps are
-//! UTC; stringToTm fills them verbatim), so timegm is the exact inverse
+//! UTC; stringToTm fills them verbatim), so utcSeconds is the exact inverse
 //! of those parts - no local-timezone conversion anywhere.
 //! "YYYY-MM-DD HH:MM" (UTC) of the window STARTING at [startEpoch].
 //! Both key producers share this writer (the tx-time path floors the
 //! transaction epoch, the fromEpoch path is grid-aligned by contract).
 std::string windowKeyFromEpoch(long long startEpoch) {
-    const time_t startSec = static_cast<time_t>(startEpoch);
-    const struct tm startUtc = *gmtime(&startSec);
+    const std::tm startUtc = DateUtil::utcFromSeconds(startEpoch);
     std::ostringstream key;
     key << (startUtc.tm_year + 1900) << '-'
         << std::setw(2) << std::setfill('0') << (startUtc.tm_mon + 1) << '-'
@@ -134,10 +134,9 @@ std::string windowKeyFromEpoch(long long startEpoch) {
 }
 
 std::string windowKey(const std::tm &date, int windowSeconds) {
-    std::tm utc = date; // timegm must not mutate the caller's struct
-    const time_t epoch = timegm(&utc);
+    const long long epoch = DateUtil::utcSeconds(date);
     if (epoch < 0) return dayKey(date); // no usable time - fall back to the day
-    const long long start = (static_cast<long long>(epoch) / windowSeconds) * windowSeconds;
+    const long long start = (epoch / windowSeconds) * windowSeconds;
     return windowKeyFromEpoch(start);
 }
 
@@ -210,7 +209,7 @@ long long epochOfWindowKey(const std::string &key) {
     std::istringstream ss(key);
     ss >> std::get_time(&parts, "%Y-%m-%d %H:%M");
     if (ss.fail()) return -1;
-    return static_cast<long long>(timegm(&parts));
+    return DateUtil::utcSeconds(parts);
 }
 } // namespace
 

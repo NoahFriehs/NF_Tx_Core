@@ -94,13 +94,6 @@ long long utcSeconds(const std::string &text) {
     return DateUtil::epochDay(y, mo, d) * 86400LL + h * 3600LL + mi * 60LL + s - offset;
 }
 
-std::tm utcTm(long long seconds) {
-    const auto t = static_cast<time_t>(seconds);
-    std::tm out{};
-    gmtime_r(&t, &out);
-    return out;
-}
-
 //! An amount; "-" and an empty field are none.
 long double amountOf(const std::string &text) {
     if (text.empty() || text == "-") return 0.0L;
@@ -271,7 +264,7 @@ BaseTransaction book(const Row &r) {
     TransactionStruct s;
     s.transactionId = BaseTransaction::getTxIdCounter();
     BaseTransaction::setTxIdCounter(s.transactionId + 1);
-    s.transactionDate = utcTm(r.time);
+    s.transactionDate = DateUtil::utcFromSeconds(r.time);
     s.transactionHash = kHashPrefix + r.id;
     s.source = RowSourceTag::kBitpanda;
     s.description = "Bitpanda " + r.type;

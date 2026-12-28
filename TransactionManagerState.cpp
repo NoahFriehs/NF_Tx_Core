@@ -62,7 +62,7 @@ bool TransactionManager::saveData(const std::string &dirPath) {
     // (instead of relying on the caller) keeps every platform - including
     // Android, where the directory is never created otherwise - working.
     std::error_code ec;
-    std::filesystem::create_directories(dirPath, ec);
+    std::filesystem::create_directories(FileUtil::pathOf(dirPath), ec);
     if (ec) {
         FileLog::e("TransactionManager", "Could not create save dir " + dirPath + ": " + ec.message());
         return false;
@@ -132,7 +132,7 @@ bool TransactionManager::loadData(const std::string &dirPath) {
         } else if (checkIfFileExists(dirPath + "state")) {
             // The next save writes over it: keep what a later build may read.
             std::error_code ec;
-            std::filesystem::copy_file(dirPath + "state", dirPath + "state.damaged",
+            std::filesystem::copy_file(FileUtil::pathOf(dirPath + "state"), FileUtil::pathOf(dirPath + "state.damaged"),
                                        std::filesystem::copy_options::overwrite_existing, ec);
             FileLog::e("TransactionManager", ec ? "The unreadable state file could not be set aside: " + ec.message()
                                                 : std::string("The unreadable state file is kept as state.damaged"));
@@ -296,7 +296,7 @@ bool TransactionManager::checkSavedData(const std::string &dirPath) {
 }
 
 bool TransactionManager::checkIfFileExists(const std::string &file) {
-    std::ifstream f(file);
+    std::ifstream f(FileUtil::pathOf(file));
     return f.good();
 }
 
