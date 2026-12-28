@@ -1,6 +1,7 @@
 // Core unit tests: the balance sheet: lines, deemed distributions, net worth, alerts.
 
 #include "test_util.h"
+#include <array>
 
 void testBalanceSheet() {
     DataHolder::getInstance().resetForTests();
@@ -1212,8 +1213,73 @@ static void testExactlyOnTheLine() {
     CHECK(sheet.getGoalLatches().size() == 1 && sheet.getGoalLatches().at("n").fired);
 }
 
+//! A delete takes exactly the entry it names: the one before it stays, an unknown id is refused.
+static void testDeleteTakesOneEntry() {
+    SECTION("sheet delete: exactly the named entry, of every kind");
+    std::tm asof{};
+    asof.tm_year = 2026 - 1900;
+    asof.tm_mon = 2;
+    asof.tm_mday = 1;
+    const std::vector<std::array<std::string, 3>> kinds = {
+            {"FS", ";LU1681043599;COUNTRY;US=70|DE=30", ";IE00B4L5Y983;COUNTRY;US=60"},
+            {"GI", ";ETH;2024-02-02 10:00;0.25;GIFT;-;-", ";BTC;2024-03-02 09:30;0.02;GIFT;-;-"},
+            {"BK", ";Giro;2024-12-31;10000", ";depot:tr;2026-01-05;1000"},
+            {"DP", ";Bitcoin Cold;Safe", ";kraken;My exchange"},
+            {"TP", ";PX;BTC;2021-05-01;47000", ";FX;USD;2022-01-03;0.88"},
+            {"DD", ";2024;LU1681043599;5", ";2023;IE00B4L5Y983;14"},
+            {"MA", ";CAFETERIA;Streaming", ";Supermarket;Groceries"},
+            {"CM", ";Supermarket;DINING", ";Books;SHOPPING"},
+            {"BG", ";DINING;100", ";SHOPPING;200"},
+            {"AL", ";BTC;ABOVE;100;0;-", ";XRP;ABOVE;1;0;-"},
+            {"W", ";SUI;2026-02-02", ";EUNL.DE;2026-02-01"},
+    };
+    for (const auto &[kind, first, second]: kinds) {
+        BalanceSheet sheet;
+        CHECK(sheet.setLine(kind + ";k1" + first));
+        CHECK(sheet.setLine(kind + ";k2" + second));
+        const auto before = sheet.listLines(kind, asof);
+        CHECK(before.size() == 2);
+        CHECK(!sheet.deleteEntry(kind + "k3"));
+        CHECK(sheet.listLines(kind, asof) == before);
+        CHECK(sheet.deleteEntry(kind + "k2"));
+        CHECK(sheet.listLines(kind, asof) == std::vector<std::string>{before.front()});
+        CHECK(!sheet.deleteEntry(kind + "k2"));
+    }
+    CHECK(!BalanceSheet().deleteEntry(""));
+}
+
+static void testOneBalancePerAccountAndLatches() {
+    SECTION("sheet: one balance per account, a merge edited in place, old budget notices dropped");
+    std::tm asof{};
+    asof.tm_year = 2026 - 1900;
+    asof.tm_mon = 2;
+    asof.tm_mday = 1;
+    BalanceSheet sheet;
+    CHECK(sheet.setLine("BK;a;Giro;2024-12-31;10000"));
+    CHECK(sheet.setLine("BK;b;Savings;2024-12-31;50"));
+    CHECK(sheet.setLine("BK;c;Giro;2025-01-31;9000"));
+    CHECK(sheet.listLines("BK", asof) == (std::vector<std::string>{"BK;b;Savings;2024-12-31;50", "BK;c;Giro;2025-01-31;9000"}));
+
+    CHECK(sheet.setLine("MA;m1;Cafe;Food"));
+    CHECK(sheet.setLine("MA;m2;Books;Shops"));
+    CHECK(sheet.setLine("MA;m1;Bakery;Food"));
+    CHECK(sheet.listLines("MA", asof) == (std::vector<std::string>{"MA;m1;Bakery;Food", "MA;m2;Books;Shops"}));
+
+    CHECK(sheet.setLine("BG;g1;DINING;100"));
+    sheet.setBudgetLatch("g1", "2026-02", 80);
+    sheet.setBudgetLatch("g1", "2026-03", 100);
+    sheet.setBudgetLatch("gone", "2026-03", 80);
+    CHECK(sheet.pruneBudgetLatches("2026-03"));
+    CHECK(sheet.budgetLatch("g1", "2026-03") == 100);
+    CHECK(sheet.budgetLatch("g1", "2026-02") == 0);
+    CHECK(sheet.budgetLatch("gone", "2026-03") == 0);
+    CHECK(!sheet.pruneBudgetLatches("2026-03"));
+}
+
 void testSheetValues() {
     testExactlyOnTheLine();
+    testDeleteTakesOneEntry();
+    testOneBalancePerAccountAndLatches();
     SECTION("sheet value per day: upsert, same-day edit, prune, save/load, not exported");
     auto dayOf = [](int year, int month, int day) {
         std::tm t{};
