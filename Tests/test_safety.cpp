@@ -573,6 +573,53 @@ void testNamelessCardPaymentRestores() {
     checkThrows([&] { card.parseCard(",Shop,EUR,-20,,,EUR,-20,-22,,"); });
 }
 
+//! Two devices edit the same entries: each names when, and reads the other's save.
+void testEntriesNameWhenTheyChanged() {
+    SECTION("sheet: an edit has its time, the same line again is none, another device's keeps its own");
+    const std::string dir = freshDir("changed");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData({CDC_HEADER, cdcLine("2024-01-01 10:00:00", "BTC", "1", "100", "crypto_purchase")}, 0, "tests.log", 0));
+    const auto timeOf = [](const std::string &key) {
+        for (const auto &l: coreQuery("SHEETOF")) if (l.rfind("CT;" + key + ";", 0) == 0) return std::stoll(l.substr(l.rfind(';') + 1));
+        return 0LL;
+    };
+    CHECK(sheetSet("G;g1;House;500;-;ASSETS"));
+    CHECK(timeOf("G;g1") > 1700000000000LL);
+    CHECK(coreQuery("SHEETPUT;1234;G;g1;Bigger house;900;-;ASSETS") == std::vector<std::string>{"1"});
+    CHECK(timeOf("G;g1") == 1234);
+    CHECK(sheetSet("G;g1;Bigger house;900;-;ASSETS"));
+    CHECK(timeOf("G;g1") == 1234);
+    CHECK(coreQuery("SHEETPUT;0;L;l1;Home;150000;3.5;2019-02-01;-;-") == std::vector<std::string>{"1"});
+    CHECK(timeOf("L;l1") == 0);
+    CHECK(coreQuery("SHEETPUT;77;FI;4;-;-;7.1;15;-;-;2;-;-;-;-") == std::vector<std::string>{"1"});
+    CHECK(timeOf("FI;-") == 77);
+    CHECK(coreQuery("SHEETPUT;5;G;g2;broken") == std::vector<std::string>{"0"});
+    CHECK(!sheetSet("CT;G;g1;5"));
+    CHECK(exportCsv().find("CT;") == std::string::npos);
+
+    SECTION("sheet: the entries of a save are read without loading it, the times too");
+    // The day's sheet value ("SV") is noted by reads of the net worth and by saves.
+    const auto entries = [](const std::string &query) {
+        auto lines = coreQuery(query);
+        std::erase_if(lines, [](const std::string &l) { return l.rfind("SV;", 0) == 0; });
+        return lines;
+    };
+    const auto live = entries("SHEETOF");
+    CHECK(live.size() == 5);
+    CHECK(save(dir));
+    // A deletion saves into the same folder at once.
+    std::filesystem::copy_file(dir + "state", dir + "copied");
+    CHECK(sheetDelete("Gg1"));
+    CHECK(timeOf("G;g1") == 0);
+    CHECK(entries("SHEETOF;" + dir + "copied") == live);
+    CHECK(coreQuery("SHEETOF;" + dir + "nothing") == std::vector<std::string>{"UNREADABLE"});
+    CHECK(sheetList("G").empty());
+    BalanceSheet broken;
+    CHECK(broken.parse("CT;G;g1\nCT;G;g1;x\nCT;G;g1;-5\nCT;;;5") == 4);
+    clearAll();
+    sheetClear();
+}
+
 // Three files are one save. A rename that failed in between, or a backup that
 // brought one of them back, leaves files of two saves side by side.
 void testFilesOfTwoSavesAreNoSave() {
@@ -672,6 +719,7 @@ void testSafety() {
     testNamelessCardPaymentRestores();
     testUnknownSheetKindSurvives();
     testFilesOfTwoSavesAreNoSave();
+    testEntriesNameWhenTheyChanged();
     testTradeWithoutSides();
     testSheetTextsSurviveLoad();
     testOwnExportRestore();

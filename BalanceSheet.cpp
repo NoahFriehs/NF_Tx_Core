@@ -3,6 +3,9 @@
 #include "BalanceSheet.h"
 #include "MappedCsv.h"
 
+#include <sstream>
+#include <set>
+#include <charconv>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -176,6 +179,35 @@ bool appendLine(const std::string &line, std::vector<T> &items,
 
 void BalanceSheet::renameBankAccount(const std::string &from, const std::string &to) {
     for (BankBalance &b: bankBalances_) if (b.account == from) b.account = to;
+}
+
+namespace {
+
+//! "<kind>;<id>" of an entry's line; the FIRE settings are one entry without an id.
+std::string entryKey(const std::string &line) {
+    const size_t kindEnd = line.find(';');
+    if (kindEnd == std::string::npos) return "";
+    const std::string kind = line.substr(0, kindEnd);
+    return kind == "FI" ? "FI;-" : line.substr(0, line.find(';', kindEnd + 1));
+}
+
+} // namespace
+
+int64_t BalanceSheet::changedAt(const std::string &line) const {
+    const auto it = changedAt_.find(entryKey(line));
+    return it == changedAt_.end() ? 0 : it->second;
+}
+
+void BalanceSheet::setChangedAt(const std::string &line, int64_t ms) {
+    if (ms > 0) changedAt_[entryKey(line)] = ms;
+    else changedAt_.erase(entryKey(line));
+}
+
+std::string BalanceSheet::storedLine(const std::string &line, const std::tm &asOf) const {
+    const std::string key = entryKey(line);
+    for (const auto &stored: listLines(line.substr(0, line.find(';')), asOf))
+        if (entryKey(stored) == key) return stored;
+    return "";
 }
 
 bool BalanceSheet::setLine(const std::string &line) {
@@ -706,6 +738,14 @@ std::string BalanceSheet::serialize(const std::tm &asOf, bool withSheetValues) c
             text += "SV;" + day + ";" + SheetSerde::formatDecimalSigned(eur);
         }
     }
+    if (withSheetValues && !changedAt_.empty()) {
+        // Only of entries that are there: one can go with another's edit.
+        std::set<std::string> there;
+        std::istringstream lines(text);
+        for (std::string line; std::getline(lines, line);) there.insert(entryKey(line));
+        for (const auto &[key, ms]: changedAt_)
+            if (there.count(key) > 0) text += "\nCT;" + key + ";" + std::to_string(ms);
+    }
     for (const auto &line: laterLines_) {
         if (!text.empty()) text += '\n';
         text += line;
@@ -778,6 +818,17 @@ bool BalanceSheet::loadLine(const std::string &line) {
         int y, m, d;
         if (f.size() != 4 || f[2].empty() || !SheetSerde::parseDate(f[3], y, m, d)) return false;
         raiseLatches_[{f[1] == "-" ? std::string() : f[1], f[2]}] = f[3];
+        return true;
+    }
+    if (kind == "CT") {
+        // CT;<kind>;<id>;<epoch ms>
+        const size_t last = line.rfind(';');
+        int64_t ms = 0;
+        const char *end = line.data() + line.size();
+        if (last <= 5 || std::count(line.begin(), line.end(), ';') != 3) return false;
+        const auto read = std::from_chars(line.data() + last + 1, end, ms);
+        if (read.ec != std::errc() || read.ptr != end || ms <= 0) return false;
+        changedAt_[line.substr(3, last - 3)] = ms;
         return true;
     }
     if (kind == "XA") {

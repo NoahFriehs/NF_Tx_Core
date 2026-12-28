@@ -12,6 +12,7 @@
 #include "TransactionParser.h"
 #include "TransactionManager.h"
 #include "TimeSpan.h"
+#include <cstdlib>
 #include <memory>
 
 namespace {
@@ -607,6 +608,13 @@ std::vector<std::string> coreQuery(const std::string &query) {
     if (query == "CONSOLE;0" || query == "CONSOLE;1") {
         FileLog::setToConsole(query.back() == '1');
         return {std::string(1, query.back())};
+    }
+    if (query.rfind("SHEETPUT;", 0) == 0) {
+        // "SHEETPUT;<epoch ms>;<line>": sheetSet with the time another device changed the entry at, 0 = not known.
+        const size_t at = query.find(';', 9);
+        if (at == std::string::npos) return {"0"};
+        const long long ms = std::strtoll(query.substr(9, at - 9).c_str(), nullptr, 10);
+        return {DataHolder::getInstance().sheetPut(query.substr(at + 1), ms) ? "1" : "0"};
     }
     return DataHolder::getInstance().query(query);
 }

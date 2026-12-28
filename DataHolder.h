@@ -168,6 +168,8 @@ public:
     //! replaces or extends the ledger (import, append, load, restore) and
     //! after a manual entry changes. A manager with no data yet is built
     //! from the manual rows alone (a manual-only user).
+    //! [line] as an edit made at [changedMs]; 0 = not known (an entry of another device from before the times).
+    bool sheetPut(const std::string &line, int64_t changedMs);
     void syncManual();
 
     //! The user's depot names (BalanceSheet::depotNameMap).

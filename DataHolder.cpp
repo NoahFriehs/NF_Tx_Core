@@ -1,5 +1,7 @@
 #include "DataHolder.h"
+#include "BinaryUtil.h"
 
+#include <chrono>
 #include <string>
 
 #include <algorithm>
@@ -238,6 +240,11 @@ void DataHolder::sheetAutoSave() const {
 }
 
 bool DataHolder::sheetSet(const std::string &line) {
+    return sheetPut(line, std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
+bool DataHolder::sheetPut(const std::string &line, int64_t changedMs) {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     if (!transactionManager) {
         FileLog::e("DataHolder", "sheetSet before init: no live core");
@@ -252,12 +259,16 @@ bool DataHolder::sheetSet(const std::string &line) {
             if (MappedCsv::fromLine(stored, old) && old.id == renamed.id && old.name != renamed.name) renamedFrom = old.name;
         }
     }
+    const std::tm asOf = SheetSerde::todayWallClock();
+    const std::string before = sheet_.storedLine(line, asOf);
     if (!sheet_.setLine(line)) {
         FileLog::e("DataHolder", "sheetSet: the core validator rejected the line");
         return false;
     }
     if (!renamedFrom.empty() && transactionManager->renameCardWallet(renamedFrom, renamed.name))
         sheet_.renameBankAccount(renamedFrom, renamed.name);
+    // Saved again as it was: no edit.
+    if (before.empty() || sheet_.storedLine(line, asOf) != before) sheet_.setChangedAt(line, changedMs);
     if (line.rfind("T;", 0) == 0) syncManualLocked();
     sheetAutoSave();
     return true;
@@ -404,6 +415,19 @@ std::vector<std::string> DataHolder::query(const std::string &q) {
     std::lock_guard<std::mutex> lock(mutexData); // Thread-safe access
     const std::string head = q.substr(0, q.find(';'));
     const std::string arg = q.find(';') == std::string::npos ? "" : q.substr(q.find(';') + 1);
+    if (head == "SHEETOF") {
+        // "SHEETOF;<state file>": every line of the entries in that save, "SHEETOF" = of the live one.
+        // Both written for today, so a line that differs was changed (a loan's balance follows the day).
+        const std::tm asOf = SheetSerde::todayWallClock();
+        BalanceSheet other;
+        if (!arg.empty()) {
+            TransactionManagerState state;
+            if (BinaryUtil::readStateFile(arg, state) == 0) return {"UNREADABLE"};
+            other.parse(state.balanceSheetText);
+        }
+        const std::string text = (arg.empty() ? sheet_ : other).serialize(asOf, true);
+        return text.empty() ? std::vector<std::string>() : TextUtil::splitRaw(text, '\n');
+    }
     if (head == "FXSET") {
         // Handed before a parse, so it works without a live core.
         std::vector<std::string> lines;

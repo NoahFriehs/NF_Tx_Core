@@ -14,6 +14,7 @@
 #ifndef NF_TX_CORE_BALANCESHEET_H
 #define NF_TX_CORE_BALANCESHEET_H
 
+#include <cstdint>
 #include <ctime>
 #include <functional>
 #include <map>
@@ -108,6 +109,16 @@ public:
     //! progress drops below 1). Core-managed (never user-editable -
     //! setLine rejects the "GA" kind).
     const std::map<std::string, GoalLatch> &getGoalLatches() const { return goalLatches_; }
+
+    //! When the user last changed an entry: "<kind>;<id>" -> epoch ms. Two
+    //! devices that edited one entry are told apart by it. Core-owned (kind
+    //! "CT", setLine rejects it), out of the own export; none = changed
+    //! before the core kept it.
+    int64_t changedAt(const std::string &line) const;
+    //! [ms] 0 = not known.
+    void setChangedAt(const std::string &line, int64_t ms);
+    //! The stored line [line] would replace by its id, "" = none.
+    std::string storedLine(const std::string &line, const std::tm &asOf) const;
 
     //! The sum of the declared asset values (the non-financial part of
     //! the net-worth snapshot).
@@ -400,6 +411,7 @@ private:
     std::vector<PriceAlert> priceAlerts_;
     std::map<std::string, GoalLatch> goalLatches_;
     std::vector<ManualTx> manualTxs_;
+    std::map<std::string, int64_t> changedAt_;
     std::vector<CategoryOverride> overrides_;
     std::vector<MerchantAlias> aliases_;
     std::vector<Budget> budgets_;
