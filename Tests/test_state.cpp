@@ -1719,7 +1719,7 @@ void testTradeRepublicStatement() {
         for (auto &w: stored)
             for (auto &t: w.transactions) t.transactionDate.tm_hour = 12;
         for (auto &t: state.unbookedTransactions) t.transactionDate.tm_hour = 12;
-        CHECK(BinaryUtil::writeWalletStore(dir + "wallets", stored));
+        CHECK(BinaryUtil::writeWalletStore(dir + "wallets", stored, false, state.saveNumber));
         CHECK(BinaryUtil::writeStateFile(dir + "state", state));
         TransactionManager loaded;
         loaded.loadData(dir);
@@ -2722,7 +2722,7 @@ void testCopyRoles() {
     }
     CHECK(seen.size() == 4);   // every role occurs
 
-    SECTION("copy role: a save a v8 build wrote loads with the roles and is kept as v9");
+    SECTION("copy role: a save a v8 build wrote loads with the roles and is kept as the present version");
     auto live = buildTmFromBlockPitLines(kfee);
     fresh();
     for (const char *name: {"wallets", "cardWallets", "state"})
@@ -2738,7 +2738,7 @@ void testCopyRoles() {
     }
     CHECK(old.saveData(dir));
     std::vector<WalletStruct> stored;
-    CHECK(BinaryUtil::readWalletStore(dir + "wallets", stored) == BinaryUtil::kVersionV9);
+    CHECK(BinaryUtil::readWalletStore(dir + "wallets", stored) == BinaryUtil::kVersionCurrent);
 }
 
 void testThirdTokenFeeSurvivesLoad() {

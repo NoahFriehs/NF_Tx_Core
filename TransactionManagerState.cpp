@@ -1,5 +1,8 @@
 // TransactionManager: save / load, the state blob and the restore-from-data setters.
 
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <unordered_set>
 #include <chrono>
 #include <thread>
@@ -14,6 +17,29 @@
 #include <map>
 
 std::atomic<bool> TransactionManager::keepOnDisk_{true};
+
+namespace {
+
+std::atomic<int64_t> lastSaveNumber{0};
+
+//! The time in ms, but never one given before: two saves can fall into one moment, or the clock be set back.
+int64_t nextSaveNumber() {
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+    int64_t last = lastSaveNumber.load();
+    int64_t next;
+    do next = std::max(last + 1, now); while (!lastSaveNumber.compare_exchange_weak(last, next));
+    return next;
+}
+
+void sawSaveNumber(int64_t number) {
+    // A damaged one must not push the next past the end of the type.
+    if (number <= 0 || number > (int64_t{1} << 53)) return;
+    int64_t last = lastSaveNumber.load();
+    while (last < number && !lastSaveNumber.compare_exchange_weak(last, number)) {}
+}
+
+} // namespace
 
 bool TransactionManager::saveData(const std::string &dirPath) {
     if (!keepOnDisk_) return true;
@@ -35,6 +61,7 @@ bool TransactionManager::saveData(const std::string &dirPath) {
 
     auto state = getTransactionManagerState();
     state.restoredBase = restoredBase_;
+    state.saveNumber = nextSaveNumber();
     // Also the rows whose wallet copies all differ from them (a swap's copies
     // carry the moved cost as their EUR value): the load cannot rebuild those.
     auto collectUnbooked = [](const std::vector<BaseTransaction> &bucket,
@@ -82,8 +109,8 @@ bool TransactionManager::saveData(const std::string &dirPath) {
     const std::string walletsPath = dirPath + "wallets";
     const std::string cardWalletsPath = dirPath + "cardWallets";
     const std::string statePath = dirPath + "state";
-    const bool staged = BinaryUtil::writeWalletStore(walletsPath, walletStructVector, true) &&
-                        BinaryUtil::writeWalletStore(cardWalletsPath, cardWalletStructVector, true) &&
+    const bool staged = BinaryUtil::writeWalletStore(walletsPath, walletStructVector, true, state.saveNumber) &&
+                        BinaryUtil::writeWalletStore(cardWalletsPath, cardWalletStructVector, true, state.saveNumber) &&
                         BinaryUtil::writeStateFile(statePath, state, true);
     if (!staged) BinaryUtil::discardStaged({walletsPath, cardWalletsPath, statePath});
     const bool ok = staged && BinaryUtil::commitStaged({walletsPath, cardWalletsPath, statePath});
@@ -142,22 +169,26 @@ bool TransactionManager::loadData(const std::string &dirPath) {
     // v3/v4 files are read as-is (the record layout follows each file's
     // own version byte); legacy v2 files (same long double ABI) are
     // converted, and any pre-v4 store is re-saved in v4 on the next store.
+    int64_t walletNumber = 0, cardNumber = 0;
     const int stateVersion = BinaryUtil::readStateFile(dirPath + "state", state);
-    const int walletVersion = BinaryUtil::readWalletStore(dirPath + "wallets", walletStructVector);
-    const int cardVersion = BinaryUtil::readWalletStore(dirPath + "cardWallets", cardWalletStructVector);
+    const int walletVersion = BinaryUtil::readWalletStore(dirPath + "wallets", walletStructVector, &walletNumber);
+    const int cardVersion = BinaryUtil::readWalletStore(dirPath + "cardWallets", cardWalletStructVector, &cardNumber);
 
     // A healthy store has ALL THREE files read clean (saveData writes the
-    // set atomically). Any other combination - a file missing, or a
+    // set atomically) and of ONE save: a rename that failed in between
+    // leaves files of two. Any other combination - a file missing, or a
     // MID-RECORD failure (the reader returns 0 + an error log) - is an
     // inconsistent store: treat it as absent instead of loading a
     // half-state. The app's guarded re-import is the recovery (the
     // fast-start re-parse).
-    if (stateVersion == 0 || walletVersion == 0 || cardVersion == 0) {
+    const bool oneSave = state.saveNumber == walletNumber && state.saveNumber == cardNumber;
+    for (const int64_t number: {state.saveNumber, walletNumber, cardNumber}) sawSaveNumber(number);
+    if (stateVersion == 0 || walletVersion == 0 || cardVersion == 0 || !oneSave) {
         if (stateVersion > 0 || walletVersion > 0 || cardVersion > 0) {
             FileLog::e("TransactionManager",
                        "Save store inconsistent (versions state/wallets/cardWallets: " +
                        std::to_string(stateVersion) + "/" + std::to_string(walletVersion) +
-                       "/" + std::to_string(cardVersion) + "); treating the store as absent");
+                       "/" + std::to_string(cardVersion) + (oneSave ? "" : ", files of different saves") + "); treating the store as absent");
         }
         // The rows come back from the files; the sheet has no other source,
         // so it survives whenever its own file reads.

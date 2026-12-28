@@ -70,11 +70,13 @@ double syntheticPrice(const std::string &key) {
     return 0.5 + (h % 100000) / 100.0;
 }
 
+// Without the last 8 bytes: the number of the save, which is another in every run.
 unsigned long long fnv1a(const std::string &path) {
     std::ifstream in(path, std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(in)), {});
+    bytes.resize(bytes.size() < 8 ? 0 : bytes.size() - 8);
     unsigned long long h = 1469598103934665603ull;
-    char c;
-    while (in.get(c)) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    for (const char c: bytes) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
     return h;
 }
 

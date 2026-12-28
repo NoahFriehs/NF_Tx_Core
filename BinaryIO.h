@@ -31,10 +31,13 @@ inline constexpr uint8_t kVersionV7 = 7;
 // The transaction record gained a second trailing string - a bank
 // row's party (MappedCsv::partyValue). Older rows read with "".
 inline constexpr uint8_t kVersionV8 = 8;
-// Current: + one byte in the record, what a copy of a row stands for
+// + one byte in the record, what a copy of a row stands for
 // (CopyRole). Older rows get it guessed on load.
 inline constexpr uint8_t kVersionV9 = 9;
-inline constexpr uint8_t kVersionCurrent = kVersionV9;
+// Current: every file ends with the number of the save it belongs to (the
+// records unchanged from v9). Older files have none.
+inline constexpr uint8_t kVersionV10 = 10;
+inline constexpr uint8_t kVersionCurrent = kVersionV10;
 
 // The transaction record layout of a readable file version (v2 is
 // converted struct-by-struct and never reaches the record reader).
@@ -188,6 +191,15 @@ public:
     // Native-endian read of a field that v2 stored as a raw struct member.
     bool nativeUint64(uint64_t &v) {
         return raw(&v, sizeof(v));
+    }
+
+    bool i64(int64_t &v) {
+        unsigned char b[8];
+        if (!raw(b, 8)) return false;
+        uint64_t bits = 0;
+        for (int i = 0; i < 8; i++) bits |= static_cast<uint64_t>(b[i]) << (8 * i);
+        v = static_cast<int64_t>(bits);
+        return true;
     }
 
     bool i32(int32_t &v) {

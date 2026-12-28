@@ -178,7 +178,9 @@ void testCardFixture() {
             twins[i].balance = 10.0 * (i + 1);
             twins[i].moneySpent = -10.0 * (i + 1);
         }
-        CHECK(BinaryUtil::writeWalletStore(dir + "cardWallets", twins));
+        TransactionManagerState state;
+        CHECK(BinaryUtil::readStateFile(dir + "state", state) > 0);
+        CHECK(BinaryUtil::writeWalletStore(dir + "cardWallets", twins, false, state.saveNumber));
         TransactionManager twinsBack;
         twinsBack.loadData(dir);
         CHECK(twinsBack.getCardWallets().size() == 2);

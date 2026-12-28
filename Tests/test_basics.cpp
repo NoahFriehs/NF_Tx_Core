@@ -647,10 +647,10 @@ void testBinaryUtil() {
         CHECK(walletCounter == 0);
     }
 
-    // empty store: header + zero count is a complete file
+    // empty store: header + zero count + the save's number is a complete file
     {
         CHECK(BinaryUtil::writeWalletStore(dir + "empty", {}));
-        CHECK(std::filesystem::file_size(dir + "empty") == 5 + 4);
+        CHECK(std::filesystem::file_size(dir + "empty") == 5 + 4 + 8);
         std::vector<WalletStruct> in;
         CHECK(BinaryUtil::readWalletStore(dir + "empty", in) == BinaryUtil::kVersionCurrent);
         CHECK(in.empty());

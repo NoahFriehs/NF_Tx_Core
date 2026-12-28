@@ -2,6 +2,7 @@
 #ifndef NF_TX_CORE_STRUCTS_H
 #define NF_TX_CORE_STRUCTS_H
 
+#include <cstdint>
 #include <string>
 #include <ctime>
 #include <sstream>
@@ -369,6 +370,8 @@ struct TransactionManagerState {
     bool restoredBase = false;
     std::vector<TransactionStruct> unbookedTransactions = {};
     std::vector<TransactionStruct> unbookedCardTransactions = {};
+    // v10: the save the file belongs to; the wallet files carry the same. 0 = an older file.
+    int64_t saveNumber = 0;
 };
 
 #endif //NF_TX_CORE_STRUCTS_H

@@ -148,10 +148,11 @@ void discardStaged(std::initializer_list<std::string> paths) {
 }
 
 bool writeWalletStore(const std::string &path, const std::vector<WalletStruct> &in,
-                      bool stageOnly) {
-    return writeFileCurrent(path, [&in](Writer &w) {
+                      bool stageOnly, int64_t saveNumber) {
+    return writeFileCurrent(path, [&in, saveNumber](Writer &w) {
         w.count(in.size());
         for (const auto &wallet: in) writeWallet(w, wallet);
+        w.i64(saveNumber);
         return w.ok();
     }, stageOnly);
 }
@@ -178,12 +179,15 @@ bool writeStateFile(const std::string &path, const TransactionManagerState &st,
             w.count(rows->size());
             for (const auto &tx: *rows) writeTransaction(w, toTransactionData(tx));
         }
+        w.i64(st.saveNumber);
         return w.ok();
     }, stageOnly);
 }
 
-int readWalletStore(const std::string &path, std::vector<WalletStruct> &out) {
+int readWalletStore(const std::string &path, std::vector<WalletStruct> &out, int64_t *saveNumber) {
     out.clear();
+    int64_t number = 0;
+    if (saveNumber != nullptr) *saveNumber = 0;
     Reader r;
     if (!r.open(path)) return 0;
     const int version = r.peekVersion();
@@ -213,6 +217,8 @@ int readWalletStore(const std::string &path, std::vector<WalletStruct> &out) {
             }
             out.push_back(std::move(w));
         }
+        if (complete && version >= kVersionV10) complete = r.i64(number);
+        if (saveNumber != nullptr) *saveNumber = number;
         if (!complete || !r.ok()) {
             FileLog::e("BinaryUtil",
                        "Wallet store " + path + " (v" + std::to_string(version) +
@@ -254,6 +260,7 @@ int readStateFile(const std::string &path, TransactionManagerState &st) {
     // (v3/v4 read it as the empty default - the in-memory upgrade).
     st.balanceSheetText.clear();
     st.restoredBase = false;
+    st.saveNumber = 0;
     st.unbookedTransactions.clear();
     st.unbookedCardTransactions.clear();
     if (version >= kVersionV3) {
@@ -301,6 +308,7 @@ int readStateFile(const std::string &path, TransactionManagerState &st) {
                 }
             }
         }
+        if (version >= kVersionV10 && !r.i64(st.saveNumber)) return 0;
         if (!r.ok()) return 0;
     } else {
         V2::State v;

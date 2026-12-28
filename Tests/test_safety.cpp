@@ -573,6 +573,68 @@ void testNamelessCardPaymentRestores() {
     checkThrows([&] { card.parseCard(",Shop,EUR,-20,,,EUR,-20,-22,,"); });
 }
 
+// Three files are one save. A rename that failed in between, or a backup that
+// brought one of them back, leaves files of two saves side by side.
+void testFilesOfTwoSavesAreNoSave() {
+    SECTION("save: files of two saves are an inconsistent store, the entries stay");
+    const std::string dir = (std::filesystem::temp_directory_path() / "nf_two_saves").string() + "/";
+    const std::string first = dir + "first/", second = dir + "second/", mixed = dir + "mixed/";
+    const std::vector<std::string> names{"wallets", "cardWallets", "state"};
+    std::filesystem::remove_all(dir);
+    const auto fill = [&](const std::filesystem::path &from) {
+        std::filesystem::remove_all(mixed);
+        std::filesystem::create_directories(mixed);
+        for (const auto &name: names) std::filesystem::copy_file(from / name, mixed + name);
+    };
+    std::vector<std::string> data{blockPitHeader(), bpLine("01.01.2026 10:00:00", "Kraken", "Deposit", "", "", "ETH", "1")};
+    auto older = buildTmFromBlockPitLines(data);
+    older->setBalanceSheetText("A;a1;Old house;REAL_ESTATE;1;2025-06-15T14:05:09;-");
+    CHECK(older->saveData(first));
+    data.push_back(bpLine("02.01.2026 10:00:00", "Kraken", "Deposit", "", "", "ETH", "2"));
+    auto newer = buildTmFromBlockPitLines(data);
+    newer->setBalanceSheetText("A;a1;House;REAL_ESTATE;2;2025-06-15T14:05:09;-");
+    CHECK(newer->saveData(second));
+    for (const auto &stale: names) {
+        fill(second);
+        std::filesystem::copy_file(first + stale, mixed + stale, std::filesystem::copy_options::overwrite_existing);
+        TransactionManager tm;
+        CHECK(!tm.loadData(mixed));
+        CHECK(tm.getTransactions().empty());
+        CHECK(tm.getBalanceSheetText() == (stale == "state" ? older : newer)->getBalanceSheetText());
+        // The next save is whole again.
+        CHECK(newer->saveData(mixed));
+        CHECK(tm.loadData(mixed));
+        CHECK(tm.getTransactions().size() == 2);
+    }
+
+    SECTION("save: an upgrade cut off between the files is one of them");
+    const auto v9 = std::filesystem::path(NF_TX_CORE_TEST_DATA_DIR) / "save_v9";
+    for (const auto &stale: names) {
+        fill(second);
+        std::filesystem::copy_file(v9 / stale, mixed + stale, std::filesystem::copy_options::overwrite_existing);
+        TransactionManager tm;
+        CHECK(!tm.loadData(mixed));
+    }
+
+    SECTION("save: a whole v9 save has no number and loads");
+    fill(v9);
+    TransactionManager old;
+    CHECK(old.loadData(mixed));
+    CHECK(old.getTransactions().size() == 2);
+    CHECK(old.getBalanceSheetText() == newer->getBalanceSheetText());
+    CHECK(old.saveData(mixed));
+    TransactionManagerState state;
+    CHECK(BinaryUtil::readStateFile(mixed + "state", state) == BinaryUtil::kVersionCurrent);
+    CHECK(old.loadData(mixed));
+
+    SECTION("save: two saves in one moment have two numbers");
+    CHECK(newer->saveData(first));
+    CHECK(newer->saveData(second));
+    std::filesystem::copy_file(first + "wallets", second + "wallets", std::filesystem::copy_options::overwrite_existing);
+    CHECK(!old.loadData(second));
+    std::filesystem::remove_all(dir);
+}
+
 void testUnknownSheetKindSurvives() {
     SECTION("sheet: a line of a kind only a later build knows is kept and written back");
     BalanceSheet sheet;
@@ -609,6 +671,7 @@ void testSafety() {
     testOldTextWithoutItsEnd();
     testNamelessCardPaymentRestores();
     testUnknownSheetKindSurvives();
+    testFilesOfTwoSavesAreNoSave();
     testTradeWithoutSides();
     testSheetTextsSurviveLoad();
     testOwnExportRestore();

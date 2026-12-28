@@ -45,12 +45,15 @@
 //        counterparty IBAN, SEPA mandate + creditor, the own account;
 //        MappedCsv::partyValue). Older rows read with an empty party; only
 //        a re-import of the bank file fills it.
-//   v9 - current: one more byte, what a copy of a row stands for in its
+//   v9 - one more byte, what a copy of a row stands for in its
 //        wallet (CopyRole). TransactionManager::guessCopyRoles fills it for
 //        older rows on load.
+//   v10 - current: each of the three files ends with the number of the save
+//        it belongs to (i64), so files of two saves side by side are told
+//        from one save. A v9 file has none; beside a v10 one it is stale.
 //
-// Legacy v2 to v8 files are READ (so user data survives an app update) and
-// re-saved in v9 on the next store. A wallet store that fails MID-RECORD
+// Legacy v2 to v9 files are READ (so user data survives an app update) and
+// re-saved in v10 on the next store. A wallet store that fails MID-RECORD
 // reads as UNREADABLE (0 + an error log; the loader treats the store as
 // absent) - never as a silent half-state. The app's guarded re-import is
 // the recovery (the fast-start re-parse).
@@ -82,13 +85,15 @@ void discardStaged(std::initializer_list<std::string> paths);
 
 //! Atomic writes in the current version. [stageOnly] stops before the
 //! rename (commitStaged does it).
-bool writeWalletStore(const std::string &path, const std::vector<WalletStruct> &in, bool stageOnly = false);
+bool writeWalletStore(const std::string &path, const std::vector<WalletStruct> &in, bool stageOnly = false,
+                      int64_t saveNumber = 0);
 
 bool writeStateFile(const std::string &path, const TransactionManagerState &st, bool stageOnly = false);
 
 // Returns the version that was read (2 to kVersionCurrent) or 0 (missing/invalid, or a
 // MID-RECORD failure -> out empty).
-int readWalletStore(const std::string &path, std::vector<WalletStruct> &out);
+//! [saveNumber] gets the number of the save the file belongs to, 0 before v10.
+int readWalletStore(const std::string &path, std::vector<WalletStruct> &out, int64_t *saveNumber = nullptr);
 
 // Returns the version that was read (2 to kVersionCurrent) or 0 (out left default).
 int readStateFile(const std::string &path, TransactionManagerState &st);
