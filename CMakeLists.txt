@@ -54,6 +54,7 @@ set(NF_TX_CORE_SOURCES
         TransactionManager.cpp
         TransactionManagerAppend.cpp
         TransactionManagerBrokers.cpp
+        TransactionManagerMapped.cpp
         TransactionManagerLedger.cpp
         TransactionManagerRestore.cpp
         TransactionManagerSeries.cpp

@@ -558,149 +558,180 @@ struct Computation {
         return legsOfRow[e.id] == 3 ? "r" + std::to_string(e.id) : "m" + std::to_string(e.minute);
     }
 
+    //! The day and tax year of the event being booked, as the figures name them.
+    struct When {
+        std::string day;
+        int year;
+        std::string y4;
+    };
+
     void book(const Event &e) {
-        const std::string day = dayOf(e.date);
         const int year = e.date.tm_year + 1900;
-        const std::string y4 = std::to_string(year);
+        const When at{dayOf(e.date), year, std::to_string(year)};
         bookYear = year;
         bookId = e.id;
         closeYearsBefore(year);
         bookDatedBefore(e.day);
-        if (e.kind == Kind::TaxPaid && e.cryptoTax) {
-            const double paid = eur(e.value, e.valueCur, e.priceDay);
-            years[year].withheld += paid;
-            if (e.domestic) {
-                years[year].domestic = true;
-                years[year].domesticWithheld += paid;
+        if (e.kind == Kind::TaxPaid && e.cryptoTax) bookCryptoTax(e, at);
+        else if (e.kind == Kind::SecBuy || e.kind == Kind::SecSell || e.kind == Kind::Dividend ||
+                 e.kind == Kind::Interest || e.kind == Kind::TaxPaid) bookSecurity(e, at);
+        else bookCoin(e, at);
+    }
+
+    //! Tax a crypto broker here withheld.
+    void bookCryptoTax(const Event &e, const When &at) {
+        const auto &[day, year, y4] = at;
+        const double paid = eur(e.value, e.valueCur, e.priceDay);
+        years[year].withheld += paid;
+        if (e.domestic) {
+            years[year].domestic = true;
+            years[year].domesticWithheld += paid;
+        }
+        note("TAXPAID:" + y4, e.id);
+    }
+
+    void bookSecurity(const Event &e, const When &at) {
+        SecYear &sy = secYears[at.year];
+        Position &p = positions[e.coin][e.wallet];
+        Scope &scope = e.domestic || (e.broker && e.day >= kWithheldFromDay) ? sy.domestic : sy.foreign;
+        scope.any = true;
+        switch (e.kind) {
+            case Kind::SecBuy:
+                bookSecurityBuy(e, at, p);
+                break;
+            case Kind::SecSell:
+                bookSecuritySale(e, at, sy, p, scope);
+                break;
+            case Kind::Dividend:
+            case Kind::Interest:
+                bookSecurityIncome(e, at, sy, scope);
+                break;
+            case Kind::TaxPaid:
+                bookSecurityTax(e, at, sy, p, scope);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void bookSecurityBuy(const Event &e, const When &at, Position &p) {
+        const auto &[day, year, y4] = at;
+        const double cost = eur(e.value, e.valueCur, e.priceDay, &p.unpriced);
+        const long newFrom = kindOf(e.coin) == AssetKind::Derivative ? kNewDerivativesFromDay : kNewSharesFromDay;
+        if (e.split) {
+            // New shares of a split are as old as the ones they split.
+            if (p.qty > 1e-9) p.altQty += e.qty * p.altQty / p.qty;
+        } else if (e.day < newFrom) {
+            p.altQty += e.qty;
+        }
+        p.qty += e.qty;
+        (!e.split && e.day < newFrom ? p.altCost : p.cost) += cost;
+        p.domestic = e.domestic;
+        p.broker = e.broker;
+        noteHeldOwn(e.coin, p, year, e.day);
+    }
+
+    void bookSecuritySale(const Event &e, const When &at, SecYear &sy, Position &p, Scope &scope) {
+        const auto &[day, year, y4] = at;
+        const double proceeds = eur(e.value, e.valueCur, e.priceDay);
+        // This depot's average first; a shortfall from the
+        // ISIN's other depots (a transfer the files do not show).
+        double sold = 0, basis = 0, altSold = 0, altBasis = 0;
+        auto sellFrom = [&](Position &from) {
+            double part = std::min(e.qty - sold, std::max(0.0, from.qty));
+            const double alt = std::min(part, from.altQty);
+            if (alt > 0) {
+                const double cost = from.altCost * alt / from.altQty;
+                from.altCost -= cost;
+                from.altQty -= alt;
+                from.qty -= alt;
+                altSold += alt;
+                altBasis += cost;
+                sold += alt;
+                part -= alt;
             }
+            const double cost = part > 0 ? from.cost * part / from.newQty() : 0;
+            if (part > 0) inflatedBy(year, from.unpriced);
+            from.cost -= cost;
+            from.qty -= part;
+            if (from.qty <= 1e-9) from = Position{};
+            sold += part;
+            basis += cost;
+        };
+        sellFrom(p);
+        for (auto &[depot, other]: positions[e.coin]) {
+            if (e.qty - sold <= 1e-9) break;
+            if (depot != e.wallet) sellFrom(other);
+        }
+        if (e.qty - sold > 1e-9) {
+            uncovered[e.coin] += e.qty - sold;
+            ++uncoveredSales[year];
+        }
+        auto sale = [&](double qty, double share, double cost, const std::string &tag) {
+            secDisposals.push_back("TSD;" + day + ";" + e.coin + ";" + num(qty) + ";" + num(share) + ";" +
+                                   num(cost) + ";" + num(share - cost) + ";" + tag);
+        };
+        const double altShare = altSold > 0 ? proceeds * altSold / e.qty : 0;
+        if (altSold > 0) sale(altSold, altShare, altBasis, "ALT");
+        ++sy.disposals;
+        if (e.qty - altSold > 1e-9) {
+            const double share = proceeds - altShare;
+            const double gain = share - basis;
+            if (gain >= 0) sy.gains += gain; else sy.losses += -gain;
+            if (gain >= 0) scope.gains += gain; else scope.losses += -gain;
+            if (kindOf(e.coin) == AssetKind::Derivative)
+                (gain >= 0 ? scope.derivGains : scope.derivLosses) += std::fabs(gain);
+            if (e.statementSale && gain > 0.005 && e.day >= kWithheldFromDay) taxedSales.push_back({year, e.day});
+            const int kz = E1kv::securitySaleKennzahl(year, &scope == &sy.domestic,
+                                                      kindOf(e.coin) == AssetKind::Derivative, gain);
+            sale(e.qty - altSold, share, basis, kz > 0 ? std::to_string(kz) : "-");
+        }
+        note("SSELL:" + y4, e.id);
+        if (e.qty - sold > 1e-9) note("UNCOVERED:" + e.coin, e.id);
+    }
+
+    void bookSecurityIncome(const Event &e, const When &at, SecYear &sy, Scope &scope) {
+        const auto &[day, year, y4] = at;
+        const bool interest = e.kind == Kind::Interest;
+        double gross = eur(e.value, e.valueCur, e.priceDay);
+        if (e.net && e.day >= kWithheldFromDay) {
+            // The statement credits the income NET of the KESt
+            // (no tax row of its own): gross it up, the
+            // difference is tax already paid.
+            const double net = gross;
+            gross = grossOf(e, net);
+            sy.withheld += gross - net;
+            scope.withheld += gross - net;
             note("TAXPAID:" + y4, e.id);
-            return;
         }
-        if (e.kind == Kind::SecBuy || e.kind == Kind::SecSell || e.kind == Kind::Dividend ||
-            e.kind == Kind::Interest || e.kind == Kind::TaxPaid) {
-            SecYear &sy = secYears[year];
-            Position &p = positions[e.coin][e.wallet];
-            Scope &scope = e.domestic || (e.broker && e.day >= kWithheldFromDay) ? sy.domestic : sy.foreign;
-            scope.any = true;
-            switch (e.kind) {
-                case Kind::SecBuy: {
-                    const double cost = eur(e.value, e.valueCur, e.priceDay, &p.unpriced);
-                    const long newFrom = kindOf(e.coin) == AssetKind::Derivative ? kNewDerivativesFromDay : kNewSharesFromDay;
-                    if (e.split) {
-                        // New shares of a split are as old as the ones they split.
-                        if (p.qty > 1e-9) p.altQty += e.qty * p.altQty / p.qty;
-                    } else if (e.day < newFrom) {
-                        p.altQty += e.qty;
-                    }
-                    p.qty += e.qty;
-                    (!e.split && e.day < newFrom ? p.altCost : p.cost) += cost;
-                    p.domestic = e.domestic;
-                    p.broker = e.broker;
-                    noteHeldOwn(e.coin, p, year, e.day);
-                    break;
-                }
-                case Kind::SecSell: {
-                    const double proceeds = eur(e.value, e.valueCur, e.priceDay);
-                    // This depot's average first; a shortfall from the
-                    // ISIN's other depots (a transfer the files do not show).
-                    double sold = 0, basis = 0, altSold = 0, altBasis = 0;
-                    auto sellFrom = [&](Position &from) {
-                        double part = std::min(e.qty - sold, std::max(0.0, from.qty));
-                        const double alt = std::min(part, from.altQty);
-                        if (alt > 0) {
-                            const double cost = from.altCost * alt / from.altQty;
-                            from.altCost -= cost;
-                            from.altQty -= alt;
-                            from.qty -= alt;
-                            altSold += alt;
-                            altBasis += cost;
-                            sold += alt;
-                            part -= alt;
-                        }
-                        const double cost = part > 0 ? from.cost * part / from.newQty() : 0;
-                        if (part > 0) inflatedBy(year, from.unpriced);
-                        from.cost -= cost;
-                        from.qty -= part;
-                        if (from.qty <= 1e-9) from = Position{};
-                        sold += part;
-                        basis += cost;
-                    };
-                    sellFrom(p);
-                    for (auto &[depot, other]: positions[e.coin]) {
-                        if (e.qty - sold <= 1e-9) break;
-                        if (depot != e.wallet) sellFrom(other);
-                    }
-                    if (e.qty - sold > 1e-9) {
-                        uncovered[e.coin] += e.qty - sold;
-                        ++uncoveredSales[year];
-                    }
-                    auto sale = [&](double qty, double share, double cost, const std::string &tag) {
-                        secDisposals.push_back("TSD;" + day + ";" + e.coin + ";" + num(qty) + ";" + num(share) + ";" +
-                                               num(cost) + ";" + num(share - cost) + ";" + tag);
-                    };
-                    const double altShare = altSold > 0 ? proceeds * altSold / e.qty : 0;
-                    if (altSold > 0) sale(altSold, altShare, altBasis, "ALT");
-                    ++sy.disposals;
-                    if (e.qty - altSold > 1e-9) {
-                        const double share = proceeds - altShare;
-                        const double gain = share - basis;
-                        if (gain >= 0) sy.gains += gain; else sy.losses += -gain;
-                        if (gain >= 0) scope.gains += gain; else scope.losses += -gain;
-                        if (kindOf(e.coin) == AssetKind::Derivative)
-                            (gain >= 0 ? scope.derivGains : scope.derivLosses) += std::fabs(gain);
-                        if (e.statementSale && gain > 0.005 && e.day >= kWithheldFromDay) taxedSales.push_back({year, e.day});
-                        const int kz = E1kv::securitySaleKennzahl(year, &scope == &sy.domestic,
-                                                                  kindOf(e.coin) == AssetKind::Derivative, gain);
-                        sale(e.qty - altSold, share, basis, kz > 0 ? std::to_string(kz) : "-");
-                    }
-                    note("SSELL:" + y4, e.id);
-                    if (e.qty - sold > 1e-9) note("UNCOVERED:" + e.coin, e.id);
-                    break;
-                }
-                case Kind::Dividend:
-                case Kind::Interest: {
-                    const bool interest = e.kind == Kind::Interest;
-                    double gross = eur(e.value, e.valueCur, e.priceDay);
-                    if (e.net && e.day >= kWithheldFromDay) {
-                        // The statement credits the income NET of the KESt
-                        // (no tax row of its own): gross it up, the
-                        // difference is tax already paid.
-                        const double net = gross;
-                        gross = grossOf(e, net);
-                        sy.withheld += gross - net;
-                        scope.withheld += gross - net;
-                        note("TAXPAID:" + y4, e.id);
-                    }
-                    (interest ? sy.interest : sy.dividends) += gross;
-                    (interest ? scope.interest : e.fund ? scope.fundDistributions : scope.dividends) += gross;
-                    if (e.net && !interest && !e.fund) scope.netDividends += gross;
-                    note((interest ? "INT:" : "DIV:") + y4, e.id);
-                    break;
-                }
-                case Kind::TaxPaid: {
-                    const double paid = eur(e.value, e.valueCur, e.priceDay);
-                    sy.withheld += paid;
-                    scope.withheld += paid;
-                    // The KESt withheld on a deemed distribution stands for
-                    // the distribution itself: count the income it taxed.
-                    if (e.deemedTax && (e.domestic || e.day >= kWithheldFromDay)) {
-                        sy.deemed += paid / kRate;
-                        scope.deemed += paid / kRate;
-                        // Taxed now, so a later sale must not tax it again.
-                        if (p.qty > 1e-9) {
-                            p.cost += paid / kRate * p.newQty() / p.qty;
-                            lastPerShare[e.coin] = {paid / kRate / p.qty, day};
-                        }
-                    }
-                    if (e.brokerTaxRow) taxRowDays.insert(e.day);
-                    note("TAXPAID:" + y4, e.id);
-                    break;
-                }
-                default:
-                    break;
+        (interest ? sy.interest : sy.dividends) += gross;
+        (interest ? scope.interest : e.fund ? scope.fundDistributions : scope.dividends) += gross;
+        if (e.net && !interest && !e.fund) scope.netDividends += gross;
+        note((interest ? "INT:" : "DIV:") + y4, e.id);
+    }
+
+    void bookSecurityTax(const Event &e, const When &at, SecYear &sy, Position &p, Scope &scope) {
+        const auto &[day, year, y4] = at;
+        const double paid = eur(e.value, e.valueCur, e.priceDay);
+        sy.withheld += paid;
+        scope.withheld += paid;
+        // The KESt withheld on a deemed distribution stands for
+        // the distribution itself: count the income it taxed.
+        if (e.deemedTax && (e.domestic || e.day >= kWithheldFromDay)) {
+            sy.deemed += paid / kRate;
+            scope.deemed += paid / kRate;
+            // Taxed now, so a later sale must not tax it again.
+            if (p.qty > 1e-9) {
+                p.cost += paid / kRate * p.newQty() / p.qty;
+                lastPerShare[e.coin] = {paid / kRate / p.qty, day};
             }
-            return;
         }
+        if (e.brokerTaxRow) taxRowDays.insert(e.day);
+        note("TAXPAID:" + y4, e.id);
+    }
+
+    void bookCoin(const Event &e, const When &at) {
+        const auto &[day, year, y4] = at;
         Holding &h = holdings[e.coin][e.wallet];
         // The taxpayer's choice for the year: Neu sold before Alt (new regime only).
         const bool neuFirstSale = e.day >= kOldRegimeEndDay && neuFirst.count(year) > 0;
@@ -711,73 +742,20 @@ struct Computation {
                 acquire(h, e.day, e.qty, cost, false, unpriced);
                 break;
             }
-            case Kind::Income: {
-                // Taxed on receipt at its value then, which is also its cost.
-                Unpriced unpriced;
-                const double value = valueOf(e, unpriced);
-                acquire(h, e.day, e.qty, value, false, unpriced);
-                years[year].income += value;
-                if (e.domestic) {
-                    years[year].domestic = true;
-                    years[year].domesticIncome += value;
-                }
-                note("INCOME:" + y4, e.id);
+            case Kind::Income:
+                bookCoinIncome(e, at, h);
                 break;
-            }
             case Kind::Reward:
                 acquire(h, e.day, e.qty, 0, false);
                 ++years[year].rewards;
                 if (e.day < kOldRegimeEndDay) ++years[year].oldRewards;
                 note("REWARD:" + y4, e.id);
                 break;
-            case Kind::TransferIn: {
-                const Received *mark = e.split ? nullptr : detail::markOf(received, e);
-                if (mark != nullptr && mark->gift) {
-                    // The donor's cost and day carry over; without them the
-                    // whole sale counts as gain until the user enters them.
-                    if (mark->basisEur >= 0 && !mark->acqDay.empty()) {
-                        std::tm acq{};
-                        std::sscanf(mark->acqDay.c_str(), "%d-%d-%d", &acq.tm_year, &acq.tm_mon, &acq.tm_mday);
-                        acq.tm_year -= 1900;
-                        acq.tm_mon -= 1;
-                        acquire(h, DateUtil::epochDay(acq), e.qty, mark->basisEur, false);
-                    } else {
-                        acquire(h, e.day, e.qty, 0, false);
-                        giftBasis.insert(e.coin + ";" + day);
-                    }
-                    note("GIFT:" + y4, e.id);
-                    break;
-                }
-                Unpriced unpriced;
-                const double value = valueOf(e, unpriced);
-                acquire(h, e.day, e.qty, value, false, unpriced);
-                if (mark != nullptr) {
-                    // A payment: income at the arrival value, which is its basis.
-                    paidIn[year] += value;
-                    note("PAIDIN:" + y4, e.id);
-                    break;
-                }
-                // No withdrawal of the user's own pairs with it: coins from
-                // outside the files, valued on arrival.
-                if (!e.split) {
-                    ++unpairedIn[year];
-                    note("UNPAIREDIN:" + y4, e.id);
-                }
+            case Kind::TransferIn:
+                bookTransferIn(e, at, h);
                 break;
-            }
             case Kind::TransferOut:
-                // A move takes out only its fee; its lots keep their days
-                // and cost in the wallet they reach.
-                if (e.qty > 0) take(e.coin, e.wallet, e.qty, std::numeric_limits<long>::max(), false);
-                if (e.moved && e.moveQty > 0 && e.moveTo != e.wallet) {
-                    auto &pools = holdings[e.coin];
-                    double left = moveLots(pools[e.wallet], pools[e.moveTo], e.moveQty);
-                    for (auto &[other, from]: pools) {
-                        if (left <= 0) break;
-                        if (other != e.wallet && other != e.moveTo) left = moveLots(from, pools[e.moveTo], left);
-                    }
-                }
-                if (e.moved) note("MOVE:" + y4, e.id);
+                bookTransferOut(e, at);
                 break;
             case Kind::Ignore:
                 if (e.moved) note("MOVE:" + y4, e.id);
@@ -785,90 +763,17 @@ struct Computation {
             case Kind::SwapOut: {
                 SwapGroup &g = swaps[swapKey(e)];
                 g.outSeen = true;
-                double &carried = g.carried;
-                if (e.day >= kOldRegimeEndDay) {
-                    g.realizes = false;
-                    const Consumed c = take(e.coin, e.wallet, e.qty, std::numeric_limits<long>::max(), neuFirstSale);
-                    carried += c.neuBasis;
-                    Unpriced unpriced = c.unpriced;
-                    if (c.altQty > 0) {
-                        // Alt swapped: a (tax-free) sale at the market value,
-                        // which is the in coin's cost (EStR Rz 6103k).
-                        const double value = marketValue(e, unpriced);
-                        Consumed alt;
-                        alt.altQty = c.altQty;
-                        alt.altCost = c.altCost;
-                        Year &y = years[year];
-                        ++y.disposals;
-                        note("SELL:" + y4, e.id);
-                        realize(e, day, value, alt, y);
-                        carried += value * c.altQty / e.qty;
-                    }
-                    g.unpriced.insert(unpriced.begin(), unpriced.end());
-                    if (c.uncovered > 0) {
-                        uncovered[e.coin] += c.uncovered;
-                        note("UNCOVERED:" + e.coin, e.id);
-                    }
-                    break;
-                }
-                // Old regime: a swap is a sale at the out coin's market value.
-                g.realizes = true;
-                Consumed c = take(e.coin, e.wallet, e.qty, DateUtil::sameDayYearBefore(e.day), false);
-                // With the option a Neu swap is tax-neutral: its basis carries,
-                // only Alt coins in it are sold and need the market value.
-                const bool neutral = option2022 && e.day >= kOptionFromDay;
-                Unpriced unpriced;
-                Year &y = years[year];
-                double value = 0;
-                if (!neutral || c.altQty + c.specAltQty > 0) {
-                    value = marketValue(e, unpriced);
-                    ++y.disposals;
-                    note("SELL:" + y4, e.id);
-                }
-                if (neutral) {
-                    const double neuShare = value * (c.neuQty + c.uncovered) / e.qty;
-                    carried += c.neuBasis + (value - neuShare);
-                    if (c.neuQty + c.uncovered > 0) ++y.optionSales;
-                    g.unpriced.insert(c.unpriced.begin(), c.unpriced.end());
-                    Consumed alt = c;
-                    alt.neuQty = alt.uncovered = alt.neuBasis = 0;
-                    realize(e, day, value, alt, y);
-                } else {
-                    carried += value;
-                    realize(e, day, value, c, y);
-                }
-                g.unpriced.insert(unpriced.begin(), unpriced.end());
-                if (c.uncovered > 0) {
-                    uncovered[e.coin] += c.uncovered;
-                    if (!neutral) ++uncoveredSales[year];
-                    note("UNCOVERED:" + e.coin, e.id);
-                }
+                g.realizes = e.day < kOldRegimeEndDay;
+                if (g.realizes) bookOldSwapOut(e, at, g);
+                else bookSwapOut(e, at, g, neuFirstSale);
                 break;
             }
-            case Kind::SwapIn: {
-                // An unpaired credit (no out leg before it) carries nothing.
-                const SwapGroup &g = swaps[swapKey(e)];
-                const double cost = g.outSeen && g.ins > 0 ? g.carried / g.ins : 0;
-                acquire(h, e.day, e.qty, cost, !(g.realizes && g.outSeen), g.unpriced);
+            case Kind::SwapIn:
+                bookSwapIn(e, h);
                 break;
-            }
-            case Kind::Sell: {
-                Unpriced unpriced;
-                const double proceeds = valueOf(e, unpriced);
-                const long specFrom = e.day < kOldRegimeEndDay ? DateUtil::sameDayYearBefore(e.day)
-                                                               : std::numeric_limits<long>::max();
-                const Consumed c = take(e.coin, e.wallet, e.qty, specFrom, neuFirstSale);
-                Year &y = years[year];
-                ++y.disposals;
-                note("SELL:" + y4, e.id);
-                realize(e, day, proceeds, c, y);
-                if (c.uncovered > 0) {
-                    uncovered[e.coin] += c.uncovered;
-                    ++uncoveredSales[year];
-                    note("UNCOVERED:" + e.coin, e.id);
-                }
+            case Kind::Sell:
+                bookSale(e, at, neuFirstSale);
                 break;
-            }
             case Kind::LeftOut:
                 ++leftOut[year];
                 note("LEFTOUT:" + y4, e.id);
@@ -879,6 +784,158 @@ struct Computation {
                 break;
             default:
                 break;
+        }
+    }
+
+    void bookCoinIncome(const Event &e, const When &at, Holding &h) {
+        const auto &[day, year, y4] = at;
+        // Taxed on receipt at its value then, which is also its cost.
+        Unpriced unpriced;
+        const double value = valueOf(e, unpriced);
+        acquire(h, e.day, e.qty, value, false, unpriced);
+        years[year].income += value;
+        if (e.domestic) {
+            years[year].domestic = true;
+            years[year].domesticIncome += value;
+        }
+        note("INCOME:" + y4, e.id);
+    }
+
+    void bookTransferIn(const Event &e, const When &at, Holding &h) {
+        const auto &[day, year, y4] = at;
+        const Received *mark = e.split ? nullptr : detail::markOf(received, e);
+        if (mark != nullptr && mark->gift) {
+            // The donor's cost and day carry over; without them the
+            // whole sale counts as gain until the user enters them.
+            if (mark->basisEur >= 0 && !mark->acqDay.empty()) {
+                std::tm acq{};
+                std::sscanf(mark->acqDay.c_str(), "%d-%d-%d", &acq.tm_year, &acq.tm_mon, &acq.tm_mday);
+                acq.tm_year -= 1900;
+                acq.tm_mon -= 1;
+                acquire(h, DateUtil::epochDay(acq), e.qty, mark->basisEur, false);
+            } else {
+                acquire(h, e.day, e.qty, 0, false);
+                giftBasis.insert(e.coin + ";" + day);
+            }
+            note("GIFT:" + y4, e.id);
+            return;
+        }
+        Unpriced unpriced;
+        const double value = valueOf(e, unpriced);
+        acquire(h, e.day, e.qty, value, false, unpriced);
+        if (mark != nullptr) {
+            // A payment: income at the arrival value, which is its basis.
+            paidIn[year] += value;
+            note("PAIDIN:" + y4, e.id);
+            return;
+        }
+        // No withdrawal of the user's own pairs with it: coins from
+        // outside the files, valued on arrival.
+        if (!e.split) {
+            ++unpairedIn[year];
+            note("UNPAIREDIN:" + y4, e.id);
+        }
+    }
+
+    void bookTransferOut(const Event &e, const When &at) {
+        const auto &[day, year, y4] = at;
+        // A move takes out only its fee; its lots keep their days
+        // and cost in the wallet they reach.
+        if (e.qty > 0) take(e.coin, e.wallet, e.qty, std::numeric_limits<long>::max(), false);
+        if (e.moved && e.moveQty > 0 && e.moveTo != e.wallet) {
+            auto &pools = holdings[e.coin];
+            double left = moveLots(pools[e.wallet], pools[e.moveTo], e.moveQty);
+            for (auto &[other, from]: pools) {
+                if (left <= 0) break;
+                if (other != e.wallet && other != e.moveTo) left = moveLots(from, pools[e.moveTo], left);
+            }
+        }
+        if (e.moved) note("MOVE:" + y4, e.id);
+    }
+
+    //! A swap in the new regime: tax-neutral, the Neu basis carries over.
+    void bookSwapOut(const Event &e, const When &at, SwapGroup &g, bool neuFirstSale) {
+        const auto &[day, year, y4] = at;
+        const Consumed c = take(e.coin, e.wallet, e.qty, std::numeric_limits<long>::max(), neuFirstSale);
+        g.carried += c.neuBasis;
+        Unpriced unpriced = c.unpriced;
+        if (c.altQty > 0) {
+            // Alt swapped: a (tax-free) sale at the market value,
+            // which is the in coin's cost (EStR Rz 6103k).
+            const double value = marketValue(e, unpriced);
+            Consumed alt;
+            alt.altQty = c.altQty;
+            alt.altCost = c.altCost;
+            Year &y = years[year];
+            ++y.disposals;
+            note("SELL:" + y4, e.id);
+            realize(e, day, value, alt, y);
+            g.carried += value * c.altQty / e.qty;
+        }
+        g.unpriced.insert(unpriced.begin(), unpriced.end());
+        if (c.uncovered > 0) {
+            uncovered[e.coin] += c.uncovered;
+            note("UNCOVERED:" + e.coin, e.id);
+        }
+    }
+
+    //! A swap in the old regime: a sale at the out coin's market value.
+    void bookOldSwapOut(const Event &e, const When &at, SwapGroup &g) {
+        const auto &[day, year, y4] = at;
+        Consumed c = take(e.coin, e.wallet, e.qty, DateUtil::sameDayYearBefore(e.day), false);
+        // With the option a Neu swap is tax-neutral: its basis carries,
+        // only Alt coins in it are sold and need the market value.
+        const bool neutral = option2022 && e.day >= kOptionFromDay;
+        Unpriced unpriced;
+        Year &y = years[year];
+        double value = 0;
+        if (!neutral || c.altQty + c.specAltQty > 0) {
+            value = marketValue(e, unpriced);
+            ++y.disposals;
+            note("SELL:" + y4, e.id);
+        }
+        if (neutral) {
+            const double neuShare = value * (c.neuQty + c.uncovered) / e.qty;
+            g.carried += c.neuBasis + (value - neuShare);
+            if (c.neuQty + c.uncovered > 0) ++y.optionSales;
+            g.unpriced.insert(c.unpriced.begin(), c.unpriced.end());
+            Consumed alt = c;
+            alt.neuQty = alt.uncovered = alt.neuBasis = 0;
+            realize(e, day, value, alt, y);
+        } else {
+            g.carried += value;
+            realize(e, day, value, c, y);
+        }
+        g.unpriced.insert(unpriced.begin(), unpriced.end());
+        if (c.uncovered > 0) {
+            uncovered[e.coin] += c.uncovered;
+            if (!neutral) ++uncoveredSales[year];
+            note("UNCOVERED:" + e.coin, e.id);
+        }
+    }
+
+    void bookSwapIn(const Event &e, Holding &h) {
+        // An unpaired credit (no out leg before it) carries nothing.
+        const SwapGroup &g = swaps[swapKey(e)];
+        const double cost = g.outSeen && g.ins > 0 ? g.carried / g.ins : 0;
+        acquire(h, e.day, e.qty, cost, !(g.realizes && g.outSeen), g.unpriced);
+    }
+
+    void bookSale(const Event &e, const When &at, bool neuFirstSale) {
+        const auto &[day, year, y4] = at;
+        Unpriced unpriced;
+        const double proceeds = valueOf(e, unpriced);
+        const long specFrom = e.day < kOldRegimeEndDay ? DateUtil::sameDayYearBefore(e.day)
+                                                       : std::numeric_limits<long>::max();
+        const Consumed c = take(e.coin, e.wallet, e.qty, specFrom, neuFirstSale);
+        Year &y = years[year];
+        ++y.disposals;
+        note("SELL:" + y4, e.id);
+        realize(e, day, proceeds, c, y);
+        if (c.uncovered > 0) {
+            uncovered[e.coin] += c.uncovered;
+            ++uncoveredSales[year];
+            note("UNCOVERED:" + e.coin, e.id);
         }
     }
 

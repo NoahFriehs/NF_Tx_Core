@@ -449,6 +449,9 @@ public:
     int getActiveModes() const;
 
 private:
+    //! One run of importMapped (TransactionManagerMapped.cpp).
+    struct MappedImport;
+
     //! The balance of wallet [walletId] (exchange or card), or nullptr with
     //! a warning tagged [caller].
     const WalletBalance *findBalance(int walletId, const char *caller) const;
