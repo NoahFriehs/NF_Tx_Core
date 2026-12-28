@@ -46,3 +46,31 @@ jobs:
             -DNF_TX_CORE_SO="$GITHUB_WORKSPACE/build-shared/libNF_Tx_Core.so"
           cmake --build tester/build -j"$(nproc)"
           ctest --test-dir tester/build --output-on-failure
+
+  windows:
+    name: Build + unit tests (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The image turns line ends into CRLF on checkout: the fixtures are
+      # compared byte for byte.
+      - name: Keep line ends as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+
+      # MinGW, as for the app's package. The suite is one deep call chain:
+      # Windows gives a program 1 MB of stack, Linux 8.
+      - name: Build
+        run: |
+          cmake -G Ninja -B build -S . \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+            "-DCMAKE_EXE_LINKER_FLAGS=-static -Wl,--stack,8388608" \
+            -DNF_TX_CORE_BUILD_TESTS=ON
+          cmake --build build --target NF_Tx_Core_Tests NF_Tx_Core_BigFixture
+
+      - name: Run the tests
+        run: ctest --test-dir build --output-on-failure --timeout 600

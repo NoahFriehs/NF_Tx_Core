@@ -53,8 +53,9 @@ static int g_failures = 0;
     } while (0)
 
 int main() {
-    const std::string path = std::filesystem::path(NF_TX_CORE_TEST_DATA_DIR) /
-                             "blockpit_10k.csv";
+    // A path turns into a string by itself on Linux only.
+    const std::string path = (std::filesystem::path(NF_TX_CORE_TEST_DATA_DIR) /
+                              "blockpit_10k.csv").string();
     std::ifstream in(path);
     if (!in) {
         std::printf("FAIL: cannot open fixture %s\n", path.c_str());
