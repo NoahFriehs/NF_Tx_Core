@@ -441,6 +441,7 @@ std::vector<std::string> DataHolder::wrapUpLocked(
     int rewards = 0;
     std::map<std::string, long double> moved;
     std::vector<std::string> skipped;
+    std::set<std::string> unpricedRewards;
     for (const auto &[name, wallet]: transactionManager->getWallets()) {
         if (BaseTransaction::isFiatCurrency(name)) continue;
         const auto ledger = wallet.getLedger();
@@ -469,6 +470,7 @@ std::vector<std::string> DataHolder::wrapUpLocked(
                 // not money put in.
                 ++rewards;
                 if (priced) rewardsEur += static_cast<double>(ledger[i].bonus) * price;
+                else unpricedRewards.insert(name);
             } else {
                 invested += ledger[i].spent;
             }
@@ -476,6 +478,7 @@ std::vector<std::string> DataHolder::wrapUpLocked(
     }
     out.push_back("WCR;" + SheetSerde::formatCents(static_cast<double>(invested)) + ";" + SheetSerde::formatCents(rewardsEur) + ";" +
                   std::to_string(rewards));
+    for (const auto &name: unpricedRewards) out.push_back("WUNP;" + name);
     for (const auto &[currency, delta]: moved) {
         if (delta == 0.0L) continue;
         out.push_back("WMV;" + currency + ";" + SheetSerde::formatDecimalSigned(static_cast<double>(delta)));

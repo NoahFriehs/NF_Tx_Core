@@ -220,7 +220,8 @@ public:
     //!       "WSP;<spent>;<payments>;<spentPreviousMonth>" (card spending),
     //!       the month's CAT lines, its BUD lines,
     //!       "WCR;<invested>;<rewardsEur>;<rewards>" (crypto: purchase money,
-    //!       rewards at today's price), "WMV;<currency>;<balanceChange>" per
+    //!       rewards at today's price), "WUNP;<currency>" per coin whose
+    //!       rewards have no price (counted, not in the EUR), "WMV;<currency>;<balanceChange>" per
     //!       coin that moved, "WSKIP;<currency>" per wallet with rows in the
     //!       month but no ledger (left out of WCR / WMV)
     //!   "TAXNEEDS"             -> Tax::needs (the prices the overview needs)

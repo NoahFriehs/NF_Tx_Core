@@ -1166,6 +1166,18 @@ void testWrapUpCrypto() {
                        static_cast<int>(Mode::CDC), "tests.log", 0));
     const auto migrated = coreQuery("WRAPUP;2024-02");
     CHECK(migrated.size() == 4 && migrated[1] == "WCR;0;0;0");
+
+    SECTION("wrap-up: a reward nothing prices is counted and named, once per coin");
+    DataHolder::getInstance().resetForTests();
+    CHECK(initWithData({CDC_HEADER,
+                        cdcLine("2024-03-03 10:00:00", "QQZZX", "5", "0", "crypto_earn_interest_paid"),
+                        cdcLine("2024-03-02 10:00:00", "QQZZX", "5", "0", "crypto_earn_interest_paid"),
+                        cdcLine("2024-03-01 10:00:00", "BTC", "0.001", "50", "crypto_earn_interest_paid")},
+                       static_cast<int>(Mode::CDC), "tests.log", 0));
+    const auto unpriced = coreQuery("WRAPUP;2024-03");
+    CHECK(unpriced.size() == 5 && unpriced[1].substr(unpriced[1].size() - 2) == ";3");
+    CHECK(std::count(unpriced.begin(), unpriced.end(), "WUNP;QQZZX") == 1);
+    CHECK(std::none_of(unpriced.begin(), unpriced.end(), [](const std::string &l) { return l == "WUNP;BTC"; }));
 }
 
 void testWrapUpJanuary() {
