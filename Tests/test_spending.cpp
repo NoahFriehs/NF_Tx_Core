@@ -3,6 +3,8 @@
 #include "test_util.h"
 #include "../ReturnMetrics.h"
 #include <sstream>
+#include <algorithm>
+#include <cmath>
 #include <array>
 
 void testCsvExport() {
@@ -1382,4 +1384,123 @@ void testCoreLogLevel() {
     CHECK(FileLog::getMaxLogLevel() == FileLog::kVerbose);
     CHECK(coreQuery("LOGLEVEL;3") == std::vector<std::string>{"3"});
     CHECK(FileLog::getMaxLogLevel() == FileLog::kDebug);
+}
+
+namespace {
+
+//! One payment as Curve tells it, charged to any card.
+std::string curvePay(const std::string &day, const std::string &shop, const std::string &amount,
+                     const std::string &type = "Approved", const std::string &currency = "EUR") {
+    return day + " 10:00:00," + shop + "," + amount + "," + currency + "," + amount + "," + currency +
+           ",Some Card,1111," + type + ",Groceries,";
+}
+
+//! One row of the Crypto.com card's export; [amount] as it books it (a payment is negative).
+std::string cardPay(const std::string &day, const std::string &text, const std::string &amount) {
+    return day + " 12:00:00," + text + ",VISA," + amount + ",,,EUR," + amount + ",0,";
+}
+
+//! What all payments add up to, and how many rows were left out as doubles, after [files] one after the other.
+std::pair<double, int> spentOver(const std::vector<std::pair<int, std::vector<std::string>>> &files) {
+    DataHolder::getInstance().resetForTests();
+    bool first = true;
+    for (const auto &[mode, rows]: files) {
+        std::vector<std::string> lines{mode == Mode::CurveCard
+                ? "Date (YYYY-MM-DD as UTC),Merchant,Txn Amount (Funding Card),Txn Currency (Funding Card),Txn Amount (Foreign Spend),"
+                  "Txn Currency (Foreign Spend),Card Name,Card Last 4 Digits,Type,Category,Notes"
+                : std::string(CDC_HEADER)};
+        lines.insert(lines.end(), rows.begin(), rows.end());
+        // A file that only repeats known rows adds none and says false.
+        if (first) CHECK(initWithData(lines, mode, "tests.log", 0));
+        else appendWithData(lines, mode, "tests.log", 0);
+        first = false;
+    }
+    double sum = 0;
+    for (const auto &line: coreQuery("SPEND;ALL")) {
+        const size_t at = line.find(';', 4);
+        if (line.rfind("CAT;", 0) == 0) sum += std::stod(line.substr(at + 1));
+    }
+    return {std::round(sum * 100) / 100, static_cast<int>(getDuplicateSkips())};
+}
+
+} // namespace
+
+void testCurveOverCard() {
+    using Rows = std::vector<std::string>;
+    const int kCurve = Mode::CurveCard, kCard = Mode::Card;
+    const auto both = [&](const Rows &curve, const Rows &card) {
+        const auto a = spentOver({{kCurve, curve}, {kCard, card}});
+        const auto b = spentOver({{kCard, card}, {kCurve, curve}});
+        CHECK(a == b);   // the order of the files changes nothing
+        return a;
+    };
+    using Sum = std::pair<double, int>;
+
+    SECTION("curve + card: a payment in both counts once, every other one counts");
+    const Rows curve{curvePay("2026-03-01", "Billa", "42.50"), curvePay("2026-03-05", "Paid by another card", "7.00")};
+    const Rows card{cardPay("2026-03-03", "CRV*BILLA DANKT", "-42.50"), cardPay("2026-03-04", "Never saw Curve", "-10.00"),
+                    cardPay("2026-02-01", "CRV*Before the Curve export", "-5.00")};
+    CHECK((both(curve, card) == Sum{64.5, 1}));
+    // The row that stays is Curve's: it knows the category.
+    const auto march = coreQuery("SPEND;2026-03");
+    CHECK(std::count(march.begin(), march.end(), "CAT;GROCERIES;49.5;2") == 1);
+
+    SECTION("curve + card: without Curve's name it is another payment");
+    CHECK((both({curvePay("2026-03-01", "Billa", "42.50")}, {cardPay("2026-03-01", "Billa", "-42.50")}) == Sum{85, 0}));
+
+    SECTION("curve + card: every row stands for one payment");
+    CHECK((both({curvePay("2026-03-01", "Cafe", "3.60")},
+                {cardPay("2026-03-01", "CRV*Cafe", "-3.60"), cardPay("2026-03-02", "CRV*Cafe", "-3.60")}) == Sum{7.2, 1}));
+    CHECK((both({curvePay("2026-03-01", "Cafe", "3.60"), curvePay("2026-03-02", "Cafe", "3.60")},
+                {cardPay("2026-03-02", "CRV*Cafe", "-3.60"), cardPay("2026-03-08", "CRV*Cafe", "-3.60")}) == Sum{7.2, 2}));
+    // Pairing the last card row with the first payment would leave the other two alone.
+    CHECK((both({curvePay("2026-03-01", "Cafe", "3.60"), curvePay("2026-03-07", "Cafe", "3.60")},
+                {cardPay("2026-03-07", "CRV*Cafe", "-3.60"), cardPay("2026-03-12", "CRV*Cafe", "-3.60")}) == Sum{7.2, 2}));
+
+    SECTION("curve + card: a payment settles within a week");
+    CHECK((both({curvePay("2026-03-01", "Shop", "20.00")}, {cardPay("2026-03-08", "CRV*Other name", "-20.00")}) == Sum{20, 1}));
+    CHECK((both({curvePay("2026-03-01", "Shop", "20.00")}, {cardPay("2026-03-09", "CRV*Other name", "-20.00")}) == Sum{40, 0}));
+    // The card's day is never before the payment, but for the time zone.
+    CHECK((both({curvePay("2026-03-05", "Shop", "20.00")}, {cardPay("2026-03-04", "CRV*Shop", "-20.00")}) == Sum{20, 1}));
+    CHECK((both({curvePay("2026-03-05", "Shop", "20.00")}, {cardPay("2026-03-02", "CRV*Shop", "-20.00")}) == Sum{40, 0}));
+
+    SECTION("curve + card: up to a month only for the same shop, and only when no other could be meant");
+    CHECK((both({curvePay("2026-03-01", "Shop", "20.00")}, {cardPay("2026-04-01", "CRV*Shop", "-20.00")}) == Sum{20, 1}));
+    CHECK((both({curvePay("2026-03-01", "Shop", "20.00")}, {cardPay("2026-04-02", "CRV*Shop", "-20.00")}) == Sum{40, 0}));
+    CHECK((both({curvePay("2026-03-01", "Shop", "20.00"), curvePay("2026-03-02", "Shop", "20.00")},
+                {cardPay("2026-03-20", "CRV*Shop", "-20.00")}) == Sum{60, 0}));
+
+    SECTION("curve + card: the same shop goes before a nearer row of another one");
+    CHECK((both({curvePay("2026-03-01", "Bakery", "5.00"), curvePay("2026-03-02", "Florist", "5.00")},
+                {cardPay("2026-03-03", "CRV*Florist", "-5.00")}) == Sum{10, 1}));
+
+    SECTION("curve + card: refunds, declined payments, another currency");
+    // Curve marks the payment itself as refunded; the card has it and the money back.
+    CHECK((both({curvePay("2026-03-01", "Shop", "20.00", "REFUNDED"), curvePay("2026-03-01", "Rest", "1.00")},
+                {cardPay("2026-03-02", "CRV*Shop", "-20.00"), cardPay("2026-03-05", "Refund: CRV*Shop", "20.00")}) == Sum{1, 0}));
+    CHECK((both({curvePay("2026-03-01", "Shop", "20.00", "Declined")}, {cardPay("2026-03-02", "CRV*Shop", "-20.00")}) == Sum{20, 0}));
+    CHECK((both({curvePay("2026-03-01", "Shop", "20.00", "Approved", "GBP")}, {cardPay("2026-03-02", "CRV*Shop", "-20.00")}) == Sum{40, 0}));
+
+    SECTION("curve + card: files in parts and files read again");
+    // The second part repeats the paired row and brings one Curve's export does not hold.
+    const Rows part1{cardPay("2026-03-01", "CRV*Cafe", "-3.60")};
+    const Rows part2{cardPay("2026-03-01", "CRV*Cafe", "-3.60"), cardPay("2026-03-02", "CRV*Cafe", "-3.60")};
+    const Rows cafe{curvePay("2026-03-01", "Cafe", "3.60")};
+    CHECK(spentOver({{kCurve, cafe}, {kCard, part1}, {kCard, part2}}).first == 7.2);
+    CHECK(spentOver({{kCard, part1}, {kCurve, cafe}, {kCard, part2}}).first == 7.2);
+    CHECK(spentOver({{kCurve, curve}, {kCard, card}, {kCard, card}, {kCurve, curve}}).first == 64.5);
+
+    SECTION("curve + card: a model that booked both is right after the next file");
+    TransactionManager old;
+    std::vector<BaseTransaction> rows(2);
+    rows[0].parseCard(cardPay("2026-03-03", "CRV*Billa", "-42.50"));
+    BaseTransaction::CurveColumns columns;
+    CHECK(BaseTransaction::CurveColumns::fromHeader(loadFixture("curve_card.csv")[0], columns));
+    rows[1].parseCurve(curvePay("2026-03-01", "Billa", "42.50"), columns);
+    old.setTransactions(rows, Mode::Card);
+    old.processTransactions();
+    std::vector<BaseTransaction> next(1);
+    next[0].parseCard(cardPay("2026-03-09", "Elsewhere", "-1.00"));
+    CHECK(old.appendTransactions(next, Mode::Card) == 1);
+    CHECK(old.getCardTransactions().size() == 2);
 }

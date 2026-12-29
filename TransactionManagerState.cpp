@@ -386,6 +386,7 @@ void TransactionManager::clearAll() {
     cardTransactions.clear();
     appendCryptoKeys_.clear();
     appendCardKeys_.clear();
+    curvePaid_.clear();
     appendedDuplicateSkips_ = 0;
     restoredBase_ = false;
     wallets.clear();

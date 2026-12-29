@@ -78,6 +78,7 @@ void testCdcCryptoFixture();
 void testCdcUnbookedKinds();
 void testCardFixture();
 void testCurveCard();
+void testCurveOverCard();
 void testKrakenFixture();
 void testBlockPitForeignFiat();
 void testBlockPitSwapCarriesCost();
@@ -225,6 +226,7 @@ int main() {
     testCdcUnbookedKinds();
     testCardFixture();
     testCurveCard();
+    testCurveOverCard();
     testKrakenFixture();
     testBlockPitForeignFiat();
     testBlockPitSwapCarriesCost();
