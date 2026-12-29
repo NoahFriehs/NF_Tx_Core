@@ -267,7 +267,7 @@ public:
     //! The depot name line (kind "DP"):
     //!   DP;<id>;<depot key>;<name>   (both escaped labels; one name per depot)
     //! The watchlist line (kind "W"):
-    //!   W;<id>;<symbol>;<added YYYY-MM-DD>
+    //!   W;<id>;<symbol>;<added YYYY-MM-DD>[;<COIN|STOCK>;<name>]   (without the two: an older line, the kind is guessed)
     //! The KIND PREFIX selects the collection; this build activates
     //! "L", "A", "G", "AL", "S", "T", "CM", "MA", "BG", "W", "DD", "QW", "TO", "AK", "TP", "GI", "FS", "BK", "FL", "OA", "DP" and "MP" (a mapping
     //! profile, MappedCsv::toLine) ("BX" is core-owned). setLine is a validator-fronted UPSERT BY id: a

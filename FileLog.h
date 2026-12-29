@@ -7,6 +7,7 @@
 #include <fstream>
 #include <chrono>
 #include <iomanip>
+#include <iterator>
 #include <vector>
 #include <string>
 #include <sstream>
@@ -64,6 +65,22 @@ private:
                 }
             }
         }
+    }
+
+    //! A session that runs for days never comes back to createLogFileIfNeeded().
+    static constexpr std::streamoff kMaxRunningBytes = 1024 * 1024;
+
+    //! Cuts the file to its newest whole lines, at most half of kMaxRunningBytes.
+    static void trimRunningLog() {
+        std::string tail;
+        {
+            std::ifstream in(FileUtil::pathOf(LOG_FILENAME), std::ios::binary);
+            if (!in || !in.seekg(-kMaxRunningBytes / 2, std::ios::end)) return;
+            tail.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const size_t lineEnd = tail.find('\n');
+        std::ofstream out(FileUtil::pathOf(LOG_FILENAME), std::ios::trunc | std::ios::binary);
+        if (out && lineEnd != std::string::npos) out << tail.substr(lineEnd + 1);
     }
 
 public:
@@ -139,6 +156,9 @@ public:
         std::string timeStamp = dateTimeFormatter();
         std::string logLevelString = logLevelToString(logLevel);
         logFile << timeStamp << " " << logLevelString << " " << tag << ": " << message << std::endl;
+        if (logFile.tellp() <= kMaxRunningBytes) return;
+        logFile.close();
+        trimRunningLog();
     }
 
     //! Log a message with the given tag in the VERBOSE log level

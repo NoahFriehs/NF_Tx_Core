@@ -114,7 +114,8 @@ bool applyHalfDay(const std::string &tail, int &hour) {
         else if (c != ' ' && c != '.') break;
     }
     if (mark != "am" && mark != "pm") return true;
-    if (hour < 1 || hour > 12) return mark == "pm" && hour > 12;   // "14:30 PM" is 14:30
+    if (hour == 0) return mark == "am";   // "00:30 AM" is 00:30
+    if (hour > 12) return mark == "pm";   // "14:30 PM" is 14:30
     hour = hour % 12 + (mark == "pm" ? 12 : 0);
     return true;
 }

@@ -91,6 +91,30 @@ void testConsoleCanBeSilent() {
     FileLog::init("tests.log", true, FileLog::kError);
 }
 
+void testLogStaysSmall() {
+    SECTION("log: the file is cut while the program runs, the newest lines stay");
+    const std::string log = freshDir("log_cap") + "core.log";
+    FileLog::setToConsole(false);
+    FileLog::init(log, true, FileLog::kInfo);
+    const std::string text(200, 'x');
+    for (int i = 0; i < 12000; ++i) FileLog::i("Test", text + std::to_string(i));
+    CHECK(std::filesystem::file_size(log) < 2 * 1024 * 1024);
+    std::ifstream in(log);
+    std::string line, last;
+    int lines = 0;
+    bool whole = true;
+    while (std::getline(in, line)) {
+        ++lines;
+        whole = whole && line.find(": Info: ") != std::string::npos;
+        last = line;
+    }
+    CHECK(whole);
+    CHECK(lines >= 500);
+    CHECK(last.size() > 5 && last.substr(last.size() - 5) == "11999");
+    FileLog::init("tests.log", true, FileLog::kError);
+    FileLog::setToConsole(true);
+}
+
 void testCutParseKeepsRows() {
     SECTION("budget: a file cut while parsing books the rows it read and reports the rest");
     std::vector<std::string> data{CDC_HEADER};
@@ -790,6 +814,7 @@ void testSafety() {
     testTaxOptionKeepsManualRows();
     testKeepNothing();
     testConsoleCanBeSilent();
+    testLogStaysSmall();
     testAlertsWithoutPrice();
     testNegativeBalanceHasAPrice();
     testDamagedSaveKeepsSheet();

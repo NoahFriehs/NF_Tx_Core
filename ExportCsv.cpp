@@ -6,6 +6,7 @@
 #include "TransactionManager.h"
 #include "Wallet/Wallet.h"
 #include "RowSource.h"
+#include "Util/Text.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -354,17 +355,6 @@ std::string buildCsvFile(TransactionManager &tm, const BalanceSheet &sheet,
 
 namespace {
 
-std::vector<std::string> splitRaw(const std::string &line) {
-    std::vector<std::string> out;
-    size_t start = 0;
-    while (true) {
-        const size_t end = line.find(';', start);
-        out.push_back(line.substr(start, end == std::string::npos ? std::string::npos : end - start));
-        if (end == std::string::npos) return out;
-        start = end + 1;
-    }
-}
-
 //! Raw tokens [from, to) back into the field they were split out of.
 std::string joinUnescaped(const std::vector<std::string> &t, size_t from, size_t to) {
     std::string raw;
@@ -399,7 +389,7 @@ bool parseRow(const std::string &line, Row &out, bool withTail) {
             cut = line.rfind(';', cut - 1);
             if (cut == std::string::npos) return false;
         }
-        const std::vector<std::string> tail = splitRaw(line.substr(cut + 1));
+        const std::vector<std::string> tail = TextUtil::splitRaw(line.substr(cut + 1), ';');
         if (tail.size() != kTailColumns) return false;
         char *endp = nullptr;
         out.group = std::strtol(tail[0].c_str(), &endp, 10);
@@ -422,7 +412,7 @@ bool parseRow(const std::string &line, Row &out, bool withTail) {
         return true;
     }
 
-    const std::vector<std::string> t = splitRaw(line);
+    const std::vector<std::string> t = TextUtil::splitRaw(line, ';');
     // date;time;wallet;kind;tx_kind;amount;currency;symbol;description;bal;bonus;spent
     if (t.size() < 12) return false;
     int y = 0, mo = 0, d = 0;

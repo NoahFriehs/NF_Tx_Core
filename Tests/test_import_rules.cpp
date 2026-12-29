@@ -171,6 +171,9 @@ void testLooseCells() {
     SECTION("mapped dates: the time survives a comma, a T without seconds and AM / PM");
     CHECK(timeOf("01/02/2025 11:30 PM") == "2025-02-01 23:30:00");
     CHECK(timeOf("01/02/2025 12:05:09 am") == "2025-02-01 00:05:09");
+    // Some exports count the hour after midnight as 0.
+    CHECK(timeOf("01/02/2025 00:30 AM") == "2025-02-01 00:30:00");
+    CHECK(timeOf("01/02/2025 13:30 AM") == "error");
     CHECK(timeOf("02.01.2025, 14:30") == "2025-01-02 14:30:00");
     CHECK(timeOf("2025-01-02T10:30Z") == "2025-01-02 10:30:00");
     CHECK(timeOf("2025-01-02T10:30:05.123Z") == "2025-01-02 10:30:05");
