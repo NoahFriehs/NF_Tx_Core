@@ -19,6 +19,7 @@
 #include "Spending.h"
 #include "Util/Cents.h"
 #include "Util/Date.h"
+#include "Util/Rhythm.h"
 #include "Util/Text.h"
 #include "Util/Util.h"
 
@@ -179,12 +180,7 @@ bool cashMachine(const std::string &lowered) {
            std::isdigit(static_cast<unsigned char>(lowered[kMachineStart.size()]));
 }
 
-double median(std::vector<double> v) {
-    if (v.empty()) return 0.0;
-    std::sort(v.begin(), v.end());
-    const size_t n = v.size();
-    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0;
-}
+using Rhythm::median;
 
 //! True for a cash row that never moved between the bank and the broker: what
 //! the broker's card paid or got back, a fee, a tax, an order's cash. It is
@@ -915,9 +911,9 @@ std::map<int, Month> monthsOf(const Analysis &a, int &bankFirst, int &bankLast) 
 long long saveOf(const Month &m) { return m.income - m.spend - m.fees - m.cash - m.invest; }
 
 std::vector<double> gapsOf(const std::vector<const BankRow *> &rows) {
-    std::vector<double> gaps;
-    for (size_t i = 1; i < rows.size(); ++i) gaps.push_back(static_cast<double>(rows[i]->day - rows[i - 1]->day));
-    return gaps;
+    std::vector<long long> days;
+    for (const auto *r: rows) days.push_back(r->day);
+    return Rhythm::gapsOf(days);
 }
 
 //! A salary is at least this much a month (cents): below it a monthly
@@ -928,15 +924,17 @@ constexpr long long kMinSalaryCents = 5000;
 bool monthly(const std::vector<const BankRow *> &rows) {
     if (rows.size() < 3) return false;
     const double g = median(gapsOf(rows));
-    return g >= 25 && g <= 35;
+    return Rhythm::monthly(g);
 }
 
-//! Any steady rhythm: 3+ payments, a median gap of 5-120 days, no gap over 3x it.
+//! Any steady rhythm: 3+ payments, a median gap of 5-120 days, no gap over 3x it;
+//! one that is neither weekly nor monthly is more alike than random days.
 bool steady(const std::vector<const BankRow *> &rows) {
     if (rows.size() < 3) return false;
     const auto gaps = gapsOf(rows);
     const double g = median(gaps);
     if (g < 5 || g > 120) return false;
+    if (!Rhythm::weekly(g) && !Rhythm::monthly(g) && Rhythm::byChance(gaps, g)) return false;
     return std::all_of(gaps.begin(), gaps.end(), [g](double x) { return x <= 3 * g; });
 }
 

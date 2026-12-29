@@ -678,6 +678,33 @@ static void testMerchantRules() {
     const auto more = Spending::recurring(due, {}, DateUtil::epochDay(2026, 1, 1));
     CHECK(more.size() == 4 && more[1].rfind("REC;Coffee;", 0) == 0 && more[1].find(";15;DAYS;2025-12-14;2026-01-28;4;45;0") != std::string::npos);
 
+    SECTION("spending: visits that random days explain as well are no rhythm");
+    const auto visits = [](const std::vector<int> &gaps) {
+        long long at = DateUtil::epochDay(2025, 1, 10);
+        std::vector<SpendRow> rows;
+        const auto pay = [&] {
+            int y, m, d;
+            DateUtil::civilFromEpochDay(at, y, m, d);
+            rows.push_back(spendRow("Tabak", y, m, d, 6));
+        };
+        pay();
+        for (int gap: gaps) {
+            at += gap;
+            pay();
+        }
+        return Spending::recurring(rows, {}, at).size();
+    };
+    CHECK(visits({17, 15}) == 0);
+    CHECK(visits({18, 18, 30}) == 0);
+    CHECK(visits({38, 60, 38, 36}) == 0);
+    CHECK(visits({63, 56, 70}) == 1);                  // a fee every two months, from the 4th payment on
+    CHECK(visits({91, 91, 94, 92, 90}) == 1);
+    CHECK(visits({45, 45, 90, 45, 45, 44, 46}) == 1);  // one skipped payment in a long run
+    // Back after a pause: exempt with six payments before it, not with five.
+    CHECK(visits({42, 42, 42, 43, 42, 300, 42, 84, 42}) == 1);
+    CHECK(visits({42, 42, 42, 43, 300, 42, 84, 42}) == 0);
+    CHECK(visits({31, 28}) == 1 && visits({7, 7}) == 1 && visits({365}) == 1);
+
     SECTION("spending: a card top-up, a zero and a row without a date are no spending");
     {
         TransactionStruct t;

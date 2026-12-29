@@ -6,18 +6,11 @@
 #include "SheetSerde.h"
 #include "FileLog.h"
 #include "Util/Date.h"
-
-namespace {
-
-double median(std::vector<double> v) {
-    std::sort(v.begin(), v.end());
-    const size_t n = v.size();
-    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0;
-}
-
-} // namespace
+#include "Util/Rhythm.h"
 
 namespace Spending {
+
+using Rhythm::median;
 
 std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
                                    const std::map<std::string, SpendCategory> &overrides,
@@ -51,11 +44,13 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         // since the last pause. Same-day repeats give no rhythm to measure
         // against, so it counts as at least 5 days.
         long long pauseDays = 0;
+        size_t paidBefore = 0;
         const double wholeRhythm = std::max(5.0, median(gaps));
         for (size_t i = gaps.size(); i-- > 0;) {
             const std::vector<double> after(gaps.begin() + static_cast<std::ptrdiff_t>(i) + 1, gaps.end());
             if (gaps[i] > 3 * wholeRhythm && (after.empty() || gaps[i] > 3 * median(after))) {
                 pauseDays = static_cast<long long>(gaps[i]);
+                paidBefore = i + 1;
                 list.erase(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(i) + 1);
                 gaps.erase(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(i) + 1);
                 break;
@@ -101,8 +96,8 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
             if (gap >= c.lo && gap <= c.hi) cadence = &c;
         }
         // Any other steady rhythm (a delivery every ~6 weeks): its own
-        // interval, the gaps within 35 % of it.
-        Cadence custom{"DAYS", gap * 0.65, gap * 1.35, std::round(gap), 30.4375 / std::max(1.0, std::round(gap))};
+        // interval, the gaps within 35 % of it, and more alike than random days.
+        Cadence custom{"DAYS", gap * (1 - Rhythm::kNear), gap * (1 + Rhythm::kNear), std::round(gap), 30.4375 / std::max(1.0, std::round(gap))};
         if (cadence == nullptr && gap >= 10 && gap <= 120) cadence = &custom;
         if (cadence == nullptr) {
             verdict("no rhythm", "no rhythm (median gap outside 5-9 / 10-120 / 350-380 days)");
@@ -129,6 +124,12 @@ std::vector<std::string> recurring(const std::vector<SpendRow> &rows,
         }
         if (widest > 3 * gap) {
             verdict("hole", "a gap of " + std::to_string(static_cast<long long>(widest)) + " days, over three times the rhythm");
+            continue;
+        }
+        // A merchant paid often before its pause has come back: its few payments since are no chance visits.
+        constexpr size_t kPaidOften = 6;
+        if (cadence == &custom && paidBefore < kPaidOften && Rhythm::byChance(gaps, gap)) {
+            verdict("by chance", "gaps that random days explain as well");
             continue;
         }
         std::vector<double> amounts;

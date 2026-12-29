@@ -740,32 +740,32 @@ FK;106;INVEST;PARTNER;2026-11-27;-367.03;Quell Wasser;-;-;0;tr;-
 FK;107;INVEST;PARTNER;2026-12-14;-144.03;Quell Wasser;-;-;0;tr;-
 FG;Quell Wasser;53;37981.82;2023-01-16;2026-12-03;1;AT289999800040481360|AT299999800066170919|AT319999700052467989|AT489999800098875970|AT699999700006020795|AT719999800047716592|AT759999800003597428
 FU;108;2023-01-16;-86.91;Quell Wasser;Kaffee;0;Quell Wasser
-FU;109;2023-03-27;-295.68;Quell Wasser;Kaffee;1;Quell Wasser
-FU;110;2023-03-29;-140.14;Quell Wasser;Kaffee;1;Quell Wasser
-FU;111;2023-03-31;-196.99;Quell Wasser;Kaffee;1;Quell Wasser
-FU;112;2023-04-07;-696.53;Quell Wasser;Kaffee;1;Quell Wasser
-FU;113;2023-04-24;-468.76;Quell Wasser;Kaffee;1;Quell Wasser
-FU;114;2023-05-08;-539.53;Quell Wasser;Kaffee;1;Quell Wasser
-FU;115;2023-06-06;-489.76;Quell Wasser;Kaffee;1;Quell Wasser
-FU;116;2023-06-26;-269.53;Quell Wasser;Kaffee;1;Quell Wasser
-FU;117;2023-07-14;-421.07;Quell Wasser;Kaffee;1;Quell Wasser
-FU;118;2023-08-01;-665.53;Quell Wasser;Kaffee;1;Quell Wasser
+FU;109;2023-03-27;-295.68;Quell Wasser;Kaffee;0;Quell Wasser
+FU;110;2023-03-29;-140.14;Quell Wasser;Kaffee;0;Quell Wasser
+FU;111;2023-03-31;-196.99;Quell Wasser;Kaffee;0;Quell Wasser
+FU;112;2023-04-07;-696.53;Quell Wasser;Kaffee;0;Quell Wasser
+FU;113;2023-04-24;-468.76;Quell Wasser;Kaffee;0;Quell Wasser
+FU;114;2023-05-08;-539.53;Quell Wasser;Kaffee;0;Quell Wasser
+FU;115;2023-06-06;-489.76;Quell Wasser;Kaffee;0;Quell Wasser
+FU;116;2023-06-26;-269.53;Quell Wasser;Kaffee;0;Quell Wasser
+FU;117;2023-07-14;-421.07;Quell Wasser;Kaffee;0;Quell Wasser
+FU;118;2023-08-01;-665.53;Quell Wasser;Kaffee;0;Quell Wasser
 FU;119;2023-08-14;-91.84;Quell Wasser;Freizeit;0;Quell Wasser
-FU;120;2023-09-05;-622.84;Quell Wasser;Kaffee;1;Quell Wasser
-FU;121;2023-09-11;-629.07;Quell Wasser;Kaffee;1;Quell Wasser
+FU;120;2023-09-05;-622.84;Quell Wasser;Kaffee;0;Quell Wasser
+FU;121;2023-09-11;-629.07;Quell Wasser;Kaffee;0;Quell Wasser
 FU;122;2023-09-18;-41.15;Quell Wasser;Garage;0;Quell Wasser
-FU;123;2023-09-25;-960.07;Quell Wasser;Kaffee;1;Quell Wasser
-FU;124;2023-10-09;-420.61;Quell Wasser;Kaffee;1;Quell Wasser
-FU;125;2023-10-27;-41.84;Quell Wasser;Kaffee;1;Quell Wasser
-FU;126;2023-10-31;-24.92;Quell Wasser;Kaffee;1;Quell Wasser
-FU;127;2023-11-07;-261.69;Quell Wasser;Kaffee;1;Quell Wasser
-FU;128;2023-11-16;-22.15;Quell Wasser;Kaffee;1;Quell Wasser
-FU;129;2023-11-20;-50.23;Quell Wasser;Kaffee;1;Quell Wasser
-FU;130;2023-11-28;-59.38;Quell Wasser;Kaffee;1;Quell Wasser
-FU;131;2023-12-01;-629;Quell Wasser;Kaffee;1;Quell Wasser
-FU;132;2024-01-08;-364.69;Quell Wasser;Kaffee;1;Quell Wasser
+FU;123;2023-09-25;-960.07;Quell Wasser;Kaffee;0;Quell Wasser
+FU;124;2023-10-09;-420.61;Quell Wasser;Kaffee;0;Quell Wasser
+FU;125;2023-10-27;-41.84;Quell Wasser;Kaffee;0;Quell Wasser
+FU;126;2023-10-31;-24.92;Quell Wasser;Kaffee;0;Quell Wasser
+FU;127;2023-11-07;-261.69;Quell Wasser;Kaffee;0;Quell Wasser
+FU;128;2023-11-16;-22.15;Quell Wasser;Kaffee;0;Quell Wasser
+FU;129;2023-11-20;-50.23;Quell Wasser;Kaffee;0;Quell Wasser
+FU;130;2023-11-28;-59.38;Quell Wasser;Kaffee;0;Quell Wasser
+FU;131;2023-12-01;-629;Quell Wasser;Kaffee;0;Quell Wasser
+FU;132;2024-01-08;-364.69;Quell Wasser;Kaffee;0;Quell Wasser
 FU;133;2024-01-08;-88.23;Quell Wasser;Kaffee;0;Quell Wasser
-FU;134;2024-01-22;-2.31;Quell Wasser;Kaffee;1;Quell Wasser
+FU;134;2024-01-22;-2.31;Quell Wasser;Kaffee;0;Quell Wasser
 FU;135;2024-03-06;-48.77;Quell Wasser;Kaffee;0;Quell Wasser
 FU;136;2024-08-14;-79.7;Quell Wasser;Mobilfunk;1;Quell Wasser
 FU;137;2024-10-16;-99.39;Quell Wasser;Software;1;Quell Wasser
@@ -773,21 +773,21 @@ FU;138;2024-12-02;-21.01;Quell Wasser;Kaffee;0;Quell Wasser
 FU;139;2024-12-11;-95.16;Quell Wasser;Mobilfunk;1;Quell Wasser
 FU;140;2025-01-02;-816.32;Quell Wasser;Kaffee;0;Quell Wasser
 FU;141;2025-04-16;-69.78;Quell Wasser;Überweisung;1;Quell Wasser
-FU;142;2025-06-02;-831.63;Quell Wasser;Kaffee;1;Quell Wasser
-FU;143;2025-07-03;-2701.17;Quell Wasser;Kaffee;1;Quell Wasser
+FU;142;2025-06-02;-831.63;Quell Wasser;Kaffee;0;Quell Wasser
+FU;143;2025-07-03;-2701.17;Quell Wasser;Kaffee;0;Quell Wasser
 FU;144;2025-08-20;-99.63;Quell Wasser;Garage;1;Quell Wasser
 FU;145;2025-09-08;-39.48;Quell Wasser;Test "Zitat" GmbH;0;Quell Wasser
-FU;146;2025-09-16;-288.4;Quell Wasser;Kaffee;1;Quell Wasser
+FU;146;2025-09-16;-288.4;Quell Wasser;Kaffee;0;Quell Wasser
 FU;147;2025-10-15;-27.48;Quell Wasser;Garage;1;Quell Wasser
-FU;148;2025-12-09;-6327.79;Quell Wasser;Kaffee;1;Quell Wasser
+FU;148;2025-12-09;-6327.79;Quell Wasser;Kaffee;0;Quell Wasser
 FU;149;2025-12-17;-73.71;Quell Wasser;Überweisung;1;Quell Wasser
-FU;150;2026-01-20;-8919.48;Quell Wasser;Kaffee;1;Quell Wasser
+FU;150;2026-01-20;-8919.48;Quell Wasser;Kaffee;0;Quell Wasser
 FU;151;2026-02-02;-448.33;Quell Wasser;Kaffee;0;Quell Wasser
 FU;152;2026-04-15;-47.25;Quell Wasser;Überweisung;1;Quell Wasser
 FU;153;2026-04-27;-942.56;Quell Wasser;Kaffee;1;Quell Wasser
 FU;154;2026-06-03;-287.87;Quell Wasser;Software;1;Quell Wasser
 FU;155;2026-07-06;-273.33;Quell Wasser;Kaffee;1;Quell Wasser
-FU;156;2026-08-10;-5324.33;Quell Wasser;Kaffee;1;Quell Wasser
+FU;156;2026-08-10;-5324.33;Quell Wasser;Kaffee;0;Quell Wasser
 FU;157;2026-08-12;-17.87;Quell Wasser;Alte Used;1;Quell Wasser
 FU;158;2026-10-14;-90.95;Quell Wasser;Software;1;Quell Wasser
 FU;159;2026-11-04;-443.18;Quell Wasser;Gehalt;1;Quell Wasser
@@ -810,14 +810,14 @@ FU;174;2025-03-10;-224.24;Verona Süd;Überweisung;0;Verona Süd
 FU;175;2025-08-11;-1644.17;Verona Süd;Überweisung;0;Verona Süd
 FU;176;2025-08-26;-2353.17;Verona Süd;Überweisung;0;Verona Süd
 FU;177;2026-07-06;-32.95;Verona Süd;Gehalt;0;Verona Süd
-FG;Rosa Stein;53;14803.22;2023-01-16;2026-10-12;1;AT199999900039895928|AT649999900004906927|AT879999900082978903
-FU;178;2023-01-16;-262.6;Rosa Stein;Kaffee;1;Rosa Stein
+FG;Rosa Stein;53;14803.22;2023-01-16;2026-10-12;0;AT199999900039895928|AT649999900004906927|AT879999900082978903
+FU;178;2023-01-16;-262.6;Rosa Stein;Kaffee;0;Rosa Stein
 FU;179;2023-01-16;-7.45;Rosa Stein;Mobilfunk;0;Rosa Stein
-FU;180;2023-01-23;-158.6;Rosa Stein;Kaffee;1;Rosa Stein
+FU;180;2023-01-23;-158.6;Rosa Stein;Kaffee;0;Rosa Stein
 FU;181;2023-02-06;-6.99;Rosa Stein;Kaffee;0;Rosa Stein
-FU;182;2023-02-07;-740.22;Rosa Stein;Kaffee;1;Rosa Stein
+FU;182;2023-02-07;-740.22;Rosa Stein;Kaffee;0;Rosa Stein
 FU;183;2023-02-20;-4.91;Rosa Stein;Test "Zitat" GmbH;0;Rosa Stein
-FU;184;2023-03-08;-655.99;Rosa Stein;Kaffee;1;Rosa Stein
+FU;184;2023-03-08;-655.99;Rosa Stein;Kaffee;0;Rosa Stein
 FU;185;2023-05-08;-4.99;Rosa Stein;Freizeit;0;Rosa Stein
 FU;186;2023-06-30;-6.3;Rosa Stein;Alte Used;0;Rosa Stein
 FU;187;2023-07-18;-38.76;Rosa Stein;Mobilfunk;0;Rosa Stein
@@ -950,16 +950,16 @@ FG;Garage;3;1747.8;2023-08-14;2026-02-02;0;-
 FU;308;2023-08-14;-587.07;Garage;Garage;0;Garage
 FU;309;2025-07-01;-334.94;Garage;Garage;0;Garage
 FU;310;2026-02-02;-825.79;Garage;Garage;0;Garage
-FG;David North;10;1724.37;2023-01-04;2026-07-06;1;AT209999900056710569|AT349999700030123112
+FG;David North;10;1724.37;2023-01-04;2026-07-06;0;AT209999900056710569|AT349999700030123112
 FU;311;2023-01-04;-9.37;David North;Möbelhaus;0;David North
 FU;312;2023-06-06;-60.07;David North;Kaffee;0;David North
 FU;313;2023-06-07;-51.61;David North;Gehalt;0;David North
 FU;314;2023-07-31;-28.3;David North;Gehalt;0;David North
-FU;315;2024-12-03;-865.24;David North;David North;1;David North
-FU;316;2024-12-05;-79.78;David North;David North;1;David North
-FU;317;2025-04-28;-89.86;David North;David North;1;David North
-FU;318;2025-11-14;-93.48;David North;David North;1;David North
-FU;319;2025-12-29;-12.48;David North;David North;1;David North
+FU;315;2024-12-03;-865.24;David North;David North;0;David North
+FU;316;2024-12-05;-79.78;David North;David North;0;David North
+FU;317;2025-04-28;-89.86;David North;David North;0;David North
+FU;318;2025-11-14;-93.48;David North;David North;0;David North
+FU;319;2025-12-29;-12.48;David North;David North;0;David North
 FU;320;2026-07-06;-434.18;David North;David North;0;David North
 FG;Test "Zitat" GmbH;2;1396.72;2024-02-16;2026-09-07;0;-
 FU;321;2024-02-16;-722.08;Test "Zitat" GmbH;Test "Zitat" GmbH;0;Test "Zitat" GmbH
@@ -1006,14 +1006,14 @@ FU;354;2023-03-08;-44.14;Orange Tree;ÖPNV-Ticket;0;Orange Tree
 FU;355;2026-04-20;-739.33;Orange Tree;Test "Zitat" GmbH;0;Orange Tree
 FG;Karlberg OG;1;726.62;2024-05-24;2024-05-24;0;AT769999700081982145
 FU;356;2024-05-24;-726.62;Karlberg OG;Karlberg OG;0;Karlberg OG
-FG;Willow Ltd;8;668.5;2023-03-13;2026-03-09;1;AT929999700033172524
-FU;357;2023-03-13;-95.22;Willow Ltd;Kaffee;1;Willow Ltd
-FU;358;2023-04-20;-83.53;Willow Ltd;Test "Zitat" GmbH;1;Willow Ltd
-FU;359;2024-02-06;-3.31;Willow Ltd;Software;1;Willow Ltd
-FU;360;2024-02-15;-1.23;Willow Ltd;Mobilfunk;1;Willow Ltd
-FU;361;2024-05-22;-78.08;Willow Ltd;Alte Used;1;Willow Ltd
-FU;362;2025-01-13;-50.32;Willow Ltd;ÖPNV-Ticket;1;Willow Ltd
-FU;363;2025-08-19;-322.94;Willow Ltd;Alte Used;1;Willow Ltd
+FG;Willow Ltd;8;668.5;2023-03-13;2026-03-09;0;AT929999700033172524
+FU;357;2023-03-13;-95.22;Willow Ltd;Kaffee;0;Willow Ltd
+FU;358;2023-04-20;-83.53;Willow Ltd;Test "Zitat" GmbH;0;Willow Ltd
+FU;359;2024-02-06;-3.31;Willow Ltd;Software;0;Willow Ltd
+FU;360;2024-02-15;-1.23;Willow Ltd;Mobilfunk;0;Willow Ltd
+FU;361;2024-05-22;-78.08;Willow Ltd;Alte Used;0;Willow Ltd
+FU;362;2025-01-13;-50.32;Willow Ltd;ÖPNV-Ticket;0;Willow Ltd
+FU;363;2025-08-19;-322.94;Willow Ltd;Alte Used;0;Willow Ltd
 FU;364;2026-03-09;-33.87;Willow Ltd;Möbelhaus;0;Willow Ltd
 FG;Nova Smith;6;630.16;2023-03-28;2026-12-14;0;-
 FU;365;2023-03-28;-7.22;Nova Smith;Überweisung;0;Nova Smith
@@ -1038,21 +1038,21 @@ FU;381;2026-06-30;-7.18;Möbelhaus;Möbelhaus;1;Möbelhaus
 FU;382;2026-09-30;-3.49;Möbelhaus;Möbelhaus;1;Möbelhaus
 FG;Umlaute äöüß Prüfung;1;301.92;2023-10-03;2023-10-03;0;-
 FU;383;2023-10-03;-301.92;Umlaute äöüß Prüfung;Umlaute äöüß Prüfung;0;Umlaute äöüß Prüfung
-FG;Ultra Violett;7;254.51;2023-01-03;2026-09-10;1;AT719999900084279670
-FU;384;2023-01-03;-5.45;Ultra Violett;Überweisung;1;Ultra Violett
-FU;385;2023-07-20;-15.07;Ultra Violett;Mobilfunk;1;Ultra Violett
-FU;386;2024-07-09;-97.39;Ultra Violett;Möbelhaus;1;Ultra Violett
-FU;387;2024-08-23;-1.85;Ultra Violett;Mobilfunk;1;Ultra Violett
-FU;388;2024-12-27;-87.47;Ultra Violett;Garage;1;Ultra Violett
+FG;Ultra Violett;7;254.51;2023-01-03;2026-09-10;0;AT719999900084279670
+FU;384;2023-01-03;-5.45;Ultra Violett;Überweisung;0;Ultra Violett
+FU;385;2023-07-20;-15.07;Ultra Violett;Mobilfunk;0;Ultra Violett
+FU;386;2024-07-09;-97.39;Ultra Violett;Möbelhaus;0;Ultra Violett
+FU;387;2024-08-23;-1.85;Ultra Violett;Mobilfunk;0;Ultra Violett
+FU;388;2024-12-27;-87.47;Ultra Violett;Garage;0;Ultra Violett
 FU;389;2026-08-03;-44.41;Ultra Violett;Freizeit;0;Ultra Violett
 FU;390;2026-09-10;-2.87;Ultra Violett;Ultra Violett;0;Ultra Violett
-FG;Jonas Creek;6;218;2023-11-30;2024-07-25;1;AT259999800086553698|AT289999800039334723
+FG;Jonas Creek;6;218;2023-11-30;2024-07-25;0;AT259999800086553698|AT289999800039334723
 FU;391;2023-11-30;-15.77;Jonas Creek;Test "Zitat" GmbH;0;Jonas Creek
-FU;392;2024-01-05;-27.15;Jonas Creek;Möbelhaus;1;Jonas Creek
+FU;392;2024-01-05;-27.15;Jonas Creek;Möbelhaus;0;Jonas Creek
 FU;393;2024-01-12;-39.46;Jonas Creek;Test "Zitat" GmbH;0;Jonas Creek
-FU;394;2024-02-14;-57.54;Jonas Creek;Möbelhaus;1;Jonas Creek
+FU;394;2024-02-14;-57.54;Jonas Creek;Möbelhaus;0;Jonas Creek
 FU;395;2024-03-07;-3.46;Jonas Creek;Mobilfunk;0;Jonas Creek
-FU;396;2024-07-25;-74.62;Jonas Creek;Möbelhaus;1;Jonas Creek
+FU;396;2024-07-25;-74.62;Jonas Creek;Möbelhaus;0;Jonas Creek
 FG;Xenius AG;5;210.06;2023-01-04;2025-08-29;0;-
 FU;397;2023-01-04;-8.06;Xenius AG;Kaffee;0;Xenius AG
 FU;398;2023-01-04;-65.91;Xenius AG;Freizeit;0;Xenius AG
@@ -1089,8 +1089,8 @@ FU;423;2023-01-04;-2.14;Yuval Stern;ÖPNV-Ticket;0;Yuval Stern
 FU;424;2023-04-17;-78.76;Yuval Stern;ÖPNV-Ticket;0;Yuval Stern
 FU;425;2024-01-22;-3.54;Yuval Stern;Software;0;Yuval Stern
 FU;426;2026-05-06;-20.87;Yuval Stern;Test "Zitat" GmbH;0;Yuval Stern
-FG;Idea Nord;1;72.84;2023-07-12;2023-07-12;1;-
-FU;427;2023-07-12;-72.84;Idea Nord;Gehalt;1;Idea Nord
+FG;Idea Nord;1;72.84;2023-07-12;2023-07-12;0;-
+FU;427;2023-07-12;-72.84;Idea Nord;Gehalt;0;Idea Nord
 FG;Clara West;3;68.13;2023-05-09;2023-06-19;0;-
 FU;428;2023-05-09;-9.45;Clara West;Test "Zitat" GmbH;0;Clara West
 FU;429;2023-06-12;-50.84;Clara West;Software;0;Clara West

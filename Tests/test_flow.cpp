@@ -1628,6 +1628,29 @@ static void testFlowKnownBrokerAccount() {
 
 //! The outflows nobody explained: per recipient, only without a category.
 static void testFlowUnexplainedRecipients() {
+    SECTION("flows: a recipient paid at any time is not marked as recurring");
+    const auto marked = [&](const std::vector<int> &gaps) {
+        long long at = DateUtil::epochDay(2025, 1, 10);
+        std::vector<std::string> lines{kStmkHeader};
+        for (size_t i = 0; i <= gaps.size(); ++i) {
+            if (i > 0) at += gaps[i - 1];
+            int y, m, d;
+            DateUtil::civilFromEpochDay(at, y, m, d);
+            char day[16];
+            std::snprintf(day, sizeof day, "%02d.%02d.%04d", d, m, y);
+            lines.push_back(bankRow(day, "Kiosk Eck", "", "-7,00", "", "G" + std::to_string(i)));
+        }
+        DataHolder::getInstance().resetForTests();
+        CHECK(initWithData(lines, Mode::Custom, "tests.log", 0));
+        const auto groups = withPrefix(coreQuery("FLOWS"), "FG;");
+        return groups.size() == 1 ? field(groups.front(), 6) : std::string("?");
+    };
+    CHECK(marked({3, 10, 25, 2, 12, 28, 10, 1, 9}) == "0");
+    CHECK(marked({60, 140}) == "0");
+    CHECK(marked({31, 28, 31}) == "1");
+    CHECK(marked({63, 56, 63, 63}) == "1");
+    DataHolder::getInstance().resetForTests();
+
     SECTION("flows: the unexplained outflows by recipient, without what has a category");
     DataHolder::getInstance().resetForTests();
     const std::string a = "AT000000000000000081", b = "AT000000000000000082";
