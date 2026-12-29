@@ -203,6 +203,22 @@ void testLooseCells() {
     if (cur.rows.size() == 4)
         CHECK(cur.rows[0].currency == "EUR" && cur.rows[1].currency == "USD" && cur.rows[2].currency == "GBP" && cur.rows[3].currency == "CHF");
 
+    SECTION("mapped cells: in a money file a currency is three letters, Euro is EUR, anything else a failed row");
+    for (const auto target: {MappedCsv::Target::Bank, MappedCsv::Target::Card, MappedCsv::Target::Securities}) {
+        MappedCsv::Profile money = signs;
+        money.target = target;
+        const auto r = MappedCsv::parse({std::string(kCoinHeader) + ";Cur", "2025-01-02;Deposit;;;10;;Euro", "2025-01-02;Deposit;;;10;;123",
+                                         "2025-01-02;Deposit;;;10;;usd", "2025-01-02;Deposit;;;10;;USDT", "2025-01-02;Deposit;;;10;;12.50",
+                                         "2025-01-02;Deposit;;;10;;", "2025-01-02;Deposit;;;10;;$"}, money);
+        CHECK(r.rows.size() == 4);
+        if (r.rows.size() == 4)
+            CHECK(r.rows[0].currency == "EUR" && r.rows[1].currency == "USD" && r.rows[2].currency == money.currency && r.rows[3].currency == "USD");
+        CHECK(r.errors.size() == 3);
+        if (r.errors.size() == 3) CHECK(r.errors[0].line == 3 && r.errors[0].reason == "currency" && r.errors[2].line == 6);
+    }
+    const auto coinCash = MappedCsv::parse({std::string(kCoinHeader) + ";Cur", "2025-01-02;Deposit;;;10;;USDT"}, signs);
+    CHECK(coinCash.rows.size() == 1 && coinCash.errors.empty() && coinCash.rows[0].currency == "USDT");
+
     SECTION("mapped errors: the line number is the file's, also after a line break in quotes");
     const auto broken = MappedCsv::parse({kCoinHeader, "2025-01-02;Deposit;\"two", "lines\";;10;", "never;Deposit;;;10;"}, coins());
     CHECK(broken.errors.size() == 1 && broken.errors[0].line == 4);

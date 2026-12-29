@@ -40,6 +40,10 @@ std::string currencyOf(const std::string &cell) {
     return code;
 }
 
+bool isCurrencyCode(const std::string &code) {
+    return code.size() == 3 && std::all_of(code.begin(), code.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+}
+
 // The cash direction a kind books when the file holds magnitudes.
 double directionOf(Kind kind) {
     switch (kind) {
@@ -579,6 +583,14 @@ Result parse(const std::vector<std::string> &physical, const Profile &profile) {
         row.fee = std::fabs(fee);
         row.tax = std::fabs(tax);
         row.currency = currencyOf(cell("currency"));
+        // A coin file may pay in USDT; elsewhere another shape is a wrongly mapped column, which would become a wallet.
+        if (profile.target != Target::Crypto && !row.currency.empty()) {
+            if (row.currency == "EURO") row.currency = "EUR";
+            if (!isCurrencyCode(row.currency)) {
+                result.errors.push_back({row.line, "currency"});
+                continue;
+            }
+        }
         if (row.currency.empty()) row.currency = profile.currency;
         row.name = cell("name");
         row.id = cell("id");
