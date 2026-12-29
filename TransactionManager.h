@@ -14,6 +14,7 @@
 #include "Price/AssetValue.h"
 #include "Enums.h"
 #include "MappedCsv.h"
+#include "TradeRepublic.h"
 #include "Transaction/Bitpanda.h"
 
 namespace TrStatement { struct Row; }
@@ -115,6 +116,10 @@ public:
 
     //! Changes a booked row of [transactions] and its copy in the wallet.
     void rebook(BaseTransaction &row, const std::function<void(TransactionStruct &)> &change);
+
+    //! Card payments of the export booked before their shop was read take it
+    //! from [rows], so that the same payment read again is known.
+    void nameTrCardRows(const std::vector<TrStatement::Row> &rows);
 
     //! The same for rows an import booked by itself (mapped, Trade
     //! Republic): those from the id [firstNewId] on that BlockPit holds.

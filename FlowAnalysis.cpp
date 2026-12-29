@@ -288,8 +288,14 @@ std::vector<Other> othersOf(const std::vector<BaseTransaction> &ledger, const De
 
 std::vector<CardPay> cardPaysOf(const std::vector<BaseTransaction> &card) {
     std::vector<CardPay> out;
+    // What a broker's card paid through Curve: one payment, and no bank row's.
+    std::set<int> repeated, brokerPaid;
+    for (const auto &[row, curve]: Spending::keptCurvePairs(card)) {
+        repeated.insert(row->getTransactionId());
+        brokerPaid.insert(curve->getTransactionId());
+    }
     for (const auto &tx: card) {
-        if (tx.getSource() == RowSourceTag::kBank || tx.isExcludedFromTotals()) continue;
+        if (tx.getSource() == RowSourceTag::kBank || tx.isExcludedFromTotals() || repeated.count(tx.getTransactionId()) > 0) continue;
         const TransactionData d = tx.getTransactionData();
         CardPay p;
         p.key = rowKey(tx);
@@ -308,6 +314,7 @@ std::vector<CardPay> cardPaysOf(const std::vector<BaseTransaction> &card) {
         p.cents = centsOf(rows.front().eur);
         p.merchant = rows.front().key;
         p.curve = p.source == RowSourceTag::kCurve;
+        p.used = brokerPaid.count(tx.getTransactionId()) > 0;
         out.push_back(std::move(p));
     }
     return out;

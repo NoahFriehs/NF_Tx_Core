@@ -101,6 +101,9 @@ public:
     //! What the stored copy [row] stands for (a guess for data that does not say it).
     void setRowRole(size_t row, CopyRole role) { transactions[row].setCopyRole(role); }
 
+    //! The text of the stored copy [row], when its booked row takes another one.
+    void setRowDescription(size_t row, const std::string &text) { transactions[row].setDescription(text); }
+
     //! Installs a ledger rebuilt for a wallet restored from a save (the save
     //! carries no ledger). Accepted only when it is parallel to the
     //! transactions and its deltas sum back to the restored totals;

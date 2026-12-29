@@ -157,7 +157,10 @@ Statement parseCsv(const std::vector<std::string> &lines) {
             if (std::fabs(amount) > 0.0005) push("Ertrag (brutto)", amount, base.description);
             if (std::fabs(tax) > 0.0005) push("Ertrag", tax, base.description);
         } else if (type == "CARD_TRANSACTION") {
-            push("Kartentransaktion", amount + fee + tax, base.description);
+            // The shop stands in the name; the description says the same for every payment.
+            const std::string shop = col("name");
+            Row *paid = push("Kartentransaktion", amount + fee + tax, shop.empty() ? base.description : shop);
+            if (!shop.empty() && shop != base.description) paid->genericText = base.description;
         } else if (type == "BONUS") {
             push("Bonus", amount + fee + tax, base.description);
         } else if (type == "PRIVATE_MARKET_BUY") {

@@ -2,7 +2,9 @@
 #define NF_TX_CORE_SPENDING_H
 
 #include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Transaction/BaseTransaction.h"
@@ -76,6 +78,23 @@ std::string merchantKey(const std::string &merchant);
 //! Curve itself; else [partner].
 std::string behindCurve(const std::string &partner, const std::string &text);
 
+//! True for a card payment of one of [sources] (RowSourceTag) whose text says that Curve routed it.
+bool namesCurve(const BaseTransaction &tx, const std::set<std::string> &sources);
+
+//! The payments that [rows] hold twice, as (the row of a card of [sources],
+//! the row of Curve's own export). A card row that does not name Curve is
+//! never paired: two real purchases can have one amount and one day. The card
+//! has it 1 day before (the time zone) to 7 days after the payment, a row of
+//! the same shop first, the oldest open payment first; 8 to 31 days only for
+//! the same shop and when neither side has another candidate.
+using CurvePairs = std::vector<std::pair<const BaseTransaction *, const BaseTransaction *>>;
+CurvePairs curvePairs(const std::vector<const BaseTransaction *> &rows, const std::set<std::string> &sources);
+
+//! The pairs of the cards whose row stays beside Curve's: a broker's own card
+//! and a mapped file. Their row moves that place's cash, but the payment is
+//! Curve's: the spending figures leave the card's row out.
+CurvePairs keptCurvePairs(const std::vector<BaseTransaction> &cardTransactions);
+
 //! [merchant] for display: the per-payment references and the card /
 //! refund prefixes removed, case kept ("PAYPAL *SPOTIFY 1111" -> "PAYPAL SPOTIFY").
 //! A reference is a heuristic: a token starting with '#', with 3+ digits, or
@@ -98,7 +117,8 @@ std::vector<std::pair<std::string, SpendCategory>> keywords();
 //! dated outside kFirstSpendYear..kLastSpendYear is left out (and logged),
 //! which keeps history() to a bounded month range. [bankRows] false skips
 //! the bank statement rows of the card ledger: the spending views take
-//! those classified (Flow::spendRows), not every outflow.
+//! those classified (Flow::spendRows), not every outflow. A card row that
+//! repeats a Curve payment is left out (see keptCurvePairs).
 constexpr int kFirstSpendYear = 2000;
 constexpr int kLastSpendYear = 2100;
 std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions, bool bankRows = true);

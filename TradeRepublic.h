@@ -58,6 +58,9 @@ struct Row {
     //! The shares a private-market order paid for ("" = no such order): its
     //! [fee] belongs to their cost, which another export may hold.
     std::string orderedIsin;
+    //! What the export writes for every card payment, when [description] is
+    //! the shop its name column holds ("" = the same).
+    std::string genericText;
 };
 
 struct Statement {

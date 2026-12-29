@@ -636,118 +636,24 @@ size_t TransactionManager::dropBlockPitOverlaps(std::vector<BaseTransaction> &fr
     return dropped;
 }
 
-namespace {
-
-//! A payment settles within a week; some take a month.
-constexpr long long kSettleDays = 7;
-constexpr long long kLateSettleDays = 31;
-
-//! One side of a payment that Curve charged to a card.
-struct RoutedPay {
-    const BaseTransaction *tx = nullptr;
-    long long day = 0;
-    long long cents = 0;
-    std::string currency;
-    std::string shop;
-    bool paired = false;
-};
-
-std::string sourceOf(const BaseTransaction &tx) {
-    if (!tx.getSource().empty()) return tx.getSource();
-    const TransactionData d = tx.getTransactionData();
-    return guessRowSource(d.transactionHash, d.notes, d.transactionTypeString, true);
-}
-
-//! [tx] as a card payment whose text says that Curve routed it.
-bool cardSide(const BaseTransaction &tx, RoutedPay &out) {
-    if (sourceOf(tx) != RowSourceTag::kCard) return false;
-    const TransactionData d = tx.getTransactionData();
-    const std::string shop = Spending::behindCurve(d.description, d.description);
-    const long long cents = -Cents::of(d.nativeAmount);
-    if (cents <= 0 || shop == d.description) return false;
-    out = {&tx, DateUtil::epochDay(d.transactionDate), cents, d.notes.empty() ? "EUR" : d.notes, Spending::merchantKey(shop)};
-    return true;
-}
-
-//! [tx] as a payment in Curve's own export, charged to whatever card.
-bool curveSide(const BaseTransaction &tx, RoutedPay &out) {
-    if (tx.isExcludedFromTotals() || sourceOf(tx) != RowSourceTag::kCurve) return false;
-    const TransactionData d = tx.getTransactionData();
-    const long long cents = Cents::of(d.amount);
-    if (cents <= 0) return false;
-    out = {&tx, DateUtil::epochDay(d.transactionDate), cents, d.currencyType, Spending::merchantKey(d.description)};
-    return true;
-}
-
-//! Card statements cut a shop's name or add its town: one name starts the other.
-bool sameShop(const RoutedPay &a, const RoutedPay &b) {
-    const std::string &shorter = a.shop.size() < b.shop.size() ? a.shop : b.shop;
-    const std::string &longer = a.shop.size() < b.shop.size() ? b.shop : a.shop;
-    if (shorter.empty()) return false;
-    return shorter == longer || (shorter.size() >= 4 && longer.compare(0, shorter.size(), shorter) == 0);
-}
-
-//! The card charged [card] for what Curve paid with [curve], [lo] to [hi] days
-//! before; a day after it is the time zone.
-bool samePayment(const RoutedPay &card, const RoutedPay &curve, long long lo, long long hi) {
-    const long long days = card.day - curve.day;
-    return !card.paired && !curve.paired && card.cents == curve.cents && card.currency == curve.currency && days >= lo && days <= hi;
-}
-
-} // namespace
-
 size_t TransactionManager::dropCurveOverlaps(std::vector<BaseTransaction> &fresh) {
-    std::vector<RoutedPay> cards, curves;
+    std::vector<const BaseTransaction *> open;
     std::set<int> gone;
     std::set<AppendKey> known;
     for (const auto &[id, key]: curvePaid_) known.insert(key);
     for (const auto *rows: {&cardTransactions, &fresh}) {
         for (const auto &tx: *rows) {
-            RoutedPay pay;
-            if (curveSide(tx, pay)) {
-                if (curvePaid_.count(tx.getTransactionId()) == 0) curves.push_back(pay);
-            } else if (cardSide(tx, pay)) {
-                if (rows == &fresh && known.count(appendKeyOf(tx, restoredBase_)) > 0) gone.insert(tx.getTransactionId());
-                else cards.push_back(pay);
-            }
+            if (curvePaid_.count(tx.getTransactionId()) > 0) continue;   // stands for a card row already
+            if (rows == &fresh && !known.empty() && Spending::namesCurve(tx, {RowSourceTag::kCard}) &&
+                known.count(appendKeyOf(tx, restoredBase_)) > 0)
+                gone.insert(tx.getTransactionId());
+            else open.push_back(&tx);
         }
     }
-    const auto pair = [&](RoutedPay &card, RoutedPay &curve) {
-        card.paired = curve.paired = true;
-        gone.insert(card.tx->getTransactionId());
-        curvePaid_.emplace(curve.tx->getTransactionId(), appendKeyOf(*card.tx, restoredBase_));
-    };
-    const auto byDay = [](const RoutedPay &a, const RoutedPay &b) { return a.day < b.day; };
-    std::stable_sort(cards.begin(), cards.end(), byDay);
-    std::stable_sort(curves.begin(), curves.end(), byDay);
-    // The oldest open payment first: a later card row can still take the later one.
-    for (const bool shop: {true, false}) {
-        for (auto &card: cards) {
-            const auto it = std::find_if(curves.begin(), curves.end(), [&](const RoutedPay &curve) {
-                return samePayment(card, curve, -1, kSettleDays) && (!shop || sameShop(card, curve));
-            });
-            if (it != curves.end()) pair(card, *it);
-        }
+    for (const auto &[card, curve]: Spending::curvePairs(open, {RowSourceTag::kCard})) {
+        gone.insert(card->getTransactionId());
+        curvePaid_.emplace(curve->getTransactionId(), appendKeyOf(*card, restoredBase_));
     }
-    // A late one only for the same shop, and only when neither side has another
-    // choice: the daily coffee of a month Curve's export does not hold is no late one.
-    const auto late = [](const RoutedPay &card, const RoutedPay &curve) {
-        return samePayment(card, curve, kSettleDays + 1, kLateSettleDays) && sameShop(card, curve);
-    };
-    std::vector<std::pair<RoutedPay *, RoutedPay *>> latePairs;
-    for (auto &card: cards) {
-        RoutedPay *only = nullptr;
-        size_t choices = 0;
-        for (auto &curve: curves) {
-            if (!late(card, curve)) continue;
-            ++choices;
-            only = &curve;
-        }
-        if (choices != 1) continue;
-        const auto rivals = std::count_if(cards.begin(), cards.end(), [&](const RoutedPay &other) { return late(other, *only); });
-        if (rivals == 1) latePairs.emplace_back(&card, only);
-    }
-    for (const auto &[card, curve]: latePairs) pair(*card, *curve);
     if (gone.empty()) return 0;
 
     const auto matched = [&](const BaseTransaction &tx) { return gone.count(tx.getTransactionId()) > 0; };

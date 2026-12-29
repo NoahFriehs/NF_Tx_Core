@@ -1007,6 +1007,125 @@ static void testFlowBatches() {
     clearAll();
 }
 
+//! A payment with Trade Republic's own card, as its export writes it.
+std::string trCardRow(const std::string &day, const std::string &shop, const std::string &amount, const std::string &id) {
+    return "\"" + day + "T06:28:28.822687Z\",\"" + day + "\",\"DEFAULT\",\"CASH\",\"CARD_TRANSACTION\",\"\",\"" + shop +
+           "\",\"\",\"\",\"\",\"" + amount + "\",\"\",\"\",\"EUR\",\"\",\"\",\"\",\"TR Card Transaction\",\"" + id +
+           "\",\"\",\"\",\"\",\"5942\"";
+}
+
+static void testFlowCurveOverBrokerCard() {
+    using Rows = std::vector<std::string>;
+    const auto spent = [] {
+        double sum = 0;
+        for (const auto &line: coreQuery("SPEND;ALL"))
+            if (line.rfind("CAT;", 0) == 0) sum += std::stod(field(line, 2));
+        return std::round(sum * 100) / 100;
+    };
+    const auto curveFile = [](const Rows &pays) {
+        Rows out{curveLines().front()};
+        for (const auto &pay: pays) out.push_back(pay + ",Some Card,1111,Approved,Shopping,");
+        return out;
+    };
+    const auto trFile = [](const Rows &rows) {
+        Rows out{trLines().front()};
+        out.insert(out.end(), rows.begin(), rows.end());
+        return out;
+    };
+    const auto book = [](const std::vector<std::pair<Rows, int>> &files) {
+        DataHolder::getInstance().resetForTests();
+        bool first = true;
+        for (const auto &[rows, mode]: files) {
+            CHECK(first ? initWithData(rows, mode, "tests.log", 0) : appendWithData(rows, mode, "tests.log", 0));
+            first = false;
+        }
+    };
+    // [curve]: "<day> 12:00:00,<shop>,<eur>,EUR,<eur>,EUR"
+    const Rows curve = curveFile({"2025-06-01 12:00:00,Amazon,6.70,EUR,6.70,EUR", "2025-06-01 12:00:00,Kiosk,3.00,EUR,3.00,EUR"});
+    const Rows tr = trFile({trCardRow("2025-06-02", "CRV*AMZN Mktp DE", "-6.700000", "c1"),
+                            trCardRow("2025-06-02", "Bakery", "-3.000000", "c2")});
+
+    SECTION("curve + broker card: a payment in both counts once, in either order");
+    for (const bool curveFirst: {true, false}) {
+        if (curveFirst) book({{curve, Mode::CurveCard}, {tr, Mode::TradeRepublic}});
+        else book({{tr, Mode::TradeRepublic}, {curve, Mode::CurveCard}});
+        // 6.70 once, the Kiosk's 3.00 and the bakery's 3.00: the card does not name Curve there.
+        CHECK(spent() == 12.7);
+        CHECK(field(monthLine(coreQuery("FLOWS"), "2025-06"), 3) == "12.7");
+        // The broker's cash did pay it: the rows stay.
+        CHECK(DataHolder::getInstance().getTransactionManager()->getCardTransactions().size() == 4);
+        CHECK_NEAR(DataHolder::getInstance().getTransactionManager()->getWallets().at("EUR").getBalance(), -9.7, 1e-9);
+    }
+
+    SECTION("curve + broker card: a card row booked without its shop takes it from the next export, once");
+    book({{curve, Mode::CurveCard},
+          {trFile({trCardRow("2025-06-02", "", "-6.700000", "c1"), trCardRow("2025-06-02", "", "-3.000000", "c2")}), Mode::TradeRepublic},
+          {tr, Mode::TradeRepublic}});
+    CHECK(spent() == 12.7);
+    {
+        TransactionManager &tm = *DataHolder::getInstance().getTransactionManager();
+        CHECK(tm.getCardTransactions().size() == 4 && tm.getTransactions().size() == 2);
+        CHECK_NEAR(tm.getWallets().at("EUR").getBalance(), -9.7, 1e-9);
+        for (const auto *rows: {&tm.getCardTransactions(), &tm.getTransactions()})
+            CHECK(std::count_if(rows->begin(), rows->end(), [](const auto &tx) { return tx.getTransactionData().description == "CRV*AMZN Mktp DE"; }) == 1);
+        const auto &held = tm.getCardWallets().at("Trade Republic").getTransactions();
+        CHECK(held.size() == 2 && std::none_of(held.begin(), held.end(), [](const auto &tx) { return tx.getTransactionData().description == "TR Card Transaction"; }));
+    }
+    appendWithData(tr, Mode::TradeRepublic, "tests.log", 0);   // nothing left to name
+    CHECK(DataHolder::getInstance().getTransactionManager()->getCardTransactions().size() == 4);
+
+    SECTION("curve + broker card: without a partner the card's row counts");
+    book({{tr, Mode::TradeRepublic}});
+    CHECK(spent() == 9.7);
+    book({{curveFile({"2025-05-01 12:00:00,Cafe,6.70,EUR,6.70,EUR"}), Mode::CurveCard}, {tr, Mode::TradeRepublic}});
+    CHECK(spent() == 16.4);
+    // One Curve payment stands for one of the two.
+    book({{curveFile({"2025-06-01 12:00:00,Amazon,6.70,EUR,6.70,EUR"}), Mode::CurveCard},
+          {trFile({trCardRow("2025-06-02", "CRV*AMZN Mktp DE", "-6.700000", "c1"),
+                   trCardRow("2025-06-03", "CRV*AMZN Mktp DE", "-6.700000", "c2")}), Mode::TradeRepublic}});
+    CHECK(spent() == 13.4);
+
+    SECTION("curve + broker card: the bank did not pay what the broker's card paid");
+    book({{Rows{kStmkHeader, bankRow("02.06.2025", "", "", "-6,70", "CRV*Amazon", "Q1")}, Mode::Custom},
+          {curveFile({"2025-06-01 12:00:00,Amazon,6.70,EUR,6.70,EUR"}), Mode::CurveCard},
+          {trFile({trCardRow("2025-06-02", "CRV*AMZN Mktp DE", "-6.700000", "c1")}), Mode::TradeRepublic}});
+    // Two charges, one payment known to Curve: the other one counts from the bank.
+    CHECK(spent() == 13.4);
+
+    SECTION("curve + broker card: a mapped card file, too");
+    const auto onJune = [](int day) {
+        std::tm t{};
+        t.tm_year = 125;
+        t.tm_mon = 5;
+        t.tm_mday = day;
+        t.tm_hour = 10;
+        return t;
+    };
+    BaseTransaction card, routed;
+    TransactionStruct s;
+    s.transactionId = 1;
+    s.transactionDate = onJune(2);
+    s.currencyType = "EUR";
+    s.amount = s.nativeAmount = -6.7L;
+    s.description = "CRV*Amazon";
+    s.transactionHash = "mp:card:CARD";
+    s.notes = "EUR";
+    s.source = RowSourceTag::kMapped;
+    card.fromTransactionStruct(s);
+    s.transactionId = 2;
+    s.transactionDate = onJune(1);
+    s.amount = s.nativeAmount = 6.7L;
+    s.description = "Amazon";
+    s.transactionHash = "Some Card1111";
+    s.notes = "Shopping: ";
+    s.source = RowSourceTag::kCurve;
+    routed.fromTransactionStruct(s);
+    const auto rows = Spending::rowsFrom({card, routed});
+    CHECK(rows.size() == 1 && rows.front().transactionId == 2);
+    CHECK(Spending::rowsFrom({card}).size() == 1);
+    clearAll();
+}
+
 static void testFlowTopUpTakesTheClosestDay() {
     SECTION("flows: a card top-up is paid by the transfer of its day, not by an equal purchase before it");
     const auto out = flowsWith({bankRow("01.03.2025", "Supermarkt", "", "-100,00", "Einkauf", "T1"),
@@ -1582,6 +1701,7 @@ void testFlows() {
     testFlowRaiseAlert();
     testFlowGapAndAnchor();
     testFlowBatches();
+    testFlowCurveOverBrokerCard();
     testFlowTopUpTakesTheClosestDay();
     testFlowDayOnlyBroker();
     testFlowBrokerSpending();

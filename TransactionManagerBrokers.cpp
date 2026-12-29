@@ -253,6 +253,7 @@ size_t TransactionManager::importTradeRepublic(const std::vector<std::string> &l
 
     // Duplicates are rows an EARLIER file booked (overlapping statements);
     // identical rows inside this statement are separate rows.
+    if (csv) nameTrCardRows(st.rows);
     const auto before = appendCryptoKeys_;
     const int firstNewId = BaseTransaction::getTxIdCounter();
     std::string hash = kStatementTag;
@@ -443,6 +444,33 @@ void TransactionManager::rebook(BaseTransaction &row, const std::function<void(T
     change(s);
     row.fromTransactionStruct(s);
     if (held) wallet->second.addTransaction(row);
+}
+
+void TransactionManager::nameTrCardRows(const std::vector<TrStatement::Row> &rows) {
+    std::map<std::string, const TrStatement::Row *> named;
+    for (const auto &row: rows)
+        if (!row.genericText.empty() && !row.id.empty()) named.emplace(TrStatement::kExportTag + row.id, &row);
+    if (named.empty()) return;
+    const auto shopOf = [&named](const BaseTransaction &tx) -> const std::string * {
+        const auto it = named.find(tx.getTransactionHash());
+        const bool generic = it != named.end() && tx.getTransactionData().description == it->second->genericText;
+        return generic ? &it->second->description : nullptr;
+    };
+    for (auto *map: {&wallets, &cardWallets}) {
+        for (auto &[name, wallet]: *map) {
+            const auto &held = wallet.transactionsView();
+            for (size_t i = 0; i < held.size(); ++i)
+                if (const std::string *shop = shopOf(held[i])) wallet.setRowDescription(i, *shop);
+        }
+    }
+    for (const bool card: {false, true}) {
+        for (auto &tx: card ? cardTransactions : transactions) {
+            const std::string *shop = shopOf(tx);
+            if (shop == nullptr) continue;
+            tx.setDescription(*shop);
+            registerAppendKeys(card, {tx});
+        }
+    }
 }
 
 void TransactionManager::settleOrderFees() {

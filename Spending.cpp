@@ -5,20 +5,146 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <optional>
 
 #include "SheetSerde.h"
 #include "FileLog.h"
 #include "RowSource.h"
+#include "Util/Cents.h"
 #include "Util/Date.h"
 #include "Util/Text.h"
 
 namespace Spending {
 
+namespace {
+
+//! A payment settles within a week; some take a month.
+constexpr long long kSettleDays = 7;
+constexpr long long kLateSettleDays = 31;
+
+//! One side of a payment that Curve charged to a card.
+struct RoutedPay {
+    const BaseTransaction *tx = nullptr;
+    long long day = 0;
+    long long cents = 0;
+    std::string currency;
+    std::string shop;
+    bool paired = false;
+};
+
+//! Only a row without a source needs its marks read.
+std::string sourceOf(const BaseTransaction &tx) {
+    if (!tx.getSource().empty()) return tx.getSource();
+    const TransactionData d = tx.getTransactionData();
+    return guessRowSource(d.transactionHash, d.notes, d.transactionTypeString, true);
+}
+
+//! [tx] as a payment of a card of [sources] whose text says that Curve routed it.
+std::optional<RoutedPay> cardSide(const BaseTransaction &tx, const std::set<std::string> &sources) {
+    const std::string source = sourceOf(tx);
+    if (sources.count(source) == 0) return std::nullopt;
+    const TransactionData d = tx.getTransactionData();
+    const std::string shop = behindCurve(d.description, d.description);
+    if (shop == d.description) return std::nullopt;
+    // The Crypto.com card names its currency in the notes; every other card keeps the charged amount and currency.
+    const bool cdc = source == RowSourceTag::kCard;
+    const long long cents = -Cents::of(static_cast<double>(cdc ? d.nativeAmount : d.amount));
+    if (cents <= 0) return std::nullopt;
+    const std::string currency = !cdc ? d.currencyType : d.notes.empty() ? "EUR" : d.notes;
+    return RoutedPay{&tx, DateUtil::epochDay(d.transactionDate), cents, currency, merchantKey(shop)};
+}
+
+//! [tx] as a payment in Curve's own export, charged to whatever card.
+std::optional<RoutedPay> curveSide(const BaseTransaction &tx) {
+    if (tx.isExcludedFromTotals() || sourceOf(tx) != RowSourceTag::kCurve) return std::nullopt;
+    const TransactionData d = tx.getTransactionData();
+    const long long cents = Cents::of(static_cast<double>(d.amount));
+    if (cents <= 0) return std::nullopt;
+    return RoutedPay{&tx, DateUtil::epochDay(d.transactionDate), cents, d.currencyType, merchantKey(d.description)};
+}
+
+//! Card statements cut a shop's name or add its town: one name starts the other.
+bool sameShop(const RoutedPay &a, const RoutedPay &b) {
+    const std::string &shorter = a.shop.size() < b.shop.size() ? a.shop : b.shop;
+    const std::string &longer = a.shop.size() < b.shop.size() ? b.shop : a.shop;
+    if (shorter.empty()) return false;
+    return shorter == longer || (shorter.size() >= 4 && longer.compare(0, shorter.size(), shorter) == 0);
+}
+
+//! The card charged [card] for what Curve paid with [curve], [lo] to [hi] days
+//! before; a day after it is the time zone.
+bool samePayment(const RoutedPay &card, const RoutedPay &curve, long long lo, long long hi) {
+    const long long days = card.day - curve.day;
+    return !card.paired && !curve.paired && card.cents == curve.cents && card.currency == curve.currency && days >= lo && days <= hi;
+}
+
+} // namespace
+
+bool namesCurve(const BaseTransaction &tx, const std::set<std::string> &sources) {
+    return cardSide(tx, sources).has_value();
+}
+
+CurvePairs curvePairs(const std::vector<const BaseTransaction *> &rows, const std::set<std::string> &sources) {
+    std::vector<RoutedPay> cards, curves;
+    for (const auto *tx: rows)
+        if (auto pay = cardSide(*tx, sources)) cards.push_back(std::move(*pay));
+    if (cards.empty()) return {};
+    for (const auto *tx: rows)
+        if (auto pay = curveSide(*tx)) curves.push_back(std::move(*pay));
+
+    CurvePairs pairs;
+    const auto pair = [&pairs](RoutedPay &card, RoutedPay &curve) {
+        card.paired = curve.paired = true;
+        pairs.emplace_back(card.tx, curve.tx);
+    };
+    const auto byDay = [](const RoutedPay &a, const RoutedPay &b) { return a.day < b.day; };
+    std::stable_sort(cards.begin(), cards.end(), byDay);
+    std::stable_sort(curves.begin(), curves.end(), byDay);
+    // The oldest open payment first: a later card row can still take the later one.
+    for (const bool shop: {true, false}) {
+        for (auto &card: cards) {
+            const auto it = std::find_if(curves.begin(), curves.end(), [&](const RoutedPay &curve) {
+                return samePayment(card, curve, -1, kSettleDays) && (!shop || sameShop(card, curve));
+            });
+            if (it != curves.end()) pair(card, *it);
+        }
+    }
+    // A late one only for the same shop, and only when neither side has another
+    // choice: the daily coffee of a month Curve's export does not hold is no late one.
+    const auto late = [](const RoutedPay &card, const RoutedPay &curve) {
+        return samePayment(card, curve, kSettleDays + 1, kLateSettleDays) && sameShop(card, curve);
+    };
+    std::vector<std::pair<RoutedPay *, RoutedPay *>> latePairs;
+    for (auto &card: cards) {
+        RoutedPay *only = nullptr;
+        size_t choices = 0;
+        for (auto &curve: curves) {
+            if (!late(card, curve)) continue;
+            ++choices;
+            only = &curve;
+        }
+        if (choices != 1) continue;
+        const auto rivals = std::count_if(cards.begin(), cards.end(), [&](const RoutedPay &other) { return late(other, *only); });
+        if (rivals == 1) latePairs.emplace_back(&card, only);
+    }
+    for (const auto &[card, curve]: latePairs) pair(*card, *curve);
+    return pairs;
+}
+
+CurvePairs keptCurvePairs(const std::vector<BaseTransaction> &cardTransactions) {
+    std::vector<const BaseTransaction *> rows;
+    rows.reserve(cardTransactions.size());
+    for (const auto &tx: cardTransactions) rows.push_back(&tx);
+    return curvePairs(rows, {RowSourceTag::kTradeRepublic, RowSourceTag::kMapped});
+}
+
 std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransactions, bool bankRows) {
     std::vector<SpendRow> rows;
     int undated = 0;
+    std::set<int> repeated;
+    for (const auto &[card, curve]: keptCurvePairs(cardTransactions)) repeated.insert(card->getTransactionId());
     for (const auto &tx: cardTransactions) {
-        if (tx.isExcludedFromTotals()) continue;
+        if (tx.isExcludedFromTotals() || repeated.count(tx.getTransactionId()) > 0) continue;
         if (!bankRows && tx.getSource() == RowSourceTag::kBank) continue;
         const TransactionData d = tx.getTransactionData();
         if (d.transactionTypeString == "EUR -> EUR") continue;   // a card top-up
@@ -33,10 +159,7 @@ std::vector<SpendRow> rowsFrom(const std::vector<BaseTransaction> &cardTransacti
         // card source (CDC card, manual, mapped, Trade Republic) books its
         // signed cash, a payment negative. The row's source says which; a
         // row without one gets it from its marks.
-        const std::string source = tx.getSource().empty()
-                                   ? guessRowSource(d.transactionHash, d.notes, d.transactionTypeString, true)
-                                   : tx.getSource();
-        const bool curve = source == RowSourceTag::kCurve;
+        const bool curve = sourceOf(tx) == RowSourceTag::kCurve;
         // A Curve row's EUR is the funding amount (its "native" is the
         // foreign-spend amount, in the foreign currency).
         const auto value = static_cast<double>(curve ? d.amount : d.nativeAmount);
