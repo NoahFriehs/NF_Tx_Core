@@ -670,9 +670,9 @@ size_t TransactionManager::dropCurveOverlaps(std::vector<BaseTransaction> &fresh
             const auto mark = marks.find(tx.getTransactionId());
             if (mark == marks.end()) continue;
             tx.setNotes(withNotesCardRow(tx.getNotes(), mark->second));
-            // The save reads the wallets' copies.
-            if (const auto wallet = cardWallets.find(tx.getTransactionTypeString()); rows == &cardTransactions && wallet != cardWallets.end())
-                wallet->second.updateTransaction(tx);
+            // The save reads the wallets' copies. By id: shops of one first word share a wallet, which has another name than theirs.
+            if (rows != &cardTransactions) continue;
+            if (Wallet *wallet = getCardWallet(tx.getTransactionData().walletId)) wallet->updateTransaction(tx);
         }
     }
     if (gone.empty()) return 0;
@@ -735,7 +735,7 @@ size_t TransactionManager::removeTransactionsWhere(const std::function<bool(cons
     std::set<std::string> used;
     for (const auto &tx: transactions) used.insert(tx.getCurrencyType());
     for (const auto &[name, wallet]: wallets) {
-        if (!wallet.getTransactions().empty()) used.insert(name);
+        if (!wallet.transactionsView().empty()) used.insert(name);
     }
     currencies.erase(std::remove_if(currencies.begin(), currencies.end(),
                                     [&](const std::string &c) { return !used.count(c); }),

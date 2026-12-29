@@ -566,6 +566,31 @@ static void testMappedCardRename() {
     clearAll();
 }
 
+static void testMappedCardRefreshSurvivesLoad() {
+    SECTION("mapped: what a second file adds to a booked card row is still there after a load");
+    const auto lines = loadFixture("mapped_bank.csv");
+    if (lines.empty()) return;
+    MappedCsv::Profile p = bankProfile();
+    p.name = "My Bank";   // two words, like the shops that share a wallet
+    TransactionManager tm;
+    CHECK(tm.importMapped(lines, p) == 3);
+    p.columns["mandate"] = "Verwendungszweck";
+    tm.importMapped(lines, p);
+    CHECK(tm.getCardTransactions().size() == 3);
+    const std::string dir = std::filesystem::temp_directory_path().string() + "/nf_mapped_refresh/";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(tm.saveData(dir));
+    TransactionManager loaded;
+    loaded.loadData(dir);
+    std::filesystem::remove_all(dir);
+    const auto named = [](const std::vector<BaseTransaction> &rows) {
+        return std::count_if(rows.begin(), rows.end(), [](const BaseTransaction &tx) { return !tx.getParty().empty(); });
+    };
+    CHECK(named(tm.getCardTransactions()) == 3);
+    CHECK(named(loaded.getCardTransactions()) == 3);
+}
+
 static void testMappedIsinShape() {
     SECTION("mapped: the ISIN column takes only a real ISIN shape (check digit last)");
     const MappedCsv::Profile p = brokerProfile();
@@ -738,6 +763,7 @@ void testMappedCsv() {
     testMappedFlatex();
     testMappedLibraryAndSheet();
     testMappedCardRename();
+    testMappedCardRefreshSurvivesLoad();
     testMappedIsinShape();
     testMappedStmkUmsaetze();
     testBankAccount();

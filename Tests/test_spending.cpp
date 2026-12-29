@@ -1568,6 +1568,37 @@ void testCurveOverCard() {
         CHECK(std::count(march.begin(), march.end(), "CAT;GROCERIES;3.6;1") == 1);
     }
 
+    SECTION("curve + card: shops that share a first word share a wallet, and each match is kept");
+    for (const std::string other: {"Cafe West", "Cafe"}) {
+        const Rows curveRows{curvePay("2026-02-01", other, "9.00"), curvePay("2026-03-01", "Cafe Central", "3.60")};
+        const Rows paired{cardPay("2026-03-01", "CRV*Cafe Central", "-3.60")};
+        const Rows later{cardPay("2026-03-04", "CRV*Cafe Central", "-3.60")};
+        const auto marks = [](const auto &rows) {
+            return std::count_if(rows.begin(), rows.end(), [](const BaseTransaction &tx) {
+                return tx.getNotes().find("| Card: 2026-03-01T12:00:00 CRV*Cafe Central") != std::string::npos;
+            });
+        };
+        const auto marksKept = [&] {
+            const auto *tm = DataHolder::getInstance().getTransactionManager();
+            long inWallets = 0;
+            for (const auto &[name, wallet]: const_cast<TransactionManager *>(tm)->getCardWallets())
+                inWallets += marks(wallet.transactionsView());
+            return std::make_pair(static_cast<long>(marks(const_cast<TransactionManager *>(tm)->getCardTransactions())), inWallets);
+        };
+        for (const bool curveFirst: {true, false}) {
+            const std::vector<std::pair<int, Rows>> files = curveFirst
+                    ? std::vector<std::pair<int, Rows>>{{kCurve, curveRows}, {kCard, paired}}
+                    : std::vector<std::pair<int, Rows>>{{kCard, paired}, {kCurve, curveRows}};
+            CHECK(spentOver(files).first == 12.6);
+            CHECK(marksKept() == std::make_pair(1L, 1L));
+            for (const bool ownExport: {false, true})
+                CHECK(spentAfterRestore(ownExport, files, kCard, later) == 16.2);
+        }
+        // Loaded between the two files, the wallet has the shared word as its name.
+        CHECK(spentAfterRestore(false, {{kCurve, curveRows}}, kCard, paired) == 12.6);
+        CHECK(marksKept() == std::make_pair(1L, 1L));
+    }
+
     SECTION("curve + card: a model that booked both is right after the next file");
     TransactionManager old;
     std::vector<BaseTransaction> rows(2);
