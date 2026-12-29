@@ -1400,27 +1400,62 @@ std::string cardPay(const std::string &day, const std::string &text, const std::
     return day + " 12:00:00," + text + ",VISA," + amount + ",,,EUR," + amount + ",0,";
 }
 
-//! What all payments add up to, and how many rows were left out as doubles, after [files] one after the other.
-std::pair<double, int> spentOver(const std::vector<std::pair<int, std::vector<std::string>>> &files) {
-    DataHolder::getInstance().resetForTests();
-    bool first = true;
-    for (const auto &[mode, rows]: files) {
-        std::vector<std::string> lines{mode == Mode::CurveCard
-                ? "Date (YYYY-MM-DD as UTC),Merchant,Txn Amount (Funding Card),Txn Currency (Funding Card),Txn Amount (Foreign Spend),"
-                  "Txn Currency (Foreign Spend),Card Name,Card Last 4 Digits,Type,Category,Notes"
-                : std::string(CDC_HEADER)};
-        lines.insert(lines.end(), rows.begin(), rows.end());
-        // A file that only repeats known rows adds none and says false.
-        if (first) CHECK(initWithData(lines, mode, "tests.log", 0));
-        else appendWithData(lines, mode, "tests.log", 0);
-        first = false;
-    }
+//! The export of [mode] (Curve or the Crypto.com card) with [rows].
+std::vector<std::string> cardFileOf(int mode, const std::vector<std::string> &rows) {
+    std::vector<std::string> lines{mode == Mode::CurveCard
+            ? "Date (YYYY-MM-DD as UTC),Merchant,Txn Amount (Funding Card),Txn Currency (Funding Card),Txn Amount (Foreign Spend),"
+              "Txn Currency (Foreign Spend),Card Name,Card Last 4 Digits,Type,Category,Notes"
+            : std::string(CDC_HEADER)};
+    lines.insert(lines.end(), rows.begin(), rows.end());
+    return lines;
+}
+
+double spentInAll() {
     double sum = 0;
     for (const auto &line: coreQuery("SPEND;ALL")) {
         const size_t at = line.find(';', 4);
         if (line.rfind("CAT;", 0) == 0) sum += std::stod(line.substr(at + 1));
     }
-    return {std::round(sum * 100) / 100, static_cast<int>(getDuplicateSkips())};
+    return std::round(sum * 100) / 100;
+}
+
+//! What all payments add up to, and how many rows were left out as doubles, after [files] one after the other.
+std::pair<double, int> spentOver(const std::vector<std::pair<int, std::vector<std::string>>> &files) {
+    DataHolder::getInstance().resetForTests();
+    bool first = true;
+    for (const auto &[mode, rows]: files) {
+        const auto lines = cardFileOf(mode, rows);
+        // A file that only repeats known rows adds none and says false.
+        if (first) CHECK(initWithData(lines, mode, "tests.log", 0));
+        else appendWithData(lines, mode, "tests.log", 0);
+        first = false;
+    }
+    return {spentInAll(), static_cast<int>(getDuplicateSkips())};
+}
+
+//! What all payments add up to when the model of [files] is restored, from the save or from
+//! the app's own export, and [next] (a file of [mode]) is imported on top.
+double spentAfterRestore(bool ownExport, const std::vector<std::pair<int, std::vector<std::string>>> &files,
+                         int mode, const std::vector<std::string> &next) {
+    const double before = spentOver(files).first;
+    if (ownExport) {
+        std::vector<std::string> lines;
+        std::istringstream file(exportCsv());
+        for (std::string line; std::getline(file, line);) lines.push_back(line);
+        DataHolder::getInstance().resetForTests();
+        CHECK(initWithData(lines, Mode::OwnExport, "tests.log", 0));
+    } else {
+        const std::string dir = std::filesystem::temp_directory_path().string() + "/nf_curve_over_card/";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        CHECK(save(dir));
+        DataHolder::getInstance().resetForTests();
+        CHECK(init("tests.log", dir));
+        std::filesystem::remove_all(dir);
+    }
+    CHECK(spentInAll() == before);
+    appendWithData(cardFileOf(mode, next), mode, "tests.log", 0);
+    return spentInAll();
 }
 
 } // namespace
@@ -1489,6 +1524,49 @@ void testCurveOverCard() {
     CHECK(spentOver({{kCurve, cafe}, {kCard, part1}, {kCard, part2}}).first == 7.2);
     CHECK(spentOver({{kCard, part1}, {kCurve, cafe}, {kCard, part2}}).first == 7.2);
     CHECK(spentOver({{kCurve, curve}, {kCard, card}, {kCard, card}, {kCurve, curve}}).first == 64.5);
+
+    SECTION("curve + card: a Curve row that stands for a card row takes no second one after a restore");
+    const Rows twoCafes{cardPay("2026-03-01", "CRV*Cafe", "-3.60"), cardPay("2026-03-04", "CRV*Cafe", "-3.60")};
+    const Rows elsewhere{cardPay("2026-03-20", "Elsewhere", "-1.00")};
+    const Rows netflix{curvePay("2026-03-01", "Netflix", "12.99")};
+    const Rows twoMonths{cardPay("2026-03-01", "CRV*Netflix", "-12.99"), cardPay("2026-03-31", "CRV*Netflix", "-12.99")};
+    for (const bool ownExport: {false, true}) {
+        for (const bool curveFirst: {true, false}) {
+            const auto restored = [&](const Rows &curveRows, const Rows &cardRows, int mode, const Rows &next) {
+                if (curveFirst) return spentAfterRestore(ownExport, {{kCurve, curveRows}, {kCard, cardRows}}, mode, next);
+                return spentAfterRestore(ownExport, {{kCard, cardRows}, {kCurve, curveRows}}, mode, next);
+            };
+            // A file about something else leaves the booked payments alone.
+            CHECK(restored(cafe, twoCafes, kCard, elsewhere) == 8.2);
+            CHECK(restored(netflix, twoMonths, kCard, elsewhere) == 26.98);
+            // The second payment comes with the file itself.
+            CHECK(restored(cafe, part1, kCard, {twoCafes[1]}) == 7.2);
+            // The payment Curve's row stands for is still known, alone and beside the other one.
+            CHECK(restored(cafe, twoCafes, kCard, part1) == 7.2);
+            CHECK(restored(cafe, twoCafes, kCard, twoCafes) == 7.2);
+            // Curve's later export still finds the open one.
+            CHECK(restored(cafe, twoCafes, kCurve, {cafe[0], curvePay("2026-03-04", "Cafe", "3.60")}) == 7.2);
+        }
+    }
+
+    SECTION("curve + card: the match rides the Curve row's notes, whatever the texts hold");
+    const auto curveNotes = [] {
+        for (const auto &tx: DataHolder::getInstance().getTransactionManager()->getCardTransactions())
+            if (tx.getSource() == RowSourceTag::kCurve) return tx.getNotes();
+        return std::string();
+    };
+    const Rows noted{curvePay("2026-03-01", "M\xC3\xBCller", "3.60") + "with Anna | twice: yes"};
+    const Rows odd{cardPay("2026-03-01", "CRV*M\xC3\xBCller | S\xC3\xB6hne; Wien", "-3.60")};
+    for (const bool ownExport: {false, true}) {
+        // Read again after the restore, the card row is still the one Curve's row stands for.
+        CHECK(spentAfterRestore(ownExport, {{kCurve, noted}, {kCard, odd}}, kCard, odd) == 3.6);
+        const std::string notes = curveNotes();
+        CHECK(notes.rfind("Groceries: with Anna | twice: yes | Card: 2026-03-01T12:00:00 CRV*M\xC3\xBCller", 0) == 0);
+        CHECK(spentAfterRestore(!ownExport, {{kCard, odd}, {kCurve, noted}}, kCard, elsewhere) == 4.6);
+        CHECK(curveNotes() == notes);
+        const auto march = coreQuery("SPEND;2026-03");
+        CHECK(std::count(march.begin(), march.end(), "CAT;GROCERIES;3.6;1") == 1);
+    }
 
     SECTION("curve + card: a model that booked both is right after the next file");
     TransactionManager old;

@@ -108,6 +108,13 @@ std::string withNotesOwnFee(const std::string &notes, const std::string &coin, l
 //! [notes] with the paying place; unchanged without one.
 std::string withNotesPaidFrom(const std::string &notes, const std::string &place);
 
+//! The card row a Curve row stands for ("| Card: 2026-03-01T12:00:00 CRV*Shop"),
+//! as [cardRowMark] names it; "" = none. The amount needs no place: both have the same.
+std::string notesCardRow(const std::string &notes);
+//! [notes] with the mark; it stays the last tag, whatever the user's own text before it holds.
+std::string withNotesCardRow(const std::string &notes, const std::string &mark);
+std::string cardRowMark(const std::tm &date, const std::string &description);
+
 //! The KESt an export names on its row ("EUR | KESt: 22"), in the row's
 //! fiat; negative = paid back. 0 = none kept.
 double notesWithheld(const std::string &notes);

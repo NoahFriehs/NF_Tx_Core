@@ -86,7 +86,8 @@ bool namesCurve(const BaseTransaction &tx, const std::set<std::string> &sources)
 //! never paired: two real purchases can have one amount and one day. The card
 //! has it 1 day before (the time zone) to 7 days after the payment, a row of
 //! the same shop first, the oldest open payment first; 8 to 31 days only for
-//! the same shop and when neither side has another candidate.
+//! the same shop and when neither side has another candidate. A Curve row
+//! whose notes name the card row it stands for is taken.
 using CurvePairs = std::vector<std::pair<const BaseTransaction *, const BaseTransaction *>>;
 CurvePairs curvePairs(const std::vector<const BaseTransaction *> &rows, const std::set<std::string> &sources);
 

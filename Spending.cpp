@@ -13,6 +13,7 @@
 #include "Util/Cents.h"
 #include "Util/Date.h"
 #include "Util/Text.h"
+#include "Util/Util.h"
 
 namespace Spending {
 
@@ -54,12 +55,13 @@ std::optional<RoutedPay> cardSide(const BaseTransaction &tx, const std::set<std:
     return RoutedPay{&tx, DateUtil::epochDay(d.transactionDate), cents, currency, merchantKey(shop)};
 }
 
-//! [tx] as a payment in Curve's own export, charged to whatever card.
+//! [tx] as a payment in Curve's own export, charged to whatever card; none
+//! when it already stands for a card row.
 std::optional<RoutedPay> curveSide(const BaseTransaction &tx) {
     if (tx.isExcludedFromTotals() || sourceOf(tx) != RowSourceTag::kCurve) return std::nullopt;
     const TransactionData d = tx.getTransactionData();
     const long long cents = Cents::of(static_cast<double>(d.amount));
-    if (cents <= 0) return std::nullopt;
+    if (cents <= 0 || !notesCardRow(d.notes).empty()) return std::nullopt;
     return RoutedPay{&tx, DateUtil::epochDay(d.transactionDate), cents, d.currencyType, merchantKey(d.description)};
 }
 

@@ -1085,6 +1085,18 @@ static void testFlowCurveOverBrokerCard() {
                    trCardRow("2025-06-03", "CRV*AMZN Mktp DE", "-6.700000", "c2")}), Mode::TradeRepublic}});
     CHECK(spent() == 13.4);
 
+    SECTION("curve + broker card: a Curve row that stands for a Crypto.com card row takes no broker row too");
+    {
+        const std::pair<Rows, int> curvePart{curveFile({"2025-06-01 12:00:00,Amazon,6.70,EUR,6.70,EUR"}), Mode::CurveCard};
+        const std::pair<Rows, int> cardPart{Rows{CDC_HEADER, "2025-06-02 09:00:00,CRV*Amazon,VISA,-6.70,,,EUR,-6.70,0,"}, Mode::Card};
+        const std::pair<Rows, int> brokerPart{trFile({trCardRow("2025-06-03", "CRV*AMZN Mktp DE", "-6.700000", "c1")}), Mode::TradeRepublic};
+        book({curvePart, cardPart, brokerPart});
+        CHECK(spent() == 13.4);
+        book({curvePart, brokerPart, cardPart});
+        CHECK(spent() == 13.4);
+        CHECK(field(monthLine(coreQuery("FLOWS"), "2025-06"), 3) == "13.4");
+    }
+
     SECTION("curve + broker card: the bank did not pay what the broker's card paid");
     book({{Rows{kStmkHeader, bankRow("02.06.2025", "", "", "-6,70", "CRV*Amazon", "Q1")}, Mode::Custom},
           {curveFile({"2025-06-01 12:00:00,Amazon,6.70,EUR,6.70,EUR"}), Mode::CurveCard},

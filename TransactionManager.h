@@ -102,7 +102,9 @@ public:
     size_t dropBlockPitOverlaps(std::vector<BaseTransaction> &fresh, bool freshIsBlockPit);
 
     //! A payment that Curve charged to the Crypto.com card is in both exports:
-    //! the card's row goes, Curve's has the shop and the category. Returns the rows dropped.
+    //! the card's row goes, Curve's has the shop and the category. Its notes keep which
+    //! card row it stands for: a later part of the card's export may bring that one
+    //! again, but no other one for the same payment. Returns the rows dropped.
     size_t dropCurveOverlaps(std::vector<BaseTransaction> &fresh);
 
     //! Booked Bitpanda gifts that all rows together show to be a split of the
@@ -481,9 +483,6 @@ private:
 
     std::set<AppendKey> appendCryptoKeys_;
     std::set<AppendKey> appendCardKeys_;
-    //! Curve row id -> the card row it stood for: a later part of the card's
-    //! export may bring that row again, but no other one for the same payment.
-    std::map<int, AppendKey> curvePaid_;
     size_t appendedDuplicateSkips_ = 0;
     size_t coveredRows_ = 0;
 

@@ -58,7 +58,6 @@ void TransactionManager::setTransactions(std::vector<BaseTransaction> &transacti
     // untouched, its rows are never filtered.
     if (mode == Mode::Card || mode == Mode::CurveCard) {
         appendCardKeys_.clear();
-        curvePaid_.clear();
         registerAppendKeys(true, transactions_);
     } else {
         appendCryptoKeys_.clear();
@@ -637,22 +636,44 @@ size_t TransactionManager::dropBlockPitOverlaps(std::vector<BaseTransaction> &fr
 }
 
 size_t TransactionManager::dropCurveOverlaps(std::vector<BaseTransaction> &fresh) {
+    // An own export of the first format has no seconds.
+    const auto named = [this](const std::string &mark, long double amount) {
+        constexpr size_t kMinutes = 16, kSeconds = 19;
+        return std::make_pair(restoredBase_ ? mark.substr(0, kMinutes) + mark.substr(kSeconds) : mark,
+                              Cents::of(static_cast<double>(amount)));
+    };
+    std::set<std::pair<std::string, long long>> known;
+    for (const auto &tx: cardTransactions)
+        if (const std::string mark = notesCardRow(tx.getNotes()); !mark.empty()) known.insert(named(mark, tx.getAmount()));
+
     std::vector<const BaseTransaction *> open;
     std::set<int> gone;
-    std::set<AppendKey> known;
-    for (const auto &[id, key]: curvePaid_) known.insert(key);
-    for (const auto *rows: {&cardTransactions, &fresh}) {
-        for (const auto &tx: *rows) {
-            if (curvePaid_.count(tx.getTransactionId()) > 0) continue;   // stands for a card row already
-            if (rows == &fresh && !known.empty() && Spending::namesCurve(tx, {RowSourceTag::kCard}) &&
-                known.count(appendKeyOf(tx, restoredBase_)) > 0)
+    for (const auto &tx: cardTransactions) open.push_back(&tx);
+    for (const auto &tx: fresh) {
+        if (!known.empty() && Spending::namesCurve(tx, {RowSourceTag::kCard})) {
+            const TransactionData d = tx.getTransactionData();
+            if (known.count(named(cardRowMark(d.transactionDate, d.description), -d.nativeAmount)) > 0) {
                 gone.insert(tx.getTransactionId());
-            else open.push_back(&tx);
+                continue;
+            }
         }
+        open.push_back(&tx);
     }
+    std::map<int, std::string> marks;
     for (const auto &[card, curve]: Spending::curvePairs(open, {RowSourceTag::kCard})) {
+        const TransactionData d = card->getTransactionData();
         gone.insert(card->getTransactionId());
-        curvePaid_.emplace(curve->getTransactionId(), appendKeyOf(*card, restoredBase_));
+        marks.emplace(curve->getTransactionId(), cardRowMark(d.transactionDate, d.description));
+    }
+    for (auto *rows: {&cardTransactions, &fresh}) {
+        for (auto &tx: *rows) {
+            const auto mark = marks.find(tx.getTransactionId());
+            if (mark == marks.end()) continue;
+            tx.setNotes(withNotesCardRow(tx.getNotes(), mark->second));
+            // The save reads the wallets' copies.
+            if (const auto wallet = cardWallets.find(tx.getTransactionTypeString()); rows == &cardTransactions && wallet != cardWallets.end())
+                wallet->second.updateTransaction(tx);
+        }
     }
     if (gone.empty()) return 0;
 

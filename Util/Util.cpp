@@ -331,6 +331,8 @@ const std::string kAssetClassTag = " | Class: ";
 const std::string kPaidFromTag = " | From: ";
 const std::string kOwnFeeTag = " | Own fee: ";
 const std::string kOrderFeeTag = " | Order fee: ";
+const std::string kCardRowTag = " | Card: ";
+constexpr size_t kIsoTimeLength = 19;   // YYYY-MM-DDTHH:MM:SS
 
 //! The text behind [tag] in the notes; "" = none.
 std::string taggedText(const std::string &notes, const std::string &tag) {
@@ -398,6 +400,28 @@ std::string withNotesPaidFrom(const std::string &notes, const std::string &place
 
 std::string withNotesAssetClass(const std::string &notes, const std::string &cls) {
     return cls.empty() ? notes : notes + kAssetClassTag + cls;
+}
+
+std::string cardRowMark(const std::tm &date, const std::string &description) {
+    char time[32];
+    std::strftime(time, sizeof(time), "%Y-%m-%dT%H:%M:%S", &date);
+    std::string plain = description;
+    std::replace(plain.begin(), plain.end(), '|', '/');   // the notes' own separator
+    return std::string(time) + " " + plain;
+}
+
+std::string notesCardRow(const std::string &notes) {
+    const size_t at = notes.rfind(kCardRowTag);
+    if (at == std::string::npos) return "";
+    const std::string mark = notes.substr(at + kCardRowTag.size());
+    // The same words in the user's own note name no row.
+    const bool timed = mark.size() > kIsoTimeLength && mark[4] == '-' && mark[7] == '-' && mark[10] == 'T' &&
+                       mark[13] == ':' && mark[16] == ':' && mark[kIsoTimeLength] == ' ';
+    return timed ? mark : "";
+}
+
+std::string withNotesCardRow(const std::string &notes, const std::string &mark) {
+    return mark.empty() ? notes : notes + kCardRowTag + mark;
 }
 
 double notesWithheld(const std::string &notes) { return taggedNumber(notes, kWithheldTag); }
